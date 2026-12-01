@@ -29,6 +29,9 @@ import {
 } from "@/components/NorthPoleBackdrop";
 import { ParentGateModal } from "@/components/ParentGateModal";
 import { HabitStampModal } from "@/components/HabitStampModal";
+import { SantaStoryIntro } from "@/components/SantaStoryIntro";
+
+const STORY_SEEN_STORAGE_KEY = "santa_story_intro_seen_v1";
 
 const AGE_OPTIONS = [
   { label: "5세", value: "5" },
@@ -193,6 +196,9 @@ export default function HomePage() {
     lockParentGate,
   } = useSantaSession();
 
+  const [entryView, setEntryView] = useState<"checking" | "story" | "home">(
+    "checking"
+  );
   const [isSheetOpen, setIsSheetOpen] = useState(false);
   const [showParentGate, setShowParentGate] = useState(false);
   const [pendingParentAction, setPendingParentAction] = useState<
@@ -247,16 +253,55 @@ export default function HomePage() {
     setDraft(note);
   }, [note, activeProfileId]);
 
-  // /setup 리다이렉트(?setup=1)로 접근한 경우 시트 자동 오픈
+  // 첫 진입 시 시네마틱 스토리 온보딩 노출 여부 및 ?setup=1 / ?story=1 딥링크 처리
   useEffect(() => {
-    if (typeof window !== "undefined") {
-      const params = new URLSearchParams(window.location.search);
-      if (params.get("setup") === "1") {
-        setIsSheetOpen(true);
-        window.history.replaceState(null, "", "/");
-      }
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("setup") === "1") {
+      setEntryView("home");
+      setIsSheetOpen(true);
+      window.history.replaceState(null, "", "/");
+      return;
+    }
+    if (params.get("story") === "1") {
+      setEntryView("story");
+      window.history.replaceState(null, "", "/");
+      return;
+    }
+    try {
+      const seen = window.localStorage.getItem(STORY_SEEN_STORAGE_KEY) === "1";
+      setEntryView(seen ? "home" : "story");
+    } catch {
+      setEntryView("story");
     }
   }, []);
+
+  const markStorySeen = () => {
+    try {
+      window.localStorage.setItem(STORY_SEEN_STORAGE_KEY, "1");
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleStoryComplete = (
+    savedNote: SecretSantaNote,
+    startCallNow: boolean
+  ) => {
+    setNote(savedNote);
+    unlockParentGate();
+    markStorySeen();
+    if (startCallNow) {
+      router.push("/call");
+    } else {
+      setEntryView("home");
+    }
+  };
+
+  const handleStorySkip = () => {
+    markStorySeen();
+    setEntryView("home");
+  };
 
   const hasCustomName = Boolean(
     note.childName && note.childName.trim() && note.childName !== "우리 아이"
@@ -314,6 +359,24 @@ export default function HomePage() {
     setShowIncomingPicker(false);
     router.push(`/call?incoming=${delaySec}`);
   };
+
+  if (entryView === "checking") {
+    return (
+      <div className="relative flex-1 flex items-center justify-center bg-[#080E1E] text-[#FAF7F2]">
+        <NorthPoleBackdrop intensity="normal" />
+      </div>
+    );
+  }
+
+  if (entryView === "story") {
+    return (
+      <SantaStoryIntro
+        initialNote={note}
+        onComplete={handleStoryComplete}
+        onSkip={handleStorySkip}
+      />
+    );
+  }
 
   return (
     <div className="relative flex-1 flex flex-col justify-between bg-[#080E1E] text-[#FAF7F2] px-6 pt-7 pb-8 select-none overflow-hidden">
@@ -546,13 +609,25 @@ export default function HomePage() {
           <span>산타에게서 먼저 전화 걸려오기 (수신 예약)</span>
         </button>
 
-        <div className="flex items-center justify-between w-full px-3 pt-0.5 text-xs font-medium text-[#FAF7F2]/55">
+        <div className="flex items-center justify-between w-full px-2 pt-0.5 text-xs font-medium text-[#FAF7F2]/55">
           <button
             type="button"
             onClick={() => requestOpenParentFeature("sheet")}
             className="hover:text-[#F3DC99] transition py-0.5"
           >
             아이 맞춤 설정
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              previewAudioRef.current?.pause();
+              setPlayingTuningSample(null);
+              setEntryView("story");
+            }}
+            className="inline-flex items-center gap-1 hover:text-[#F3DC99] transition py-0.5 text-[#E5C158]/80"
+          >
+            <Sparkles className="w-3 h-3" />
+            <span>스토리 보기</span>
           </button>
           <button
             type="button"
