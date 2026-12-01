@@ -323,7 +323,7 @@ function LiveKitActiveStage({
 }: {
   onAvatarReady: (hasVideo: boolean) => void;
   onRemoteReport: (payload: Record<string, unknown>) => void;
-  onRemoteTranscript: (speaker: "santa" | "child", text: string) => void;
+  onRemoteTranscript: (speaker: "santa" | "child", text: string, isFinal?: boolean) => void;
   onRemoteMagicFx: (effect: SantaMagicEffectType, message: string) => void;
   onRemoteEndCall: () => void;
   onProvideChatSender: (sender: ((text: string) => void) | null) => void;
@@ -535,13 +535,17 @@ function LiveKitActiveStage({
     }
   });
 
-  // 백엔드 산타 AI 및 아이 음성 인식 실시간 자막 수신
+  // 백엔드 산타 AI 및 아이 음성 인식 실시간 자막 수신 (중간 인식 + 최종 확정 모두 지원)
   useDataChannel("santa-transcript", (msg) => {
     try {
       const text = new TextDecoder().decode(msg.payload);
-      const parsed = JSON.parse(text) as { speaker?: "santa" | "child"; text?: string };
+      const parsed = JSON.parse(text) as {
+        speaker?: "santa" | "child";
+        text?: string;
+        isFinal?: boolean;
+      };
       if (parsed.speaker && parsed.text) {
-        onRemoteTranscript(parsed.speaker, parsed.text);
+        onRemoteTranscript(parsed.speaker, parsed.text, parsed.isFinal);
       }
     } catch {
       // ignore
@@ -622,6 +626,7 @@ export default function CallPage() {
     "listening" | "nodding" | "talking" | "laughing"
   >("listening");
   const [childInputText, setChildInputText] = useState("");
+  const [interimChildText, setInterimChildText] = useState("");
   const [detectedGifts, setDetectedGifts] = useState<string[]>(
     note.giftHint && note.giftHint !== "크리스마스 깜짝 선물" ? [note.giftHint] : []
   );
@@ -1537,21 +1542,37 @@ export default function CallPage() {
 
   // 백엔드 산타 AI의 실제 음성 대사 & 아이 음성 인식 결과를 실시간 자막에 반영
   const handleRemoteTranscript = useCallback(
-    (speaker: "santa" | "child", text: string) => {
+    (speaker: "santa" | "child", text: string, isFinal = true) => {
       // loop / hybrid 모드에서는 첫 음성 도착 시 즉시 화면 오픈, anam / simli 단독 모드에서는 비디오 트랙 도착 시 오픈
       if (avatarMode === "loop" || avatarMode === "hybrid") {
         setCallPhase((prev) => (prev === "dialing" ? "connected" : prev));
       }
+
+      if (speaker === "child" && !isFinal) {
+        setInterimChildText(text);
+        return;
+      }
+
+      if (speaker === "child") {
+        setInterimChildText("");
+      }
+
       const currentElapsed = latestStateRef.current.elapsedSec;
-      setTranscript((prev) => [
-        ...prev,
-        {
-          id: `${speaker}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-          speaker,
-          text,
-          timestamp: formatTime(currentElapsed),
-        },
-      ]);
+      setTranscript((prev) => {
+        const last = prev[prev.length - 1];
+        if (last && last.speaker === speaker && last.text === text) {
+          return prev;
+        }
+        return [
+          ...prev,
+          {
+            id: `${speaker}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            speaker,
+            text,
+            timestamp: formatTime(currentElapsed),
+          },
+        ];
+      });
 
       const farewellKeywords = [
         "안녕히 계세요",
@@ -2067,16 +2088,22 @@ export default function CallPage() {
           </div>
         )}
 
-        {/* 연결 완료 후 산타 실시간 자막 배너 */}
+        {/* 연결 완료 후 산타 실시간 자막 배너 + 아이 실시간 음성 인식 자막 */}
         {callPhase === "connected" && (
           <div className="px-4 py-3.5 rounded-2xl bg-[#111827]/80 backdrop-blur-md border border-white/10 space-y-1.5">
             <p className="text-sm text-[#F9F6F0] leading-relaxed font-medium">
               &ldquo;{latestSantaMessage}&rdquo;
             </p>
-            {latestTurn?.speaker === "child" && (
-              <p className="text-xs text-[#D4AF37] truncate pt-1 border-t border-white/[0.08]">
-                나: &ldquo;{latestTurn.text}&rdquo;
+            {interimChildText ? (
+              <p className="text-xs text-emerald-300 truncate pt-1 border-t border-white/[0.08]">
+                🎙️ 인식 중: &ldquo;{interimChildText}&rdquo;
               </p>
+            ) : (
+              latestTurn?.speaker === "child" && (
+                <p className="text-xs text-[#D4AF37] truncate pt-1 border-t border-white/[0.08]">
+                  나: &ldquo;{latestTurn.text}&rdquo;
+                </p>
+              )
             )}
           </div>
         )}

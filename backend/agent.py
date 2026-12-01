@@ -18,6 +18,7 @@ import json
 import logging
 import os
 import re
+import threading
 import time
 from dataclasses import asdict, dataclass, field
 from typing import Any, Optional
@@ -30,71 +31,82 @@ os.environ.setdefault("OTEL_TRACES_EXPORTER", "none")
 os.environ.setdefault("OTEL_METRICS_EXPORTER", "none")
 os.environ.setdefault("OTEL_LOGS_EXPORTER", "none")
 
+_CA_BUNDLE_LOCK = threading.Lock()
+_CA_BUNDLE_CONFIGURED = False
+
+
 # Windows / 사내 네트워크 환경에서 Python 및 Rust(livekit-rtc) 엔진 모두 OS 루트 인증서를 신뢰하도록 설정
 def _configure_windows_ca_bundle() -> None:
-    try:
-        import base64
-        import ssl
-        import certifi
+    global _CA_BUNDLE_CONFIGURED
+    if _CA_BUNDLE_CONFIGURED:
+        return
+    with _CA_BUNDLE_LOCK:
+        if _CA_BUNDLE_CONFIGURED:
+            return
+        try:
+            import base64
+            import ssl
+            import certifi
 
-        bundle_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "combined_cacert.pem")
-        if not os.path.exists(bundle_path):
-            seen_certs: set[bytes] = set()
-            pem_certs: list[str] = []
-            for store_name in ("ROOT", "CA"):
-                for cert, encoding, _ in ssl.enum_certificates(store_name):
-                    if encoding == "x509_asn" and cert not in seen_certs:
-                        seen_certs.add(cert)
-                        b64 = base64.encodebytes(cert).decode("ascii")
-                        pem_certs.append(
-                            f"-----BEGIN CERTIFICATE-----\n{b64}-----END CERTIFICATE-----\n"
-                        )
-            with open(certifi.where(), "r", encoding="utf-8") as f:
-                base_pem = f.read()
-            with open(bundle_path, "w", encoding="utf-8") as f:
-                f.write(base_pem + "\n" + "\n".join(pem_certs))
+            bundle_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "combined_cacert.pem")
+            if not os.path.exists(bundle_path):
+                seen_certs: set[bytes] = set()
+                pem_certs: list[str] = []
+                for store_name in ("ROOT", "CA"):
+                    for cert, encoding, _ in ssl.enum_certificates(store_name):
+                        if encoding == "x509_asn" and cert not in seen_certs:
+                            seen_certs.add(cert)
+                            b64 = base64.encodebytes(cert).decode("ascii")
+                            pem_certs.append(
+                                f"-----BEGIN CERTIFICATE-----\n{b64}-----END CERTIFICATE-----\n"
+                            )
+                with open(certifi.where(), "r", encoding="utf-8") as f:
+                    base_pem = f.read()
+                with open(bundle_path, "w", encoding="utf-8") as f:
+                    f.write(base_pem + "\n" + "\n".join(pem_certs))
 
-        os.environ["SSL_CERT_FILE"] = bundle_path
-        os.environ["REQUESTS_CA_BUNDLE"] = bundle_path
+            os.environ["SSL_CERT_FILE"] = bundle_path
+            os.environ["REQUESTS_CA_BUNDLE"] = bundle_path
 
-        # Python 3.14 OpenSSL VERIFY_X509_STRICT 플래그가 사내 루트 인증서의 Missing Authority Key Identifier를
-        # 거부하지 않도록 기본 SSLContext 생성 시 VERIFY_X509_STRICT 플래그를 해제하고,
-        # 프로세스 시작 시 1회만 인증서 번들을 파싱하여 이벤트 루프 블로킹(오디오 지연)을 완전히 제거합니다.
-        _orig_create_default_context = ssl.create_default_context
-        _shared_server_auth_ctx = _orig_create_default_context(
-            ssl.Purpose.SERVER_AUTH, cafile=bundle_path
-        )
-        if hasattr(ssl, "VERIFY_X509_STRICT"):
-            _shared_server_auth_ctx.verify_flags &= ~ssl.VERIFY_X509_STRICT
-
-        def _relaxed_create_default_context(
-            purpose: Any = ssl.Purpose.SERVER_AUTH,
-            *,
-            cafile: Any = None,
-            capath: Any = None,
-            cadata: Any = None,
-        ) -> ssl.SSLContext:
-            if purpose == ssl.Purpose.SERVER_AUTH and capath is None and cadata is None:
-                return _shared_server_auth_ctx
-            ctx = _orig_create_default_context(
-                purpose, cafile=cafile or bundle_path, capath=capath, cadata=cadata
+            # Python 3.14 OpenSSL VERIFY_X509_STRICT 플래그가 사내 루트 인증서의 Missing Authority Key Identifier를
+            # 거부하지 않도록 기본 SSLContext 생성 시 VERIFY_X509_STRICT 플래그를 해제하고,
+            # 프로세스 시작 시 1회만 인증서 번들을 파싱하여 스레드 경합 및 이벤트 루프 블로킹을 완전히 제거합니다.
+            _orig_create_default_context = ssl.create_default_context
+            _shared_server_auth_ctx = _orig_create_default_context(
+                ssl.Purpose.SERVER_AUTH, cafile=bundle_path
             )
             if hasattr(ssl, "VERIFY_X509_STRICT"):
-                ctx.verify_flags &= ~ssl.VERIFY_X509_STRICT
-            return ctx
+                _shared_server_auth_ctx.verify_flags &= ~ssl.VERIFY_X509_STRICT
 
-        ssl.create_default_context = _relaxed_create_default_context  # type: ignore
+            def _relaxed_create_default_context(
+                purpose: Any = ssl.Purpose.SERVER_AUTH,
+                *,
+                cafile: Any = None,
+                capath: Any = None,
+                cadata: Any = None,
+            ) -> ssl.SSLContext:
+                if purpose == ssl.Purpose.SERVER_AUTH and capath is None and cadata is None:
+                    return _shared_server_auth_ctx
+                ctx = _orig_create_default_context(
+                    purpose, cafile=cafile or bundle_path, capath=capath, cadata=cadata
+                )
+                if hasattr(ssl, "VERIFY_X509_STRICT"):
+                    ctx.verify_flags &= ~ssl.VERIFY_X509_STRICT
+                return ctx
 
-        # livekit.agents 서브프로세스가 agent.py import 이전에 preload한 aiohttp의 캐시된 SSLContext도 함께 갱신하여
-        # Anam 등 자체 aiohttp.ClientSession()을 사용하는 플러그인의 SSL 인증서 오류(Missing Authority Key Identifier)를 방지합니다.
-        try:
-            import aiohttp.connector
+            ssl.create_default_context = _relaxed_create_default_context  # type: ignore
 
-            aiohttp.connector._SSL_CONTEXT_VERIFIED = _shared_server_auth_ctx  # type: ignore[attr-defined]
+            # livekit.agents 서브프로세스가 agent.py import 이전에 preload한 aiohttp의 캐시된 SSLContext도 함께 갱신하여
+            # Anam 등 자체 aiohttp.ClientSession()을 사용하는 플러그인의 SSL 인증서 오류(Missing Authority Key Identifier)를 방지합니다.
+            try:
+                import aiohttp.connector
+
+                aiohttp.connector._SSL_CONTEXT_VERIFIED = _shared_server_auth_ctx  # type: ignore[attr-defined]
+            except Exception:
+                pass
+            _CA_BUNDLE_CONFIGURED = True
         except Exception:
             pass
-    except Exception:
-        pass
 
 
 _configure_windows_ca_bundle()
@@ -240,7 +252,7 @@ def build_santa_system_prompt(note: SecretSantaNote) -> str:
    - **매번 대답을 "호호호"나 "허허허"로 시작하지 마세요! (연속 사용 절대 금지)**
    - 웃음소리("호호호," 또는 "허허허,")는 **첫인사**나 **정말 크게 기뻐하며 칭찬할 때(전체 대화 중 4~5번에 1번 이하)**만 가끔 자연스럽게 쓰고, 평소 대답은 "그래, 우리 {note.childName}이가...", "오, 정말 기특하구나.", "음, 그렇구나.", "맞아, 북극 마을에서도..."처럼 실제 할아버지가 손주와 대화하듯 자연스럽고 다양하게 시작하세요.
    - 목소리 톤이 얇아지거나 여자/젊은이 목소리로 튀지 않도록 **물결표(~)나 과도한 느낌표(!!)를 절대 사용하지 마세요.**
-   - 문장 끝은 가급적 마침표(.)나 물음표(?)로 차분하게 마무리하고, **한 번에 반드시 1~2문장(최대 65자 이내)**으로 짧고 또렷하게 말한 뒤 아이의 대답을 기다리세요.
+   - 문장 끝은 가급적 마침표(.)나 물음표(?)로 차분하게 마무리하고, **줄바꿈 없이 한 문단으로, 한 번에 반드시 1~2문장(최대 65자 이내)**으로 짧고 또렷하게 말한 뒤 아이의 대답을 기다리세요.
    - 숫자와 단위는 아라비아 숫자 대신 자연스러운 한글 발음(예: "여섯 살", "세 번", "열두 시")으로 적어서 음성 합성 지연을 줄이세요.
 2. 동적 정보 활용:
    - 북극의 '착한 어린이 마법 수첩'에서 봤다면서 '{note.praise}'에 대해 구체적으로 칭찬해 주세요.
@@ -698,12 +710,12 @@ async def entrypoint(ctx: JobContext) -> None:
             api_key=os.getenv("DEEPGRAM_API_KEY"),
         )
 
-    # - LLM: Google Gemini Flash (최소 추론 thinking_level=MINIMAL + max_output_tokens=120으로 TTFT 최소화)
+    # - LLM: Google Gemini Flash (최소 추론 thinking_level=MINIMAL + 한국어 문장 잘림 방지를 위해 max_output_tokens=320 확보)
     gemini_model = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip()
     llm_kwargs: dict[str, Any] = {
         "model": gemini_model,
         "temperature": 0.7,
-        "max_output_tokens": 120,
+        "max_output_tokens": 320,
         "api_key": os.getenv("GOOGLE_API_KEY"),
     }
     if "2.5" in gemini_model:
@@ -783,6 +795,7 @@ async def entrypoint(ctx: JobContext) -> None:
     santa_agent = SantaClausAgent(note=note, room=ctx.room)
     last_activity_ts = asyncio.get_event_loop().time()
     last_magic_fx_time = 0.0
+    last_published_child_final: tuple[float, str] = (0.0, "")
     child_turn_count = 0
     nudge_sent = False
     farewell_requested = False
@@ -819,7 +832,7 @@ async def entrypoint(ctx: JobContext) -> None:
     # 사용자/산타 대화가 추가될 때마다 프론트엔드 실시간 자막 및 대화록('santa-transcript' 토픽)으로 즉시 전송
     @session.on("conversation_item_added")
     def _on_conversation_item_added(event: Any) -> None:
-        nonlocal last_activity_ts, last_magic_fx_time, child_turn_count, farewell_requested
+        nonlocal last_activity_ts, last_magic_fx_time, child_turn_count, farewell_requested, last_published_child_final
         try:
             item = getattr(event, "item", None)
             if not item:
@@ -848,6 +861,10 @@ async def entrypoint(ctx: JobContext) -> None:
                     logger.info("Farewell detected from child transcript: %s", text_str)
                     farewell_requested = True
                     asyncio.create_task(_trigger_graceful_hangup(delay_sec=15.0, reason="farewell_timeout"))
+                prev_ts, prev_txt = last_published_child_final
+                if prev_txt == text_str and (now_ts - prev_ts) <= 4.0:
+                    return
+                last_published_child_final = (now_ts, text_str)
             else:
                 santa_agent.record_santa_utterance(text_str)
                 # 산타의 마무리 인사(작별 요청 직후의 답변이거나, 대화 후반부 명확한 작별 멘트)가 끝났을 때 자동 통화 종료
@@ -893,19 +910,39 @@ async def entrypoint(ctx: JobContext) -> None:
         except Exception as exc:
             logger.debug("Could not publish santa-transcript packet: %s", exc)
 
-    # 사용자 발화 시 백그라운드 선물 키워드 추출 및 작별 의사 감지 연결
+    # 사용자 발화 시 실시간 자막(중간/최종) 즉시 전송 + 백그라운드 선물 키워드 추출 및 작별 의사 감지 연결
     @session.on("user_input_transcribed")
     def _on_user_transcribed(event: Any) -> None:
-        nonlocal last_activity_ts, farewell_requested
-        transcript = getattr(event, "transcript", "")
-        is_final = getattr(event, "is_final", True)
-        if transcript:
-            last_activity_ts = asyncio.get_event_loop().time()
-        if is_final and transcript:
+        nonlocal last_activity_ts, farewell_requested, last_published_child_final
+        transcript = str(getattr(event, "transcript", "") or "").strip()
+        is_final = bool(getattr(event, "is_final", True))
+        if not transcript:
+            return
+        now_ts = asyncio.get_event_loop().time()
+        last_activity_ts = now_ts
+        if santa_agent.is_self_echo(transcript):
+            return
+        logger.info("User STT (%s): %s", "final" if is_final else "interim", transcript)
+        if is_final:
+            last_published_child_final = (now_ts, transcript)
             if any(kw in transcript for kw in farewell_keywords):
                 farewell_requested = True
                 asyncio.create_task(_trigger_graceful_hangup(delay_sec=15.0, reason="farewell_timeout"))
             asyncio.create_task(extract_gift_keywords_in_background(transcript, santa_agent))
+        try:
+            packet = json.dumps(
+                {"speaker": "child", "text": transcript, "isFinal": is_final},
+                ensure_ascii=False,
+            ).encode("utf-8")
+            asyncio.create_task(
+                ctx.room.local_participant.publish_data(
+                    packet,
+                    reliable=is_final,
+                    topic="santa-transcript",
+                )
+            )
+        except Exception as exc:
+            logger.debug("Could not publish live user STT packet: %s", exc)
 
     # 프론트엔드 DataChannel 메시지('child-chat', 'parent-whisper', 'santa-vision-speak') 수신 연동
     @ctx.room.on("data_received")
@@ -994,7 +1031,14 @@ async def entrypoint(ctx: JobContext) -> None:
                 if avatar_closed or participant.identity == getattr(avatar, "avatar_identity", ""):
                     return
                 avatar_closed = True
-                asyncio.create_task(avatar.aclose())
+
+                async def _safe_close_avatar() -> None:
+                    try:
+                        await asyncio.wait_for(avatar.aclose(), timeout=3.0)
+                    except Exception:
+                        pass
+
+                asyncio.create_task(_safe_close_avatar())
 
             ctx.room.on("participant_disconnected", _on_participant_disconnected)
         else:
@@ -1004,7 +1048,7 @@ async def entrypoint(ctx: JobContext) -> None:
                 except Exception as restore_exc:
                     logger.warning("Failed to restore orig_audio_tail: %s", restore_exc)
             try:
-                await avatar.aclose()
+                await asyncio.wait_for(avatar.aclose(), timeout=3.0)
             except Exception:
                 pass
 
