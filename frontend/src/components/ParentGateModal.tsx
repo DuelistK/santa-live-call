@@ -51,7 +51,7 @@ export function ParentGateModal({
       onClick={onClose}
     >
       <div
-        className={`relative w-full max-w-[340px] rounded-[30px] bg-gradient-to-b from-[#141F3A] to-[#0B1224] border border-[#E5C158]/45 p-6 text-center space-y-4 shadow-[0_24px_70px_rgba(0,0,0,0.85)] transition-transform ${
+        className={`relative w-full max-w-[340px] rounded-[24px] bg-[#121C30] border border-[#F6E8C6]/15 p-6 text-center space-y-4 shadow-[0_24px_60px_-12px_rgba(0,0,0,0.85)] transition-transform ${
           wrongShake ? "scale-[0.97] border-red-400/70" : "scale-100"
         }`}
         onClick={(e) => e.stopPropagation()}
@@ -60,29 +60,26 @@ export function ParentGateModal({
           type="button"
           onClick={onClose}
           aria-label="닫기"
-          className="absolute top-4 right-4 w-8 h-8 rounded-full bg-white/[0.06] hover:bg-white/[0.12] flex items-center justify-center text-[#FAF7F2]/70"
+          className="absolute top-4 right-4 w-8 h-8 rounded-full bg-white/[0.06] hover:bg-white/[0.12] flex items-center justify-center text-[#C9C1B0] cursor-pointer"
         >
           <X className="w-4 h-4" />
         </button>
 
-        <div className="mx-auto w-12 h-12 rounded-2xl bg-[#E5C158]/15 border border-[#E5C158]/45 flex items-center justify-center text-[#F3DC99]">
+        <div className="mx-auto w-11 h-11 rounded-2xl bg-[#DFBC68]/12 border border-[#DFBC68]/35 flex items-center justify-center text-[#EDD18B]">
           <Lock className="w-5 h-5" />
         </div>
 
         <div className="space-y-1">
-          <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-[#E5C158]">
-            PARENTS ONLY
-          </p>
-          <h3 className="text-lg font-extrabold text-[#FAF7F2]">
+          <h3 className="font-story text-xl font-bold text-[#F7F2E7]">
             부모님 확인 잠금
           </h3>
-          <p className="text-xs text-[#FAF7F2]/65 leading-relaxed">
+          <p className="text-xs text-[#C9C1B0] leading-relaxed">
             아이의 동심을 지키기 위해 정답을 눌러 주세요
           </p>
         </div>
 
-        <div className="py-2.5 rounded-2xl bg-[#080E1E]/85 border border-white/10">
-          <span className="text-2xl font-extrabold tracking-wider text-[#F3DC99]">
+        <div className="py-3 rounded-2xl bg-[#0A1120] border border-[#F6E8C6]/10">
+          <span className="text-2xl font-bold tabular-nums tracking-wider text-[#EDD18B]">
             {puzzle.a} × {puzzle.b} = ?
           </span>
         </div>
@@ -93,7 +90,7 @@ export function ParentGateModal({
               key={c}
               type="button"
               onClick={() => handleSelect(c)}
-              className="h-12 rounded-2xl bg-[#182440] hover:bg-[#233359] active:scale-95 border border-[#E5C158]/35 text-sm font-extrabold text-[#FAF7F2] transition"
+              className="h-12 rounded-xl bg-[#0A1120] hover:bg-[#192640] active:scale-95 border border-[#F6E8C6]/15 hover:border-[#DFBC68]/50 text-sm font-bold tabular-nums text-[#F7F2E7] transition cursor-pointer"
             >
               {c}
             </button>

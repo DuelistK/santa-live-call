@@ -1,7 +1,22 @@
-// 모바일 뷰포트(9:16)에 최적화된 North Pole Magic Portal 앱 컨테이너 레이아웃
+// 모바일 뷰포트(9:16)에 최적화된 북극 동화 감성 앱 레이아웃 & 고운바탕/Noto Sans KR 타이포그래피
 import type { Metadata, Viewport } from "next";
+import { Gowun_Batang, Noto_Sans_KR } from "next/font/google";
 import "./globals.css";
 import { SantaSessionProvider } from "@/context/SantaSessionContext";
+
+const gowunBatang = Gowun_Batang({
+  subsets: ["latin"],
+  weight: ["400", "700"],
+  variable: "--font-story-serif",
+  display: "swap",
+});
+
+const notoSansKr = Noto_Sans_KR({
+  subsets: ["latin"],
+  weight: ["400", "500", "600", "700"],
+  variable: "--font-ui-sans",
+  display: "swap",
+});
 
 export const metadata: Metadata = {
   title: "산타와 영상통화 | Santa Live Call",
@@ -13,7 +28,7 @@ export const viewport: Viewport = {
   initialScale: 1,
   maximumScale: 1,
   userScalable: false,
-  themeColor: "#080E1E",
+  themeColor: "#0A1120",
 };
 
 export default function RootLayout({
@@ -22,21 +37,24 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="ko">
-      <body className="antialiased selection:bg-[#E5C158] selection:text-[#080E1E]">
+    <html
+      lang="ko"
+      className={`${gowunBatang.variable} ${notoSansKr.variable}`}
+    >
+      <body className="font-sans antialiased selection:bg-[#DFBC68]/30 selection:text-[#F7F2E7]">
         <SantaSessionProvider>
-          <div className="relative min-h-dvh w-full flex flex-col items-center justify-center bg-[#040711] sm:py-5 overflow-hidden">
-            {/* 데스크톱/태블릿 뷰에서 스마트폰 프레임 바깥을 감싸는 은은한 오로라 스튜디오 조명 */}
+          <div className="relative min-h-dvh w-full flex flex-col items-center justify-center bg-[#050912] sm:py-5 overflow-hidden">
+            {/* 데스크톱 뷰에서 모바일 프레임을 감싸는 절제된 야간 분위기 조명 */}
             <div
               aria-hidden="true"
-              className="pointer-events-none hidden sm:block absolute -top-32 left-1/3 w-[480px] h-[480px] rounded-full bg-emerald-500/10 blur-[140px]"
+              className="pointer-events-none hidden sm:block absolute -top-40 left-1/3 w-[440px] h-[440px] rounded-full bg-[#1C4D43]/12 blur-[140px]"
             />
             <div
               aria-hidden="true"
-              className="pointer-events-none hidden sm:block absolute -bottom-32 right-1/3 w-[480px] h-[480px] rounded-full bg-[#B81D24]/12 blur-[140px]"
+              className="pointer-events-none hidden sm:block absolute -bottom-40 right-1/3 w-[440px] h-[440px] rounded-full bg-[#8F1E24]/10 blur-[140px]"
             />
 
-            <main className="relative z-10 w-full max-w-[420px] min-h-dvh sm:min-h-[852px] sm:max-h-[900px] bg-[#080E1E] sm:rounded-[46px] sm:border-[1.5px] border-white/[0.13] shadow-[0_36px_100px_rgba(0,0,0,0.9),0_0_0_1px_rgba(229,193,88,0.08)] overflow-hidden flex flex-col">
+            <main className="relative z-10 w-full max-w-[420px] min-h-dvh sm:min-h-[852px] sm:max-h-[900px] bg-[#0A1120] sm:rounded-[44px] sm:border border-[#F6E8C6]/[0.12] shadow-[0_32px_90px_-12px_rgba(0,0,0,0.88)] overflow-hidden flex flex-col">
               {children}
             </main>
           </div>

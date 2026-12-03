@@ -85,29 +85,25 @@ export function HabitStampModal({
       onClick={onClose}
     >
       <div
-        className="relative w-full max-w-[370px] rounded-[32px] bg-gradient-to-b from-[#141F3B] via-[#0E162B] to-[#090E1C] border border-[#E5C158]/50 p-6 space-y-5 shadow-[0_28px_80px_rgba(0,0,0,0.9)]"
+        className="relative w-full max-w-[370px] rounded-[24px] bg-[#121C30] border border-[#F6E8C6]/15 p-6 space-y-5 shadow-[0_24px_60px_-12px_rgba(0,0,0,0.88)]"
         onClick={(e) => e.stopPropagation()}
       >
         <button
           type="button"
           onClick={onClose}
           aria-label="닫기"
-          className="absolute top-4 right-4 w-8 h-8 rounded-full bg-white/[0.06] hover:bg-white/[0.12] flex items-center justify-center text-[#FAF7F2]/75"
+          className="absolute top-4 right-4 w-8 h-8 rounded-full bg-white/[0.06] hover:bg-white/[0.12] flex items-center justify-center text-[#C9C1B0] cursor-pointer"
         >
           <X className="w-4 h-4" />
         </button>
 
         {/* 헤더 */}
-        <div className="text-center space-y-1.5 pt-1">
-          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#E5C158]/15 border border-[#E5C158]/40 text-xs font-bold text-[#F3DC99]">
-            <Sparkles className="w-3.5 h-3.5 text-[#E5C158]" />
-            <span>북극 마법 칭찬 도장판 ({count}/5)</span>
-          </div>
-          <h3 className="text-xl font-extrabold text-[#FAF7F2] pt-1">
-            {displayName}의 약속 도장
+        <div className="text-center space-y-2 pt-1">
+          <h3 className="font-story text-xl font-bold text-[#F7F2E7]">
+            {displayName}의 칭찬 도장판
           </h3>
-          <p className="text-xs font-medium text-[#F3DC99]/90 bg-[#080E1E]/75 border border-white/10 rounded-xl px-3 py-2">
-            🤙 “{mission}”
+          <p className="text-xs font-medium text-[#EDD18B] bg-[#0A1120] border border-[#F6E8C6]/10 rounded-xl px-3.5 py-2.5 leading-relaxed">
+            &ldquo;{mission}&rdquo;
           </p>
         </div>
 
@@ -120,24 +116,24 @@ export function HabitStampModal({
                 key={slot.id}
                 type="button"
                 onClick={() => handleSlotClick(slot.id)}
-                className="flex flex-col items-center gap-1.5 group"
+                className="flex flex-col items-center gap-1.5 group cursor-pointer"
               >
                 <div
                   className={`aspect-square w-full rounded-full flex items-center justify-center transition-all duration-300 ${
                     stamped
-                      ? "chip-gold-active scale-105 shadow-[0_0_20px_rgba(229,193,88,0.5)]"
-                      : "bg-[#090F1F] border border-dashed border-[#E5C158]/35 text-[#FAF7F2]/30 group-hover:border-[#E5C158]/70"
+                      ? "chip-gold-active scale-105"
+                      : "bg-[#0A1120] border border-dashed border-[#DFBC68]/35 text-[#C9C1B0]/35 group-hover:border-[#DFBC68]/70"
                   }`}
                 >
                   <Star
                     className={`w-5 h-5 ${
-                      stamped ? "fill-[#121726] text-[#121726]" : ""
+                      stamped ? "fill-[#0E1628] text-[#0E1628]" : ""
                     }`}
                   />
                 </div>
                 <span
-                  className={`text-[11px] font-bold ${
-                    stamped ? "text-[#F3DC99]" : "text-[#FAF7F2]/45"
+                  className={`text-[11px] font-semibold tabular-nums ${
+                    stamped ? "text-[#EDD18B]" : "text-[#C9C1B0]/65"
                   }`}
                 >
                   {slot.label}
@@ -149,19 +145,20 @@ export function HabitStampModal({
 
         {/* 달성 안내 또는 진행 가이드 */}
         {isCompleted ? (
-          <div className="rounded-2xl bg-gradient-to-r from-[#4E3912]/80 to-[#39270B]/80 border border-[#F3DC99]/60 p-3.5 text-center space-y-1">
-            <p className="text-xs font-extrabold text-[#FFF5CF]">
-              🎉 우와! 약속 도장 5개를 모두 모았어요!
+          <div className="rounded-2xl bg-[#DFBC68]/12 border border-[#DFBC68]/40 p-3.5 text-center space-y-1">
+            <p className="text-xs font-bold text-[#EDD18B] inline-flex items-center justify-center gap-1.5">
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>약속 도장 5개를 모두 모았어요</span>
             </p>
-            <p className="text-[11px] text-[#FAF7F2]/80">
-              지금 산타할아버지에게 전화해서 도장판을 다 채웠다고 자랑해 보세요!
+            <p className="text-xs text-[#F7F2E7]/85">
+              지금 산타할아버지에게 전화해 도장판을 다 채웠다고 자랑해 보세요.
             </p>
           </div>
         ) : (
-          <p className="text-center text-xs text-[#FAF7F2]/60 leading-relaxed">
-            약속을 지킨 날 동그라미를 눌러 황금 별 도장을 찍어 주세요!
+          <p className="text-center text-xs text-[#C9C1B0] leading-relaxed">
+            약속을 지킨 날 동그라미를 눌러 별 도장을 찍어 주세요.
             <br />
-            도장 5개를 모으면 산타할아버지가 특별히 더 칭찬해 줘요 ✨
+            도장 5개를 모으면 산타할아버지가 특별히 칭찬해 줍니다.
           </p>
         )}
 

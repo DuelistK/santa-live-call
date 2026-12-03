@@ -21,6 +21,8 @@ import {
   PencilLine,
   Volume2,
   Square,
+  SlidersHorizontal,
+  BookOpen,
 } from "lucide-react";
 import { useSantaSession } from "@/context/SantaSessionContext";
 import { SantaAvatarMode, SecretSantaNote } from "@/types/santa";
@@ -216,6 +218,7 @@ export default function HomePage() {
   >(null);
   const [showStampModal, setShowStampModal] = useState(false);
   const [showIncomingPicker, setShowIncomingPicker] = useState(false);
+  const [showLabSheet, setShowLabSheet] = useState(false);
   const [draft, setDraft] = useState<SecretSantaNote>(note);
   const [playingTuningSample, setPlayingTuningSample] =
     useState<VoiceTuningSampleKey | null>(null);
@@ -275,6 +278,11 @@ export default function HomePage() {
     }
     if (params.get("story") === "1") {
       setEntryView("story");
+      window.history.replaceState(null, "", "/");
+      return;
+    }
+    if (params.get("view") === "home") {
+      setEntryView("home");
       window.history.replaceState(null, "", "/");
       return;
     }
@@ -393,18 +401,16 @@ export default function HomePage() {
   }
 
   return (
-    <div className="relative flex-1 flex flex-col justify-between bg-[#080E1E] text-[#FAF7F2] px-6 pt-7 pb-8 select-none overflow-hidden">
-      {/* 북극 오로라 & 눈송이 파티클 배경 */}
+    <div className="relative flex-1 flex flex-col justify-between bg-[#0A1120] text-[#F7F2E7] px-6 pt-7 pb-8 select-none overflow-hidden">
+      {/* 북극 밤하늘 배경 */}
       <NorthPoleBackdrop intensity="normal" />
 
-      {/* ============================================================
-          상단 헤더: 북극 연결 가능 배지 & 동심 보호 '부모님 비밀수첩' 버튼
-      ============================================================ */}
+      {/* 상단 헤더: 차분한 연결 상태 & 부모님 수첩 */}
       <header className="relative z-10 flex items-center justify-between gap-2">
         <div className="inline-flex items-center gap-2 px-3.5 py-2 rounded-full glass-pill">
-          <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 shadow-[0_0_10px_rgba(52,211,153,0.9)] animate-pulse" />
-          <span className="text-xs font-semibold text-[#FAF7F2]/90 tracking-tight">
-            북극 연결 가능
+          <span className="w-2 h-2 rounded-full bg-emerald-400" />
+          <span className="text-xs font-medium text-[#F7F2E7]/90">
+            북극 공방 연결됨
           </span>
         </div>
 
@@ -412,59 +418,67 @@ export default function HomePage() {
           type="button"
           onClick={() => requestOpenParentFeature("sheet")}
           aria-label="부모님 비밀 산타 수첩 열기"
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full glass-pill hover:border-[#E5C158]/50 text-xs font-semibold text-[#FAF7F2]/90 transition active:scale-95"
+          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full glass-pill hover:border-[#DFBC68]/45 text-xs font-medium text-[#F7F2E7]/90 transition cursor-pointer active:scale-95"
         >
-          <Lock className="w-3.5 h-3.5 text-[#E5C158]" />
-          <span>부모님 비밀수첩</span>
+          <Lock className="w-3.5 h-3.5 text-[#DFBC68]" />
+          <span>부모님 수첩</span>
         </button>
       </header>
 
-      {/* ============================================================
-          중앙 히어로: 황금 스노우글로브 산타 포털 & 메인 타이포그래피
-      ============================================================ */}
-      <section className="relative z-10 flex flex-col items-center text-center my-auto py-3">
-        <div className="mb-6">
+      {/* 중앙 히어로: 산타 초상화 포털 & 고운바탕 세리프 헤드라인 */}
+      <section className="relative z-10 flex flex-col items-center text-center my-auto py-4">
+        <div className="mb-7">
           <SantaSnowglobePortal mode="home" size="lg" />
         </div>
 
-        <p className="text-[11px] font-bold uppercase tracking-[0.24em] text-[#E5C158] mb-2">
-          NORTH POLE DIRECT CALL
-        </p>
-
-        <h1 className="text-[28px] sm:text-[30px] font-extrabold tracking-tight text-[#FAF7F2] leading-[1.28] drop-shadow-[0_4px_16px_rgba(0,0,0,0.5)]">
-          산타할아버지가 전화를
-          <br />
-          기다리고 있어요
+        <h1 className="font-story text-[27px] sm:text-[29px] font-bold tracking-[-0.02em] text-[#F7F2E7] leading-[1.36]">
+          {hasCustomName ? (
+            <>
+              <span className="text-[#EDD18B]">{note.childName}</span>의 전화를
+              <br />
+              산타가 기다리고 있어요
+            </>
+          ) : (
+            <>
+              산타할아버지가 전화를
+              <br />
+              기다리고 있어요
+            </>
+          )}
         </h1>
 
-        {/* 맞춤 상태 배지 & 칭찬 도장판 진입 배지 */}
-        <div className="mt-4 flex items-center justify-center gap-2 flex-wrap">
+        <p className="mt-2.5 text-[13px] text-[#C9C1B0] leading-relaxed max-w-[300px]">
+          {hasCustomName
+            ? `${note.childAge || "6"}세 맞춤 비밀 수첩이 준비되어 있어요`
+            : "아이 이름을 적어두면 산타가 직접 불러줘요"}
+        </p>
+
+        {/* 맞춤 상태 & 칭찬 도장판 */}
+        <div className="mt-5 flex items-center justify-center gap-2 flex-wrap">
           <button
             type="button"
             onClick={() => requestOpenParentFeature("sheet")}
-            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white/[0.05] hover:bg-white/[0.09] border border-[#E5C158]/35 text-xs font-medium text-[#F3DC99] shadow-sm transition active:scale-95"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[#121C30]/85 hover:bg-[#192640] border border-[#F6E8C6]/15 text-xs font-medium text-[#F2DA9A] transition cursor-pointer active:scale-95"
           >
-            <Sparkles className="w-3.5 h-3.5 text-[#E5C158] shrink-0" />
+            <PencilLine className="w-3.5 h-3.5 text-[#DFBC68] shrink-0" />
             <span>
-              {hasCustomName
-                ? `${note.childName} 어린이 (${note.childAge || "6"}세) 맞춤 준비 완료`
-                : "아이 이름·칭찬 맞춤 준비 (선택)"}
+              {hasCustomName ? "비밀 수첩 수정" : "아이 이름·칭찬 적기"}
             </span>
           </button>
 
           <button
             type="button"
             onClick={() => setShowStampModal(true)}
-            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-[#E5C158]/14 hover:bg-[#E5C158]/22 border border-[#E5C158]/45 text-xs font-bold text-[#FFF2BF] transition active:scale-95"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[#121C30]/85 hover:bg-[#192640] border border-[#F6E8C6]/15 text-xs font-medium text-[#F7F2E7]/90 transition cursor-pointer active:scale-95"
           >
-            <Star className="w-3.5 h-3.5 text-[#E5C158] fill-[#E5C158]" />
-            <span>도장 {habitStamps.length}/5</span>
+            <Star className="w-3.5 h-3.5 text-[#DFBC68] fill-[#DFBC68]" />
+            <span className="tabular-nums">칭찬 도장 {habitStamps.length}/5</span>
           </button>
         </div>
 
-        {/* 다자녀 프로필이 2명 이상일 때 빠른 어린이 전환 칩 */}
+        {/* 다자녀 프로필이 2명 이상일 때 빠른 전환 */}
         {profiles.length > 1 && (
-          <div className="mt-2.5 flex items-center justify-center gap-1.5 flex-wrap">
+          <div className="mt-3 flex items-center justify-center gap-1.5 flex-wrap">
             {profiles.map((prof, idx) => {
               const active = prof.id === activeProfileId;
               const label =
@@ -476,10 +490,10 @@ export default function HomePage() {
                   key={prof.id}
                   type="button"
                   onClick={() => switchProfile(prof.id)}
-                  className={`px-2.5 py-1 rounded-full text-[11px] font-bold transition ${
+                  className={`px-3 py-1 rounded-full text-[11px] font-semibold transition cursor-pointer ${
                     active
-                      ? "bg-[#E5C158] text-[#080E1E]"
-                      : "bg-white/[0.05] text-[#FAF7F2]/60 hover:text-white border border-white/10"
+                      ? "bg-[#DFBC68] text-[#0E1628]"
+                      : "bg-[#121C30]/75 text-[#C9C1B0] hover:text-[#F7F2E7] border border-[#F6E8C6]/10"
                   }`}
                 >
                   {label}
@@ -490,147 +504,27 @@ export default function HomePage() {
         )}
       </section>
 
-      {/* ============================================================
-          하단 푸터: 4종 영상 모드 선택기 + 메인 영상통화 CTA + 수신 전화 예약
-      ============================================================ */}
-      <footer className="relative z-10 flex flex-col items-center gap-2.5">
-        {/* 런칭 전 4종 아바타·영상 모드 원터치 비교 선택 바 */}
-        <div className="w-full p-2 rounded-2xl bg-[#111A30]/85 border border-white/10 space-y-1.5">
-          <div className="flex items-center justify-between px-1">
-            <span className="text-[10px] font-bold uppercase tracking-wider text-[#E5C158]">
-              산타 영상 모드 선택 (4종 테스트)
-            </span>
-            <span className="text-[10px] text-[#FAF7F2]/60">
-              {
-                AVATAR_MODE_OPTIONS.find(
-                  (m) => m.mode === (note.avatarProvider || "anam")
-                )?.desc
-              }
-            </span>
-          </div>
-          <div className="grid grid-cols-4 gap-1.5">
-            {AVATAR_MODE_OPTIONS.map((item) => {
-              const active = (note.avatarProvider || "anam") === item.mode;
-              return (
-                <button
-                  key={item.mode}
-                  type="button"
-                  onClick={() => setNote({ ...note, avatarProvider: item.mode })}
-                  className={`py-1.5 px-1 rounded-xl text-center transition active:scale-95 ${
-                    active
-                      ? "bg-[#E5C158] text-[#080E1E] font-extrabold shadow-[0_0_14px_rgba(229,193,88,0.4)]"
-                      : "bg-[#0A1020]/80 text-[#FAF7F2]/70 hover:text-white border border-white/10 font-semibold"
-                  }`}
-                >
-                  <div className="text-[11px] leading-tight truncate">
-                    {item.shortLabel}
-                  </div>
-                  <div
-                    className={`text-[9px] mt-0.5 ${
-                      active ? "text-[#080E1E]/80 font-bold" : "text-[#E5C158]/80"
-                    }`}
-                  >
-                    {item.costBadge}
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-
-          {/* 현재 연동된 산타 목소리 튜닝 전/후 비교 미리듣기 */}
-          <div className="pt-1.5 mt-1 border-t border-white/10 space-y-1.5">
-            <div className="flex items-center justify-between px-1">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-[#E5C158]">
-                🎙️ 현재 산타 목소리 튜닝 비교
-              </span>
-              <span className="text-[10px] text-[#FAF7F2]/60">
-                탭해서 전/후 바로 비교
-              </span>
-            </div>
-            <div className="grid grid-cols-2 gap-1.5">
-              {VOICE_TUNING_SAMPLES.map((sample) => {
-                const isPlaying = playingTuningSample === sample.key;
-                const isApplied = sample.key === "after";
-                return (
-                  <button
-                    key={sample.key}
-                    type="button"
-                    onClick={() =>
-                      toggleTuningSample(sample.key, sample.sampleUrl)
-                    }
-                    className={`py-1.5 px-2.5 rounded-xl flex items-center justify-between gap-2 text-left transition active:scale-95 ${
-                      isPlaying
-                        ? "bg-[#E5C158] text-[#080E1E] font-extrabold shadow-[0_0_14px_rgba(229,193,88,0.4)]"
-                        : isApplied
-                        ? "bg-[#E5C158]/14 text-[#FAF7F2] hover:bg-[#E5C158]/22 border border-[#E5C158]/45 font-semibold"
-                        : "bg-[#0A1020]/80 text-[#FAF7F2]/80 hover:text-white border border-white/10 font-semibold"
-                    }`}
-                  >
-                    <div className="min-w-0">
-                      <div className="text-[11px] leading-tight truncate">
-                        {sample.label}
-                      </div>
-                      <div
-                        className={`text-[9px] mt-0.5 truncate ${
-                          isPlaying
-                            ? "text-[#080E1E]/80 font-bold"
-                            : isApplied
-                            ? "text-[#F3DC99]"
-                            : "text-[#FAF7F2]/55"
-                        }`}
-                      >
-                        {sample.sublabel}
-                      </div>
-                    </div>
-                    <span
-                      className={`w-6 h-6 rounded-full flex items-center justify-center shrink-0 ${
-                        isPlaying
-                          ? "bg-[#080E1E]/15 text-[#080E1E]"
-                          : "bg-white/10 text-[#E5C158]"
-                      }`}
-                    >
-                      {isPlaying ? (
-                        <Square className="w-2.5 h-2.5 fill-current" />
-                      ) : (
-                        <Volume2 className="w-3 h-3" />
-                      )}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        </div>
-
+      {/* 하단 액션 독: 1차 메인 통화 + 2차 수신 예약 + 절제된 3종 유틸리티 */}
+      <footer className="relative z-10 flex flex-col items-center gap-3">
         <button
           type="button"
           onClick={handleImmediateCall}
-          className="w-full h-16 rounded-full btn-velvet-crimson active:scale-[0.98] text-[#FAF7F2] font-bold text-[17px] tracking-tight flex items-center justify-center gap-3 transition-all duration-200"
+          className="w-full h-15 py-4 rounded-full btn-velvet-crimson active:scale-[0.98] text-[#F7F2E7] font-semibold text-[16px] tracking-[-0.01em] flex items-center justify-center gap-2.5 transition cursor-pointer"
         >
-          <span className="w-9 h-9 rounded-full bg-white/15 border border-white/20 flex items-center justify-center shadow-inner">
-            <Video className="w-4 h-4 fill-current" />
-          </span>
+          <Video className="w-4 h-4 fill-current" />
           <span>산타와 영상통화 시작하기</span>
         </button>
 
-        {/* 산타에게서 먼저 걸려오는 수신 전화 예약 버튼 */}
         <button
           type="button"
           onClick={() => requestOpenParentFeature("incoming")}
-          className="w-full h-11 rounded-full glass-pill hover:border-[#E5C158]/45 text-xs font-semibold text-[#F3DC99] flex items-center justify-center gap-2 transition active:scale-[0.99]"
+          className="w-full h-12 rounded-full glass-pill hover:border-[#DFBC68]/40 text-xs font-medium text-[#F2DA9A] flex items-center justify-center gap-2 transition cursor-pointer active:scale-[0.99]"
         >
-          <PhoneIncoming className="w-3.5 h-3.5 text-[#E5C158]" />
-          <span>산타에게서 먼저 전화 걸려오기 (수신 예약)</span>
+          <PhoneIncoming className="w-3.5 h-3.5 text-[#DFBC68]" />
+          <span>산타에게서 먼저 전화 걸려오기</span>
         </button>
 
-        <div className="flex items-center justify-between w-full px-2 pt-0.5 text-xs font-medium text-[#FAF7F2]/55">
-          <button
-            type="button"
-            onClick={() => requestOpenParentFeature("sheet")}
-            className="hover:text-[#F3DC99] transition py-0.5"
-          >
-            아이 맞춤 설정
-          </button>
+        <div className="flex items-center justify-between w-full px-1 pt-1 text-xs font-medium text-[#C9C1B0]">
           <button
             type="button"
             onClick={() => {
@@ -638,21 +532,190 @@ export default function HomePage() {
               setPlayingTuningSample(null);
               setEntryView("story");
             }}
-            className="inline-flex items-center gap-1 hover:text-[#F3DC99] transition py-0.5 text-[#E5C158]/80"
+            className="inline-flex items-center gap-1 hover:text-[#F2DA9A] transition py-1 cursor-pointer"
           >
-            <Sparkles className="w-3 h-3" />
+            <BookOpen className="w-3.5 h-3.5 text-[#DFBC68]/85" />
             <span>스토리 보기</span>
           </button>
+
+          <button
+            type="button"
+            onClick={() => setShowLabSheet(true)}
+            className="inline-flex items-center gap-1 hover:text-[#F2DA9A] transition py-1 cursor-pointer"
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5 text-[#DFBC68]/85" />
+            <span>영상·음성 설정</span>
+          </button>
+
           <button
             type="button"
             onClick={() => router.push("/report")}
-            className="inline-flex items-center gap-0.5 hover:text-[#F3DC99] transition py-0.5"
+            className="inline-flex items-center gap-0.5 hover:text-[#F2DA9A] transition py-1 cursor-pointer"
           >
-            <span>지난 통화 리포트</span>
+            <span>통화 기록</span>
             <ChevronRight className="w-3.5 h-3.5" />
           </button>
         </div>
       </footer>
+
+      {/* 모달 0: 영상 모드 4종 & 목소리 튜닝 비교 시트 (점진적 공개) */}
+      {showLabSheet && (
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[#050912]/80 backdrop-blur-sm p-3"
+          onClick={() => {
+            previewAudioRef.current?.pause();
+            setPlayingTuningSample(null);
+            setShowLabSheet(false);
+          }}
+        >
+          <div
+            className="w-full max-w-[392px] rounded-[24px] bg-[#121C30] border border-[#F6E8C6]/15 p-5 space-y-5 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <div>
+                <h2 className="font-story text-lg font-bold text-[#F7F2E7]">
+                  영상 · 음성 설정
+                </h2>
+                <p className="text-xs text-[#C9C1B0] mt-0.5">
+                  아바타 영상 방식과 산타 목소리 튜닝을 비교해 볼 수 있어요.
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="닫기"
+                onClick={() => {
+                  previewAudioRef.current?.pause();
+                  setPlayingTuningSample(null);
+                  setShowLabSheet(false);
+                }}
+                className="w-8 h-8 rounded-full bg-white/[0.06] hover:bg-white/[0.12] flex items-center justify-center text-[#C9C1B0] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* 4종 아바타 모드 선택 */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-[#F7F2E7]">
+                  산타 영상 모드
+                </span>
+                <span className="text-[11px] text-[#DFBC68]">
+                  {
+                    AVATAR_MODE_OPTIONS.find(
+                      (m) => m.mode === (note.avatarProvider || "anam")
+                    )?.shortLabel
+                  }
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                {AVATAR_MODE_OPTIONS.map((item) => {
+                  const active = (note.avatarProvider || "anam") === item.mode;
+                  return (
+                    <button
+                      key={item.mode}
+                      type="button"
+                      onClick={() =>
+                        setNote({ ...note, avatarProvider: item.mode })
+                      }
+                      className={`p-3 rounded-xl text-left border transition cursor-pointer active:scale-[0.98] ${
+                        active
+                          ? "bg-[#DFBC68]/15 border-[#DFBC68] text-[#F7F2E7]"
+                          : "bg-[#0A1120] border-[#F6E8C6]/10 text-[#C9C1B0] hover:border-[#F6E8C6]/25"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="text-xs font-semibold text-[#F7F2E7] truncate">
+                          {item.shortLabel}
+                        </span>
+                        <span className="text-[10px] font-medium text-[#DFBC68] shrink-0">
+                          {item.costBadge.replace(" ⭐", "")}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-[#C9C1B0]/85 mt-1 leading-snug line-clamp-2">
+                        {item.desc}
+                      </p>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* 현재 산타 목소리 튜닝 전/후 비교 */}
+            <div className="space-y-2 pt-1 border-t border-[#F6E8C6]/10">
+              <div className="flex items-center justify-between pt-2">
+                <span className="text-xs font-semibold text-[#F7F2E7]">
+                  산타 목소리 튜닝 비교
+                </span>
+                <span className="text-[11px] text-[#C9C1B0]">
+                  탭해서 전/후 비교
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                {VOICE_TUNING_SAMPLES.map((sample) => {
+                  const isPlaying = playingTuningSample === sample.key;
+                  const isApplied = sample.key === "after";
+                  return (
+                    <button
+                      key={sample.key}
+                      type="button"
+                      onClick={() =>
+                        toggleTuningSample(sample.key, sample.sampleUrl)
+                      }
+                      className={`p-3 rounded-xl flex items-center justify-between gap-2 text-left border transition cursor-pointer active:scale-[0.98] ${
+                        isPlaying
+                          ? "bg-[#DFBC68] text-[#0E1628] border-[#F2DA9A]"
+                          : isApplied
+                          ? "bg-[#DFBC68]/12 text-[#F7F2E7] border-[#DFBC68]/45 hover:bg-[#DFBC68]/18"
+                          : "bg-[#0A1120] text-[#F7F2E7]/85 border-[#F6E8C6]/12 hover:border-[#F6E8C6]/25"
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold leading-tight truncate">
+                          {sample.label}
+                        </div>
+                        <div
+                          className={`text-[10px] mt-0.5 truncate ${
+                            isPlaying ? "text-[#0E1628]/80" : "text-[#C9C1B0]"
+                          }`}
+                        >
+                          {sample.sublabel}
+                        </div>
+                      </div>
+                      <span
+                        className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 ${
+                          isPlaying
+                            ? "bg-[#0E1628]/15 text-[#0E1628]"
+                            : "bg-white/10 text-[#DFBC68]"
+                        }`}
+                      >
+                        {isPlaying ? (
+                          <Square className="w-3 h-3 fill-current" />
+                        ) : (
+                          <Volume2 className="w-3.5 h-3.5" />
+                        )}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                previewAudioRef.current?.pause();
+                setPlayingTuningSample(null);
+                setShowLabSheet(false);
+              }}
+              className="w-full h-11 rounded-full bg-[#0A1120] hover:bg-[#17233B] border border-[#F6E8C6]/15 text-xs font-semibold text-[#F7F2E7] transition cursor-pointer"
+            >
+              완료
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* ============================================================
           모달 1: 어른 확인 잠금 게이트 (Parent Gate)
@@ -773,11 +836,11 @@ export default function HomePage() {
             {/* 봉투 왁스실 엠블럼 & 타이틀 */}
             <div className="text-center space-y-1 pt-1">
               <GoldWaxEnvelopeBadge />
-              <h2 className="text-xl font-extrabold tracking-tight text-[#FAF7F2] pt-1">
+              <h2 className="font-story text-xl font-bold tracking-[-0.02em] text-[#F7F2E7] pt-1">
                 부모님 비밀 산타 수첩
               </h2>
-              <p className="text-xs text-[#FAF7F2]/60">
-                아이 몰래 입력하면 산타가 대화에 반영해요
+              <p className="text-xs text-[#C9C1B0]">
+                아이 몰래 적어두면 산타가 대화에 자연스럽게 반영해요
               </p>
             </div>
 
@@ -953,15 +1016,13 @@ export default function HomePage() {
             {/* 2. 산타가 칭찬해 줄 일 (원터치 칩 + 직접 입력) */}
             <div className="space-y-2">
               <div className="flex items-center justify-between">
-                <label className="flex items-center gap-1.5 text-xs font-semibold text-[#FAF7F2]/80">
-                  <span role="img" aria-hidden="true">
-                    🌟
-                  </span>
+                <label className="flex items-center gap-1.5 text-xs font-semibold text-[#F7F2E7]/85">
+                  <Star className="w-3.5 h-3.5 text-[#DFBC68]" />
                   <span>산타가 칭찬해 줄 일</span>
                 </label>
                 {isCustomPraise ? (
-                  <span className="text-[11px] font-bold text-[#F3DC99]">
-                    ✨ 직접 입력됨
+                  <span className="text-[11px] font-semibold text-[#EDD18B]">
+                    직접 입력됨
                   </span>
                 ) : (
                   <button
@@ -1034,15 +1095,13 @@ export default function HomePage() {
             {/* 3. 손가락 걸고 약속할 습관 (원터치 칩 + 직접 입력) */}
             <div className="space-y-2">
               <div className="flex items-center justify-between">
-                <label className="flex items-center gap-1.5 text-xs font-semibold text-[#FAF7F2]/80">
-                  <span role="img" aria-hidden="true">
-                    🤙
-                  </span>
+                <label className="flex items-center gap-1.5 text-xs font-semibold text-[#F7F2E7]/85">
+                  <Check className="w-3.5 h-3.5 text-[#DFBC68]" />
                   <span>손가락 걸고 약속할 습관</span>
                 </label>
                 {isCustomMission ? (
-                  <span className="text-[11px] font-bold text-[#F3DC99]">
-                    ✨ 직접 입력됨
+                  <span className="text-[11px] font-semibold text-[#EDD18B]">
+                    직접 입력됨
                   </span>
                 ) : (
                   <button
@@ -1116,74 +1175,23 @@ export default function HomePage() {
 
             {/* 4. 몰래 알려주는 선물 힌트 */}
             <div>
-              <label className="flex items-center gap-1.5 text-xs font-semibold text-[#FAF7F2]/80 mb-1.5">
-                <Gift className="w-3.5 h-3.5 text-[#E5C158]" />
+              <label className="flex items-center gap-1.5 text-xs font-semibold text-[#F7F2E7]/85 mb-1.5">
+                <Gift className="w-3.5 h-3.5 text-[#DFBC68]" />
                 <span>몰래 알려주는 선물 힌트</span>
               </label>
-              <div className="relative flex items-center">
-                <span
-                  className="absolute left-3.5 text-sm select-none"
-                  role="img"
-                  aria-hidden="true"
-                >
-                  🎁
-                </span>
-                <input
-                  type="text"
-                  value={
-                    draft.giftHint === "크리스마스 깜짝 선물"
-                      ? ""
-                      : draft.giftHint
-                  }
-                  onChange={(e) =>
-                    setDraft({ ...draft, giftHint: e.target.value })
-                  }
-                  placeholder="예: 레고 소방차, 티니핑 인형 (선택)"
-                  className="w-full h-11 pl-10 pr-3.5 rounded-xl bg-[#1A243B]/85 border border-white/15 text-sm font-medium text-[#FAF7F2] placeholder-[#FAF7F2]/35 focus:outline-none focus:border-[#E5C158]"
-                />
-              </div>
-            </div>
-
-            {/* 5. 산타 영상 렌더링 모드 선택 (4종 비교) */}
-            <div>
-              <label className="flex items-center justify-between text-xs font-semibold text-[#FAF7F2]/80 mb-2">
-                <span>🎬 산타 영상 렌더링 모드 (4종 비교)</span>
-                <span className="text-[10px] text-[#E5C158] font-bold">
-                  런칭 전 비교 테스트용
-                </span>
-              </label>
-              <div className="grid grid-cols-2 gap-2">
-                {AVATAR_MODE_OPTIONS.map((opt) => {
-                  const selected =
-                    (draft.avatarProvider || "anam") === opt.mode;
-                  return (
-                    <button
-                      key={opt.mode}
-                      type="button"
-                      onClick={() =>
-                        setDraft({ ...draft, avatarProvider: opt.mode })
-                      }
-                      className={`p-2.5 rounded-2xl text-left border transition active:scale-[0.98] ${
-                        selected
-                          ? "bg-[#E5C158]/18 border-[#E5C158] text-[#FAF7F2] shadow-[0_0_16px_rgba(229,193,88,0.2)]"
-                          : "bg-[#141D32]/90 border-white/12 text-[#FAF7F2]/70 hover:border-white/25"
-                      }`}
-                    >
-                      <div className="flex items-center justify-between">
-                        <span className="text-xs font-extrabold text-[#FAF7F2]">
-                          {opt.title}
-                        </span>
-                        <span className="text-[9px] px-1.5 py-0.5 rounded-full bg-[#E5C158]/20 text-[#F3DC99] font-bold">
-                          {opt.costBadge}
-                        </span>
-                      </div>
-                      <p className="text-[10px] text-[#FAF7F2]/60 mt-1 leading-snug">
-                        {opt.desc}
-                      </p>
-                    </button>
-                  );
-                })}
-              </div>
+              <input
+                type="text"
+                value={
+                  draft.giftHint === "크리스마스 깜짝 선물"
+                    ? ""
+                    : draft.giftHint
+                }
+                onChange={(e) =>
+                  setDraft({ ...draft, giftHint: e.target.value })
+                }
+                placeholder="예: 레고 소방차, 티니핑 인형 (선택)"
+                className="w-full h-11 px-3.5 rounded-xl bg-[#1A243B]/85 border border-[#F6E8C6]/15 text-sm font-medium text-[#F7F2E7] placeholder-[#C9C1B0]/45 focus:outline-none focus:border-[#DFBC68]"
+              />
             </div>
 
             {/* 시트 하단 액션 버튼 */}

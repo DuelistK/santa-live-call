@@ -4,19 +4,48 @@
 
 :root {
   color-scheme: dark;
+  --surface-canvas: #0a1120;
+  --surface-elevated: #121c30;
+  --ink-primary: #f7f2e7;
+  --ink-secondary: #c9c1b0;
+  --accent-brass: #dfbc68;
+  --accent-crimson: #b5232a;
 }
 
 body {
-  background-color: #050913;
-  color: #FAF7F2;
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Pretendard",
-    "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
+  background-color: var(--surface-canvas);
+  color: var(--ink-primary);
+  font-family: var(--font-ui-sans), -apple-system, BlinkMacSystemFont,
+    "Apple SD Gothic Neo", "Pretendard", sans-serif;
   min-height: 100dvh;
   overflow-x: hidden;
   -webkit-font-smoothing: antialiased;
+  caret-color: var(--accent-brass);
+  word-break: keep-all;
+  overflow-wrap: break-word;
 }
 
-/* LiveKit 컨테이너가 항상 전체 스테이지 높이와 너비를 100% 채우도록 강제 (모바일 아바타 비디오 0px 방지) */
+/* 동화적 감성과 따뜻함을 전달하는 세리프 디스플레이 서체 */
+.font-story {
+  font-family: var(--font-story-serif), "Batang", Georgia, serif;
+  text-wrap: balance;
+}
+
+/* 일관된 키보드 포커스 링 & 탭 하이라이트 정리 */
+button,
+a,
+input {
+  -webkit-tap-highlight-color: transparent;
+}
+
+button:focus-visible,
+a:focus-visible,
+input:focus-visible {
+  outline: 2px solid rgba(223, 188, 104, 0.7);
+  outline-offset: 2px;
+}
+
+/* LiveKit 컨테이너가 항상 전체 스테이지 높이와 너비를 100% 채우도록 강제 */
 .lk-room-container {
   position: absolute;
   inset: 0;
@@ -24,7 +53,7 @@ body {
   height: 100%;
 }
 
-/* 세련된 샴페인 골드 스크롤바 */
+/* 절제된 앤틱 브라스 스크롤바 */
 ::-webkit-scrollbar {
   width: 4px;
   height: 4px;
@@ -33,7 +62,7 @@ body {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(229, 193, 88, 0.28);
+  background: rgba(223, 188, 104, 0.25);
   border-radius: 9999px;
 }
 
@@ -44,10 +73,10 @@ body {
     opacity: 0;
   }
   15% {
-    opacity: 0.75;
+    opacity: 0.65;
   }
   85% {
-    opacity: 0.55;
+    opacity: 0.45;
   }
   100% {
     transform: translate3d(10px, 860px, 0);
@@ -83,19 +112,19 @@ body {
     transform: scale(1) translate3d(0, 0, 0);
   }
   100% {
-    transform: scale(1.1) translate3d(0, -1.5%, 0);
+    transform: scale(1.08) translate3d(0, -1.2%, 0);
   }
 }
 
 .animate-ken-burns {
-  animation: kenBurnsSlow 14s ease-out forwards;
+  animation: kenBurnsSlow 15s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
 /* 스토리 챕터 텍스트 감성 등장 트랜지션 */
 @keyframes storyFadeUp {
   0% {
     opacity: 0;
-    transform: translate3d(0, 16px, 0);
+    transform: translate3d(0, 12px, 0);
   }
   100% {
     opacity: 1;
@@ -104,18 +133,18 @@ body {
 }
 
 .animate-story-fade-up {
-  animation: storyFadeUp 0.7s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation: storyFadeUp 0.65s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
-/* 황금 왁스실 봉인 스탬프 애니메이션 */
+/* 황금 왁스실 봉인 스탬프 (단일 시그니처 모션) */
 @keyframes waxSealStamp {
   0% {
     opacity: 0;
-    transform: scale(2.1) rotate(-18deg);
+    transform: scale(1.85) rotate(-14deg);
   }
-  60% {
+  65% {
     opacity: 1;
-    transform: scale(0.92) rotate(3deg);
+    transform: scale(0.95) rotate(2deg);
   }
   100% {
     opacity: 1;
@@ -124,86 +153,77 @@ body {
 }
 
 .animate-wax-seal {
-  animation: waxSealStamp 0.65s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation: waxSealStamp 0.62s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
-/* 별빛 반짝임 & 금박 쉬머 효과 */
+/* 별빛 반짝임 */
 @keyframes twinkleStar {
   0%, 100% {
-    opacity: 0.25;
-    transform: scale(0.8);
+    opacity: 0.3;
+    transform: scale(0.85);
   }
   50% {
-    opacity: 1;
-    transform: scale(1.25);
+    opacity: 0.95;
+    transform: scale(1.15);
   }
 }
 
 .animate-twinkle {
-  animation: twinkleStar 2.6s ease-in-out infinite;
+  animation: twinkleStar 2.8s ease-in-out infinite;
 }
 
-@keyframes goldShimmer {
-  0% {
-    transform: translateX(-120%) skewX(-20deg);
+/* 동작 줄이기 환경설정(prefers-reduced-motion) 존중 */
+@media (prefers-reduced-motion: reduce) {
+  .animate-snow-drift,
+  .animate-ken-burns,
+  .animate-story-fade-up,
+  .animate-wax-seal,
+  .animate-twinkle,
+  .animate-aurora-breathe,
+  .animate-orbit-slow,
+  .animate-orbit-reverse,
+  .animate-pulse,
+  .animate-ping {
+    animation: none !important;
+    transition: none !important;
   }
-  100% {
-    transform: translateX(220%) skewX(-20deg);
-  }
 }
 
-.animate-gold-shimmer {
-  animation: goldShimmer 3.2s ease-in-out infinite;
-}
-
-/* 프로스티드 다크 글래스 패널 & 벨벳 크림슨 CTA */
+/* 절제된 북극 스토리북 표면 & 벨벳 크림슨 CTA */
 @layer components {
   .glass-card {
     background: linear-gradient(
       180deg,
-      rgba(22, 33, 58, 0.78) 0%,
-      rgba(13, 20, 38, 0.86) 100%
+      rgba(20, 31, 53, 0.92) 0%,
+      rgba(13, 21, 38, 0.96) 100%
     );
-    backdrop-filter: blur(18px);
-    -webkit-backdrop-filter: blur(18px);
-    border: 1px solid rgba(255, 255, 255, 0.11);
-    box-shadow: 0 18px 44px rgba(0, 0, 0, 0.45),
-      inset 0 1px 0 rgba(255, 255, 255, 0.12);
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
+    border: 1px solid rgba(246, 232, 198, 0.12);
+    box-shadow: 0 18px 40px -12px rgba(0, 0, 0, 0.58);
   }
 
   .glass-pill {
-    background: rgba(18, 27, 48, 0.72);
-    backdrop-filter: blur(14px);
-    -webkit-backdrop-filter: blur(14px);
-    border: 1px solid rgba(255, 255, 255, 0.13);
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28),
-      inset 0 1px 0 rgba(255, 255, 255, 0.1);
+    background: rgba(18, 28, 48, 0.78);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border: 1px solid rgba(246, 232, 198, 0.13);
   }
 
   .btn-velvet-crimson {
-    background: linear-gradient(180deg, #C9252D 0%, #9E1920 55%, #841218 100%);
-    border: 1px solid rgba(243, 220, 153, 0.55);
-    box-shadow: 0 14px 36px rgba(184, 29, 36, 0.52),
-      0 0 24px rgba(201, 37, 45, 0.28),
-      inset 0 1px 1px rgba(255, 255, 255, 0.28);
+    background: linear-gradient(180deg, #bf262e 0%, #9b1a21 100%);
+    border: 1px solid rgba(243, 220, 153, 0.32);
+    box-shadow: 0 12px 28px -6px rgba(0, 0, 0, 0.55),
+      inset 0 1px 0 rgba(255, 255, 255, 0.2);
   }
 
   .btn-velvet-crimson:hover {
-    background: linear-gradient(180deg, #D62B34 0%, #AD1D25 55%, #91151C 100%);
-    box-shadow: 0 16px 42px rgba(201, 37, 45, 0.65),
-      0 0 30px rgba(229, 193, 88, 0.24),
-      inset 0 1px 1px rgba(255, 255, 255, 0.35);
+    background: linear-gradient(180deg, #cc2c34 0%, #a81d25 100%);
   }
 
   .chip-gold-active {
-    background: linear-gradient(
-      135deg,
-      rgba(243, 220, 153, 0.96) 0%,
-      rgba(218, 178, 80, 0.94) 100%
-    );
-    color: #121726;
-    border: 1px solid rgba(255, 244, 206, 0.95);
-    box-shadow: 0 6px 20px rgba(229, 193, 88, 0.32),
-      inset 0 1px 0 rgba(255, 255, 255, 0.65);
+    background: #dfbc68;
+    color: #0e1628;
+    border: 1px solid #f2da9a;
   }
 }
