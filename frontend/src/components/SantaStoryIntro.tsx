@@ -110,12 +110,14 @@ const STORY_CHAPTERS = [
 
 interface SantaStoryIntroProps {
   initialNote: SecretSantaNote;
+  preloadedCarolAudio?: HTMLAudioElement | null;
   onComplete: (savedNote: SecretSantaNote, startCallNow: boolean) => void;
   onSkip: () => void;
 }
 
 export function SantaStoryIntro({
   initialNote,
+  preloadedCarolAudio = null,
   onComplete,
   onSkip,
 }: SantaStoryIntroProps) {
@@ -124,11 +126,12 @@ export function SantaStoryIntro({
   const [wizardStep, setWizardStep] = useState<1 | 2 | 3>(1);
   const [draft, setDraft] = useState<SecretSantaNote>(initialNote);
   const [carolPlaying, setCarolPlaying] = useState(false);
+  const [carolBlockedByBrowser, setCarolBlockedByBrowser] = useState(false);
   const [userMutedCarol, setUserMutedCarol] = useState(false);
   const [playingTeaser, setPlayingTeaser] = useState(false);
   const [sealReady, setSealReady] = useState(false);
 
-  const carolAudioRef = useRef<HTMLAudioElement | null>(null);
+  const carolAudioRef = useRef<HTMLAudioElement | null>(preloadedCarolAudio);
   const userMutedRef = useRef(false);
   const playingTeaserRef = useRef(false);
   const audioCtxRef = useRef<AudioContext | null>(null);
@@ -144,7 +147,7 @@ export function SantaStoryIntro({
     playingTeaserRef.current = playingTeaser;
   }, [playingTeaser]);
 
-  // 퍼블릭 도메인 크리스마스 캐롤 BGM (Silent Night + We Wish You a Merry Christmas) 초기화 및 자동 재생
+  // 퍼블릭 도메인 크리스마스 캐롤 BGM (Silent Night + We Wish You a Merry Christmas)
   const startCarolPlayback = useCallback(() => {
     if (typeof window === "undefined") return;
     if (userMutedRef.current || playingTeaserRef.current) return;
@@ -155,17 +158,22 @@ export function SantaStoryIntro({
       carolAudioRef.current = audio;
     }
     const audio = carolAudioRef.current;
+    audio.loop = true;
+    audio.volume = 0.34;
     if (!audio.paused) {
       setCarolPlaying(true);
+      setCarolBlockedByBrowser(false);
       return;
     }
     audio
       .play()
       .then(() => {
         setCarolPlaying(true);
+        setCarolBlockedByBrowser(false);
       })
       .catch(() => {
         setCarolPlaying(false);
+        setCarolBlockedByBrowser(true);
       });
   }, []);
 
@@ -178,18 +186,29 @@ export function SantaStoryIntro({
 
   useEffect(() => {
     startCarolPlayback();
-    // 브라우저 자동재생 정책으로 대기 중일 때 첫 화면 터치/클릭 시 자연스럽게 캐롤 시작
-    const handleFirstGesture = () => {
-      if (!userMutedRef.current && !playingTeaserRef.current) {
-        startCarolPlayback();
+
+    // 브라우저 자동재생 정책으로 대기 중일 때, 화면의 첫 click/touchend 시 자동으로 캐롤 시작
+    // (캐롤 토글 버튼 자체를 누른 경우는 중복 토글 방지를 위해 제외)
+    const handleUnlockGesture = (ev: Event) => {
+      const target = ev.target as HTMLElement | null;
+      if (target?.closest("[data-carol-toggle='true']")) return;
+      if (userMutedRef.current || playingTeaserRef.current) return;
+      if (carolAudioRef.current && !carolAudioRef.current.paused) {
+        setCarolPlaying(true);
+        setCarolBlockedByBrowser(false);
+        return;
       }
+      startCarolPlayback();
     };
-    window.addEventListener("pointerdown", handleFirstGesture, { once: true });
-    window.addEventListener("keydown", handleFirstGesture, { once: true });
+
+    window.addEventListener("click", handleUnlockGesture, true);
+    window.addEventListener("touchend", handleUnlockGesture, true);
+    window.addEventListener("keydown", handleUnlockGesture, true);
 
     return () => {
-      window.removeEventListener("pointerdown", handleFirstGesture);
-      window.removeEventListener("keydown", handleFirstGesture);
+      window.removeEventListener("click", handleUnlockGesture, true);
+      window.removeEventListener("touchend", handleUnlockGesture, true);
+      window.removeEventListener("keydown", handleUnlockGesture, true);
       if (carolAudioRef.current) {
         carolAudioRef.current.pause();
         carolAudioRef.current = null;
@@ -258,6 +277,8 @@ export function SantaStoryIntro({
   const toggleCarolButton = () => {
     if (carolPlaying) {
       setUserMutedCarol(true);
+      userMutedRef.current = true;
+      setCarolBlockedByBrowser(false);
       pauseCarolPlayback();
     } else {
       stopTeaserAudio();
@@ -491,22 +512,30 @@ export function SantaStoryIntro({
           ) : (
             <button
               type="button"
+              data-carol-toggle="true"
               onClick={toggleCarolButton}
               className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full glass-pill text-[11px] font-medium transition cursor-pointer ${
                 carolPlaying
-                  ? "border-[#DFBC68]/50 text-[#F2DA9A]"
+                  ? "border-[#DFBC68]/55 text-[#F2DA9A]"
+                  : carolBlockedByBrowser && !userMutedCarol
+                  ? "border-[#DFBC68]/45 text-[#EDD18B]"
                   : "text-[#C9C1B0] hover:text-[#F7F2E7]"
               }`}
             >
               {carolPlaying ? (
                 <>
                   <Music className="w-3.5 h-3.5 text-[#DFBC68]" />
-                  <span>캐롤 켜짐</span>
+                  <span>캐롤 재생 중</span>
+                </>
+              ) : carolBlockedByBrowser && !userMutedCarol ? (
+                <>
+                  <Music className="w-3.5 h-3.5 text-[#DFBC68]" />
+                  <span>터치하면 캐롤 시작</span>
                 </>
               ) : (
                 <>
                   <VolumeX className="w-3.5 h-3.5 text-[#C9C1B0]" />
-                  <span>캐롤 듣기</span>
+                  <span>캐롤 꺼짐</span>
                 </>
               )}
             </button>

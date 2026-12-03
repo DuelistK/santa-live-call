@@ -223,6 +223,7 @@ export default function HomePage() {
   const [playingTuningSample, setPlayingTuningSample] =
     useState<VoiceTuningSampleKey | null>(null);
   const previewAudioRef = useRef<HTMLAudioElement | null>(null);
+  const storyCarolAudioRef = useRef<HTMLAudioElement | null>(null);
   const praiseInputRef = useRef<HTMLInputElement | null>(null);
   const missionInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -394,8 +395,15 @@ export default function HomePage() {
     return (
       <SantaStoryIntro
         initialNote={note}
-        onComplete={handleStoryComplete}
-        onSkip={handleStorySkip}
+        preloadedCarolAudio={storyCarolAudioRef.current}
+        onComplete={(savedNote, startCallNow) => {
+          storyCarolAudioRef.current = null;
+          handleStoryComplete(savedNote, startCallNow);
+        }}
+        onSkip={() => {
+          storyCarolAudioRef.current = null;
+          handleStorySkip();
+        }}
       />
     );
   }
@@ -530,6 +538,14 @@ export default function HomePage() {
             onClick={() => {
               previewAudioRef.current?.pause();
               setPlayingTuningSample(null);
+              // 사용자 클릭 제스처 안에서 동기적으로 캐롤 Audio를 미리 시작해 즉시 재생 보장
+              if (typeof window !== "undefined") {
+                const carol = new window.Audio("/audio/christmas-carol-bgm.mp3");
+                carol.loop = true;
+                carol.volume = 0.34;
+                carol.play().catch(() => {});
+                storyCarolAudioRef.current = carol;
+              }
               setEntryView("story");
             }}
             className="inline-flex items-center gap-1 hover:text-[#F2DA9A] transition py-1 cursor-pointer"
