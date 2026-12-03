@@ -14,6 +14,7 @@ import {
   ChevronRight,
   Gift,
   Star,
+  Minus,
   Plus,
   Trash2,
   BrainCircuit,
@@ -33,12 +34,21 @@ import { SantaStoryIntro } from "@/components/SantaStoryIntro";
 
 const STORY_SEEN_STORAGE_KEY = "santa_story_intro_seen_v1";
 
-const AGE_OPTIONS = [
-  { label: "5세", value: "5" },
-  { label: "6세", value: "6" },
-  { label: "7세", value: "7" },
-  { label: "8세+", value: "8" },
-];
+const MIN_CHILD_AGE = 0;
+const MAX_CHILD_AGE = 15;
+
+function parseChildAgeNum(raw: string): number {
+  const parsed = parseInt(raw, 10);
+  if (Number.isNaN(parsed)) return 6;
+  return Math.min(MAX_CHILD_AGE, Math.max(MIN_CHILD_AGE, parsed));
+}
+
+function getAgeToneHint(raw: string): string {
+  const n = parseChildAgeNum(raw);
+  if (n <= 4) return "영유아 맞춤 말투";
+  if (n <= 7) return "유치원 동화 눈높이";
+  return "초등 존중 말투";
+}
 
 const QUICK_PRAISES = [
   {
@@ -338,10 +348,14 @@ export default function HomePage() {
   };
 
   const handleSaveAndClose = (startCallAfterSave: boolean) => {
+    const cleanedAge =
+      draft.childAge.trim() === ""
+        ? "6"
+        : String(parseChildAgeNum(draft.childAge));
     const cleaned: SecretSantaNote = {
       ...draft,
       childName: draft.childName.trim(),
-      childAge: draft.childAge.trim() || "6",
+      childAge: cleanedAge,
       praise:
         draft.praise.trim() || "친구들과 사이좋게 지내고 양보도 잘한 일",
       mission: draft.mission.trim() || "밤 9시 전에 스스로 잠자리에 들기",
@@ -851,29 +865,87 @@ export default function HomePage() {
               </div>
 
               <div className="col-span-7">
-                <label className="block text-xs font-semibold text-[#FAF7F2]/75 mb-1.5">
-                  나이
-                </label>
-                <div className="grid grid-cols-4 gap-1.5">
-                  {AGE_OPTIONS.map((opt) => {
-                    const selected = (draft.childAge || "6") === opt.value;
-                    return (
-                      <button
-                        key={opt.value}
-                        type="button"
-                        onClick={() =>
-                          setDraft({ ...draft, childAge: opt.value })
+                <div className="flex items-center justify-between mb-1.5">
+                  <label className="text-xs font-semibold text-[#FAF7F2]/75">
+                    나이 (0~15세)
+                  </label>
+                  <span className="text-[10px] font-semibold text-[#E5C158]">
+                    {getAgeToneHint(draft.childAge)}
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    aria-label="나이 1살 줄이기"
+                    disabled={parseChildAgeNum(draft.childAge) <= MIN_CHILD_AGE}
+                    onClick={() =>
+                      setDraft({
+                        ...draft,
+                        childAge: String(
+                          Math.max(
+                            MIN_CHILD_AGE,
+                            parseChildAgeNum(draft.childAge) - 1
+                          )
+                        ),
+                      })
+                    }
+                    className="w-10 h-11 rounded-xl bg-[#141D32] border border-white/15 hover:border-[#E5C158]/50 disabled:opacity-35 text-[#F3DC99] flex items-center justify-center transition active:scale-95 shrink-0"
+                  >
+                    <Minus className="w-3.5 h-3.5" />
+                  </button>
+
+                  <div className="relative flex-1">
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      pattern="[0-9]*"
+                      maxLength={2}
+                      value={draft.childAge}
+                      onChange={(e) => {
+                        const digits = e.target.value.replace(/[^0-9]/g, "");
+                        if (digits === "") {
+                          setDraft({ ...draft, childAge: "" });
+                          return;
                         }
-                        className={`h-11 rounded-full text-xs font-bold transition ${
-                          selected
-                            ? "chip-gold-active"
-                            : "bg-[#141D32] border border-white/10 text-[#FAF7F2]/65 hover:border-white/25"
-                        }`}
-                      >
-                        {opt.label}
-                      </button>
-                    );
-                  })}
+                        const clamped = Math.min(
+                          MAX_CHILD_AGE,
+                          parseInt(digits, 10)
+                        );
+                        setDraft({ ...draft, childAge: String(clamped) });
+                      }}
+                      onBlur={() => {
+                        if (draft.childAge.trim() === "") {
+                          setDraft({ ...draft, childAge: "6" });
+                        }
+                      }}
+                      placeholder="0~15"
+                      aria-label="아이 나이 직접 입력"
+                      className="w-full h-11 pl-3 pr-7 rounded-xl bg-[#1A243B]/85 border border-white/15 text-center text-sm font-bold text-[#FAF7F2] placeholder-[#FAF7F2]/35 focus:outline-none focus:border-[#E5C158]"
+                    />
+                    <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-xs font-semibold text-[#E5C158]">
+                      세
+                    </span>
+                  </div>
+
+                  <button
+                    type="button"
+                    aria-label="나이 1살 늘리기"
+                    disabled={parseChildAgeNum(draft.childAge) >= MAX_CHILD_AGE}
+                    onClick={() =>
+                      setDraft({
+                        ...draft,
+                        childAge: String(
+                          Math.min(
+                            MAX_CHILD_AGE,
+                            parseChildAgeNum(draft.childAge) + 1
+                          )
+                        ),
+                      })
+                    }
+                    className="w-10 h-11 rounded-xl bg-[#141D32] border border-white/15 hover:border-[#E5C158]/50 disabled:opacity-35 text-[#F3DC99] flex items-center justify-center transition active:scale-95 shrink-0"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                  </button>
                 </div>
               </div>
             </div>

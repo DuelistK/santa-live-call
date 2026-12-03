@@ -8,8 +8,10 @@ import {
   Check,
   Gift,
   Heart,
+  Minus,
   Music,
   Phone,
+  Plus,
   Sparkles,
   Square,
   Star,
@@ -18,12 +20,21 @@ import {
 } from "lucide-react";
 import { SecretSantaNote } from "@/types/santa";
 
-const AGE_OPTIONS = [
-  { label: "5세", value: "5" },
-  { label: "6세", value: "6" },
-  { label: "7세", value: "7" },
-  { label: "8세+", value: "8" },
-];
+const MIN_CHILD_AGE = 0;
+const MAX_CHILD_AGE = 15;
+
+function parseChildAgeNum(raw: string): number {
+  const parsed = parseInt(raw, 10);
+  if (Number.isNaN(parsed)) return 6;
+  return Math.min(MAX_CHILD_AGE, Math.max(MIN_CHILD_AGE, parsed));
+}
+
+function getAgeToneLabel(raw: string): string {
+  const n = parseChildAgeNum(raw);
+  if (n <= 4) return "영유아 맞춤 · 아주 쉽고 다정한 말투";
+  if (n <= 7) return "유치원 맞춤 · 따뜻한 동화 눈높이";
+  return "초등 맞춤 · 존중하고 재치 있는 말투";
+}
 
 const QUICK_PRAISES = [
   {
@@ -294,10 +305,14 @@ export function SantaStoryIntro({
   };
 
   const handleFinishWizard = () => {
+    const cleanedAge =
+      draft.childAge.trim() === ""
+        ? "6"
+        : String(parseChildAgeNum(draft.childAge));
     const cleaned: SecretSantaNote = {
       ...draft,
       childName: draft.childName.trim(),
-      childAge: draft.childAge.trim() || "6",
+      childAge: cleanedAge,
       praise:
         draft.praise.trim() || "올해도 건강하고 밝게 자라며 친구들과 사이좋게 지낸 일",
       mission:
@@ -657,30 +672,93 @@ export function SantaStoryIntro({
                     className="w-full h-13 px-4 py-3 rounded-2xl bg-[#0A1020]/90 border border-[#E5C158]/45 text-base font-bold text-center text-[#FAF7F2] placeholder-[#FAF7F2]/30 focus:outline-none focus:border-[#E5C158] focus:ring-2 focus:ring-[#E5C158]/25"
                   />
 
-                  <div className="grid grid-cols-4 gap-2">
-                    {AGE_OPTIONS.map((age) => {
-                      const active = (draft.childAge || "6") === age.value;
-                      return (
-                        <button
-                          key={age.value}
-                          type="button"
-                          onClick={() =>
-                            setDraft({ ...draft, childAge: age.value })
-                          }
-                          className={`h-10 rounded-xl text-xs font-bold transition active:scale-95 ${
-                            active
-                              ? "chip-gold-active"
-                              : "bg-[#0A1020]/80 text-[#FAF7F2]/70 border border-white/10 hover:text-white"
-                          }`}
-                        >
-                          {age.label}
-                        </button>
-                      );
-                    })}
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between px-1">
+                      <span className="text-[11px] font-semibold text-[#FAF7F2]/75">
+                        아이 나이 (0~15세 직접 입력)
+                      </span>
+                      <span className="text-[10px] font-semibold text-[#E5C158]">
+                        {getAgeToneLabel(draft.childAge)}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        aria-label="나이 1살 줄이기"
+                        disabled={parseChildAgeNum(draft.childAge) <= MIN_CHILD_AGE}
+                        onClick={() =>
+                          setDraft({
+                            ...draft,
+                            childAge: String(
+                              Math.max(
+                                MIN_CHILD_AGE,
+                                parseChildAgeNum(draft.childAge) - 1
+                              )
+                            ),
+                          })
+                        }
+                        className="w-11 h-11 rounded-xl bg-[#0A1020]/85 border border-white/15 hover:border-[#E5C158]/50 disabled:opacity-35 text-[#F3DC99] flex items-center justify-center transition active:scale-95 shrink-0"
+                      >
+                        <Minus className="w-4 h-4" />
+                      </button>
+
+                      <div className="relative flex-1">
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          pattern="[0-9]*"
+                          maxLength={2}
+                          value={draft.childAge}
+                          onChange={(e) => {
+                            const digits = e.target.value.replace(/[^0-9]/g, "");
+                            if (digits === "") {
+                              setDraft({ ...draft, childAge: "" });
+                              return;
+                            }
+                            const clamped = Math.min(
+                              MAX_CHILD_AGE,
+                              parseInt(digits, 10)
+                            );
+                            setDraft({ ...draft, childAge: String(clamped) });
+                          }}
+                          onBlur={() => {
+                            if (draft.childAge.trim() === "") {
+                              setDraft({ ...draft, childAge: "6" });
+                            }
+                          }}
+                          placeholder="0~15"
+                          aria-label="아이 나이 숫자 입력"
+                          className="w-full h-11 pl-4 pr-9 rounded-xl bg-[#0A1020]/90 border border-[#E5C158]/40 text-center text-base font-extrabold text-[#FAF7F2] placeholder-[#FAF7F2]/30 focus:outline-none focus:border-[#E5C158]"
+                        />
+                        <span className="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 text-xs font-bold text-[#E5C158]">
+                          세
+                        </span>
+                      </div>
+
+                      <button
+                        type="button"
+                        aria-label="나이 1살 늘리기"
+                        disabled={parseChildAgeNum(draft.childAge) >= MAX_CHILD_AGE}
+                        onClick={() =>
+                          setDraft({
+                            ...draft,
+                            childAge: String(
+                              Math.min(
+                                MAX_CHILD_AGE,
+                                parseChildAgeNum(draft.childAge) + 1
+                              )
+                            ),
+                          })
+                        }
+                        className="w-11 h-11 rounded-xl bg-[#0A1020]/85 border border-white/15 hover:border-[#E5C158]/50 disabled:opacity-35 text-[#F3DC99] flex items-center justify-center transition active:scale-95 shrink-0"
+                      >
+                        <Plus className="w-4 h-4" />
+                      </button>
+                    </div>
                   </div>
                 </div>
 
-                {/* 실시간 산타 첫인사 미리보기 카드 */}
+                {/* 실시간 산타 첫인사 미리보기 카드 (연령대별 말투 실시간 반영) */}
                 <div className="p-3.5 rounded-2xl bg-gradient-to-br from-[#1B2642]/90 to-[#10182C]/90 border border-[#E5C158]/25 flex items-start gap-3">
                   <img
                     src="/images/santa-portal-portrait.png?v=2"
@@ -689,13 +767,33 @@ export function SantaStoryIntro({
                   />
                   <div className="text-xs leading-relaxed text-[#FAF7F2]/85">
                     <span className="text-[10px] font-bold text-[#E5C158] block mb-0.5">
-                      산타의 첫인사 미리보기
+                      산타의 첫인사 미리보기 ({parseChildAgeNum(draft.childAge)}세 맞춤)
                     </span>
-                    &ldquo;호호호, 우리{" "}
-                    <strong className="text-[#F3DC99] font-extrabold">
-                      {displayChildName}
-                    </strong>{" "}
-                    어린이 안녕! 북극 산타 마을에서 할아버지가 전화했단다.&rdquo;
+                    {parseChildAgeNum(draft.childAge) <= 4 ? (
+                      <>
+                        &ldquo;까꿍, 우리 귀여운{" "}
+                        <strong className="text-[#F3DC99] font-extrabold">
+                          {displayChildName}
+                        </strong>{" "}
+                        안녕. 반짝반짝 산타할아버지가 전화했단다.&rdquo;
+                      </>
+                    ) : parseChildAgeNum(draft.childAge) >= 8 ? (
+                      <>
+                        &ldquo;호호호, 반갑구나{" "}
+                        <strong className="text-[#F3DC99] font-extrabold">
+                          {displayChildName}
+                        </strong>
+                        . 올해도 훌쩍 자라서 정말 멋지게 지냈다고 들었단다.&rdquo;
+                      </>
+                    ) : (
+                      <>
+                        &ldquo;호호호, 우리{" "}
+                        <strong className="text-[#F3DC99] font-extrabold">
+                          {displayChildName}
+                        </strong>{" "}
+                        어린이 안녕. 북극 산타 마을에서 할아버지가 전화했단다.&rdquo;
+                      </>
+                    )}
                   </div>
                 </div>
 

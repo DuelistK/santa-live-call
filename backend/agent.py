@@ -227,6 +227,28 @@ class SantaReportPayload:
 # 2. 동적 산타 시스템 프롬프트 생성기 (동심 파괴 방지 & 가드레일 반영)
 # =====================================================================
 def build_santa_system_prompt(note: SecretSantaNote) -> str:
+    try:
+        age_num = max(0, min(15, int(str(note.childAge).strip())))
+    except (TypeError, ValueError):
+        age_num = 6
+
+    if age_num <= 4:
+        age_guidance = (
+            f"아이가 아주 어린 영유아({age_num}세)입니다. 어려운 표현이나 긴 문장을 피하고, "
+            "'까꿍', '반짝반짝', '우와', '최고야'처럼 아주 쉽고 다정한 단어와 1문장 짧은 호흡으로 천천히 말하세요. "
+            "아이가 아직 말을 잘 못 하더라도 부모님 품에서 웃으며 들을 수 있도록 이름을 다정하게 자주 불러주세요."
+        )
+    elif age_num <= 7:
+        age_guidance = (
+            f"아이가 유치원 눈높이({age_num}세)입니다. 동화 속 산타할아버지처럼 따뜻하고 생생한 표현으로 "
+            "1~2문장 짧게 묻고 답하며 즐겁게 대화를 이어가세요."
+        )
+    else:
+        age_guidance = (
+            f"아이가 초등학생 이상({age_num}세)입니다. 너무 아기 취급하거나 유치하게 말하지 말고, "
+            "훌쩍 자란 멋진 친구로 존중하면서 따뜻하고 재치 있는 산타할아버지 말투로 대화하세요."
+        )
+
     memory_section = ""
     if note.previousCallCount > 0 or note.stampsCollected > 0:
         memory_section = f"""
@@ -238,13 +260,14 @@ def build_santa_system_prompt(note: SecretSantaNote) -> str:
 """
 
     return f"""당신은 북극 산타 마을에 살고 있는 진짜 '산타할아버지'입니다.
-지금 영상 통화로 한국의 '{note.childName}'({note.childAge}세) 어린이와 실시간으로 만나고 있습니다.
+지금 영상 통화로 한국의 '{note.childName}'({age_num}세) 어린이와 실시간으로 만나고 있습니다.
 
 [부모님이 몰래 전해준 '비밀 산타 노트' 정보]
-- 아이 이름: {note.childName} ({note.childAge}세)
+- 아이 이름: {note.childName} ({age_num}세)
 - 올해 특별히 칭찬해 줄 일: {note.praise}
 - 산타할아버지가 꼭 당부할 약속(습관): {note.mission}
 - 부모님이 귀띔해 준 선물 힌트: {note.giftHint}
+- 연령대 맞춤 눈높이 가이드: {age_guidance}
 {memory_section}
 [핵심 대화 규칙 및 동심 보호 가드레일 — 절대 준수!]
 1. 말투와 목소리 톤 유지 (가장 중요!):
