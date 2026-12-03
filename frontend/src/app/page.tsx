@@ -134,6 +134,16 @@ const AVATAR_MODE_OPTIONS: Array<{
   },
 ];
 
+// 오늘(로컬 날짜)부터 다가오는 크리스마스(12/25)까지 남은 일수. 당일은 0
+function getDaysUntilChristmas(now: Date): number {
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  let christmas = new Date(now.getFullYear(), 11, 25);
+  if (today > christmas) {
+    christmas = new Date(now.getFullYear() + 1, 11, 25);
+  }
+  return Math.round((christmas.getTime() - today.getTime()) / 86_400_000);
+}
+
 type VoiceTuningSampleKey = "before" | "after";
 
 const VOICE_TUNING_SAMPLES: Array<{
@@ -219,6 +229,7 @@ export default function HomePage() {
   const [showStampModal, setShowStampModal] = useState(false);
   const [showIncomingPicker, setShowIncomingPicker] = useState(false);
   const [showLabSheet, setShowLabSheet] = useState(false);
+  const [daysToChristmas, setDaysToChristmas] = useState<number | null>(null);
   const [draft, setDraft] = useState<SecretSantaNote>(note);
   const [playingTuningSample, setPlayingTuningSample] =
     useState<VoiceTuningSampleKey | null>(null);
@@ -252,6 +263,11 @@ export default function HomePage() {
     return () => {
       previewAudioRef.current?.pause();
     };
+  }, []);
+
+  // 서버 렌더와 날짜가 어긋나지 않도록 마운트 후 브라우저 시간으로 계산
+  useEffect(() => {
+    setDaysToChristmas(getDaysUntilChristmas(new Date()));
   }, []);
 
   const isCustomPraise = Boolean(
@@ -460,6 +476,30 @@ export default function HomePage() {
             ? `${note.childAge || "6"}세 맞춤 비밀 수첩이 준비되어 있어요`
             : "아이 이름을 적어두면 산타가 직접 불러줘요"}
         </p>
+
+        {/* 크리스마스 카운트다운 */}
+        {daysToChristmas !== null && (
+          <div
+            className="mt-4 inline-flex items-center gap-2.5 pl-3.5 pr-4 py-2 rounded-2xl bg-[#121C30]/70 border border-[#DFBC68]/25 shadow-[0_6px_18px_rgba(223,188,104,0.12)]"
+            aria-live="polite"
+          >
+            <Sparkles className="w-3.5 h-3.5 text-[#DFBC68] shrink-0" />
+            {daysToChristmas === 0 ? (
+              <span className="font-story text-[15px] font-bold text-[#EDD18B]">
+                오늘은 크리스마스예요
+              </span>
+            ) : (
+              <>
+                <span className="text-xs font-medium text-[#C9C1B0]">
+                  크리스마스까지
+                </span>
+                <span className="font-story text-[20px] font-bold leading-none text-[#EDD18B] tabular-nums">
+                  D-{daysToChristmas}
+                </span>
+              </>
+            )}
+          </div>
+        )}
 
         {/* 맞춤 상태 & 칭찬 도장판 */}
         <div className="mt-5 flex items-center justify-center gap-2 flex-wrap">
