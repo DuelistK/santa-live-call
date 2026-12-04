@@ -1,5 +1,5 @@
 "use client";
-// 산타 발신 연결 연출, 실시간 음성·아바타 통화, 마법 이펙트(AR·사운드) 및 하이라이트 영상 녹화 화면
+// 산타 발신 연결 연출, 실시간 음성·아바타 통화 및 백그라운드 하이라이트 영상 녹화 화면
 
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -20,21 +20,13 @@ import {
   PhoneOff,
   Volume2,
   VolumeX,
-  Gift,
   MessageSquare,
   Send,
   AlertCircle,
   RefreshCw,
-  Sparkles,
-  Award,
 } from "lucide-react";
 import { useSantaSession } from "@/context/SantaSessionContext";
-import {
-  ChatTurn,
-  ConnectionDetailsResponse,
-  SantaMagicEffectType,
-  SantaMagicEvent,
-} from "@/types/santa";
+import { ChatTurn, ConnectionDetailsResponse } from "@/types/santa";
 
 // Web Audio API 기반 통화 연결음(듀얼 톤 신호음) 생성 훅
 function useOutgoingDialTone(active: boolean, muted: boolean) {
@@ -123,112 +115,6 @@ function useIncomingRingtone(active: boolean, muted: boolean) {
       audio?.pause();
     };
   }, [active, muted]);
-}
-
-// Web Audio API 기반 산타 마법 효과음 합성기 (눈꽃 차임벨, 칭찬 도장 팡파르, 루돌프 방울, 선물 하프)
-function playSantaMagicSound(effect: SantaMagicEffectType) {
-  if (typeof window === "undefined") return;
-  const AudioCtx =
-    window.AudioContext ||
-    (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-  if (!AudioCtx) return;
-
-  try {
-    const ctx = new AudioCtx();
-    if (ctx.state === "suspended") ctx.resume();
-
-    const patterns: Record<SantaMagicEffectType, number[]> = {
-      snow: [1046.5, 1318.5, 1567.98, 2093.0],
-      stamp: [523.25, 659.25, 783.99, 1046.5],
-      rudolph: [880.0, 1174.66, 1396.91, 1760.0],
-      gift: [587.33, 783.99, 987.77, 1174.66, 1567.98],
-    };
-
-    const freqs = patterns[effect] || patterns.snow;
-    freqs.forEach((freq, idx) => {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = effect === "stamp" ? "triangle" : "sine";
-      const startTime = ctx.currentTime + idx * 0.09;
-      osc.frequency.setValueAtTime(freq, startTime);
-
-      gain.gain.setValueAtTime(0.0001, startTime);
-      gain.gain.exponentialRampToValueAtTime(0.06, startTime + 0.02);
-      gain.gain.exponentialRampToValueAtTime(0.0001, startTime + 0.36);
-
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(startTime);
-      osc.stop(startTime + 0.38);
-    });
-
-    setTimeout(() => {
-      ctx.close().catch(() => {});
-    }, 1200);
-  } catch {
-    // ignore audio errors
-  }
-}
-
-// 통화 화면 좌측 상단에 작고 세련되게 표시되는 실시간 마법/미션 알림 배지 (산타 얼굴과 입 모양을 절대 가리지 않음)
-function SantaMagicStageOverlay({ magic }: { magic: SantaMagicEvent | null }) {
-  if (!magic) return null;
-
-  const iconMap: Record<SantaMagicEffectType, string> = {
-    snow: "❄️",
-    stamp: "⭐",
-    rudolph: "🦌",
-    gift: "🎁",
-  };
-
-  const badgeTitleMap: Record<SantaMagicEffectType, string> = {
-    snow: "북극 마법 눈꽃",
-    stamp: "착한 어린이 약속",
-    rudolph: "루돌프 알림",
-    gift: "마법 수첩 기록",
-  };
-
-  return (
-    <div className="pointer-events-none absolute inset-0 z-30 overflow-hidden">
-      {/* 좌측 상단 컴팩트 알림 캡슐 — 산타 얼굴/입 중앙 영역을 전혀 침범하지 않음 */}
-      <div className="absolute top-28 left-6 max-w-[235px] px-3 py-2 rounded-2xl bg-[#111827]/90 backdrop-blur-md border border-[#D4AF37]/60 shadow-[0_8px_24px_rgba(0,0,0,0.45)] flex items-center gap-2.5 transition-all duration-300">
-        <div className="w-7 h-7 rounded-xl bg-[#D4AF37]/15 border border-[#D4AF37]/40 flex items-center justify-center text-sm shrink-0">
-          {iconMap[magic.effect] || "✨"}
-        </div>
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-1">
-            <Sparkles className="w-3 h-3 text-[#D4AF37] shrink-0" />
-            <span className="text-[10px] font-bold tracking-wider uppercase text-[#D4AF37] truncate">
-              {badgeTitleMap[magic.effect]}
-            </span>
-          </div>
-          <p className="text-[11px] font-medium text-[#F9F6F0] leading-snug line-clamp-2 mt-0.5">
-            {magic.label}
-          </p>
-        </div>
-      </div>
-
-      {/* 눈꽃 효과일 때만 화면 가장자리 위주로 은은한 눈송이 표시 */}
-      {magic.effect === "snow" && (
-        <div className="absolute inset-0">
-          {[8, 18, 82, 91, 12, 87].map((leftPct, i) => (
-            <span
-              key={i}
-              className="absolute text-sm opacity-65 animate-ping"
-              style={{
-                left: `${leftPct}%`,
-                top: `${14 + ((i * 15) % 60)}%`,
-                animationDelay: `${i * 220}ms`,
-                animationDuration: "2s",
-              }}
-            >
-              {i % 2 === 0 ? "❄️" : "✨"}
-            </span>
-          ))}
-        </div>
-      )}
-    </div>
-  );
 }
 
 // 우측 상단 전면 카메라 PIP (LiveKit 로컬 카메라 트랙 우선 재사용으로 중복 getUserMedia 및 깜빡임 원천 방지)
@@ -341,7 +227,6 @@ function LiveKitActiveStage({
   onAvatarReady,
   onRemoteReport,
   onRemoteTranscript,
-  onRemoteMagicFx,
   onRemoteEndCall,
   onProvideChatSender,
   onLocalMicTrack,
@@ -355,7 +240,6 @@ function LiveKitActiveStage({
   onAvatarReady: (hasVideo: boolean) => void;
   onRemoteReport: (payload: Record<string, unknown>) => void;
   onRemoteTranscript: (speaker: "santa" | "child", text: string, isFinal?: boolean) => void;
-  onRemoteMagicFx: (effect: SantaMagicEffectType, message: string) => void;
   onRemoteEndCall: () => void;
   onProvideChatSender: (sender: ((text: string) => void) | null) => void;
   onLocalMicTrack: (track: MediaStreamTrack | null) => void;
@@ -583,22 +467,6 @@ function LiveKitActiveStage({
     }
   });
 
-  // 백엔드 산타 AI 마법 이펙트('santa-magic-fx' 토픽) 수신
-  useDataChannel("santa-magic-fx", (msg) => {
-    try {
-      const text = new TextDecoder().decode(msg.payload);
-      const parsed = JSON.parse(text) as { effect?: string; message?: string };
-      const rawEffect = (parsed.effect || "snow").toLowerCase();
-      const mappedEffect: SantaMagicEffectType =
-        rawEffect === "stamp" || rawEffect === "rudolph" || rawEffect === "gift"
-          ? rawEffect
-          : "snow";
-      onRemoteMagicFx(mappedEffect, parsed.message || "산타의 마법이 펼쳐집니다! ✨");
-    } catch {
-      // ignore
-    }
-  });
-
   // 백엔드 산타 AI 마무리 인사 완료 후 자동 통화 종료 신호('santa-end-call' 토픽) 수신
   useDataChannel("santa-end-call", () => {
     onRemoteEndCall();
@@ -624,13 +492,6 @@ export default function CallPage() {
   const displayName =
     note.childName && note.childName !== "우리 아이" ? note.childName : "";
   const avatarMode = note.avatarProvider || "anam";
-  const modeLabelMap: Record<string, string> = {
-    anam: "기존(Anam HD)",
-    simli: "대안A(Simli)",
-    loop: "대안B(0원 루프)",
-    hybrid: "하이브리드",
-  };
-  const currentModeBadge = modeLabelMap[avatarMode] || "기존(Anam HD)";
 
   const [connDetails, setConnDetails] = useState<ConnectionDetailsResponse | null>(null);
   const [connectionError, setConnectionError] = useState<string | null>(null);
@@ -647,13 +508,11 @@ export default function CallPage() {
   const [micEnabled, setMicEnabled] = useState(true);
   const [camEnabled, setCamEnabled] = useState(true);
   const [showPromptSheet, setShowPromptSheet] = useState(false);
-  const [isRecording, setIsRecording] = useState(false);
 
   const [micPermissionState, setMicPermissionState] = useState<"prompt" | "granted" | "denied">("prompt");
   const [camPermissionWarning, setCamPermissionWarning] = useState(false);
   const [audioPlaybackBlocked, setAudioPlaybackBlocked] = useState(false);
   const [localCamTrack, setLocalCamTrack] = useState<MediaStreamTrack | null>(null);
-  const [speakerBoostEnabled, setSpeakerBoostEnabled] = useState(true);
   const [speakerWebAudioReady, setSpeakerWebAudioReady] = useState(false);
 
   const [elapsedSec, setElapsedSec] = useState(0);
@@ -667,12 +526,9 @@ export default function CallPage() {
     note.giftHint && note.giftHint !== "크리스마스 깜짝 선물" ? [note.giftHint] : []
   );
   const [transcript, setTranscript] = useState<ChatTurn[]>([]);
-  const [activeMagic, setActiveMagic] = useState<SantaMagicEvent | null>(null);
 
   const livekitChatSenderRef = useRef<((text: string) => void) | null>(null);
   const unlockRoomAudioRef = useRef<(() => void) | null>(null);
-  const speakerGainNodeRef = useRef<GainNode | null>(null);
-  const speakerBoostEnabledRef = useRef(true);
   const stageContainerRef = useRef<HTMLDivElement | null>(null);
   const childPipVideoRef = useRef<HTMLVideoElement | null>(null);
   const talkingLoopVideoRef = useRef<HTMLVideoElement | null>(null);
@@ -685,7 +541,6 @@ export default function CallPage() {
   const initialTokenFetchedRef = useRef(false);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const recordedChunksRef = useRef<Blob[]>([]);
-  const magicTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const farewellPendingRef = useRef(false);
   const endCallFnRef = useRef<() => void>(() => {});
 
@@ -697,7 +552,6 @@ export default function CallPage() {
     latestSantaMessage: "호호호! 반갑구나!",
     latestChildMessage: "",
     displayName: "",
-    activeMagic: null as SantaMagicEvent | null,
     camEnabled: true,
     micEnabled: true,
   });
@@ -709,33 +563,6 @@ export default function CallPage() {
     const s = (sec % 60).toString().padStart(2, "0");
     return `${m}:${s}`;
   };
-
-  // 마법 이펙트 실행 함수 (사운드 + 화면 오버레이 + 녹화 캔버스 반영)
-  const triggerMagicEffect = useCallback(
-    (effect: SantaMagicEffectType, customLabel?: string) => {
-      const defaultLabels: Record<SantaMagicEffectType, string> = {
-        snow: "북극 마을의 마법 눈꽃이 내려요! ❄️",
-        stamp: "착한 어린이 칭찬 도장 쾅! ⭐",
-        rudolph: "루돌프가 반짝이는 코로 인사해요! 🦌",
-        gift: "북극 마법 수첩에 선물이 기록되었어요! 🎁",
-      };
-      const eventObj: SantaMagicEvent = {
-        id: `${effect}-${Date.now()}`,
-        effect,
-        label: customLabel || defaultLabels[effect],
-      };
-      setActiveMagic(eventObj);
-      playSantaMagicSound(effect);
-
-      if (magicTimerRef.current) {
-        clearTimeout(magicTimerRef.current);
-      }
-      magicTimerRef.current = setTimeout(() => {
-        setActiveMagic(null);
-      }, 2400);
-    },
-    []
-  );
 
   const handleCamPermissionDenied = useCallback(() => {
     setCamEnabled(false);
@@ -811,14 +638,6 @@ export default function CallPage() {
     setLocalCamTrack(track);
   }, []);
 
-  // 스피커폰 볼륨 증폭 토글 시 WebAudio GainNode에 즉시 반영 (MAX: 2.5배 / 표준: 1.15배)
-  useEffect(() => {
-    speakerBoostEnabledRef.current = speakerBoostEnabled;
-    if (speakerGainNodeRef.current) {
-      speakerGainNodeRef.current.gain.value = speakerBoostEnabled ? 2.5 : 1.15;
-    }
-  }, [speakerBoostEnabled]);
-
   const handleRemoteAudioTracks = useCallback((tracks: MediaStreamTrack[]) => {
     remoteAudioTracksRef.current = tracks;
   }, []);
@@ -865,10 +684,6 @@ export default function CallPage() {
       preloadImg.src = "/images/santa-live-stage.png";
       santaStageImgRef.current = preloadImg;
     }
-
-    return () => {
-      if (magicTimerRef.current) clearTimeout(magicTimerRef.current);
-    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -890,7 +705,6 @@ export default function CallPage() {
 
     const activateConnectedPhase = () => {
       setCallPhase("connected");
-      triggerMagicEffect("snow", "산타할아버지와 북극 직통 전화가 연결되었어요! ❄️");
       setTranscript((prev) =>
         prev.length > 0
           ? prev
@@ -926,7 +740,6 @@ export default function CallPage() {
     avatarMode,
     hasRemoteAvatarVideo,
     displayName,
-    triggerMagicEffect,
   ]);
 
   // 통화 시간 타이머
@@ -953,7 +766,6 @@ export default function CallPage() {
       latestSantaMessage,
       latestChildMessage,
       displayName: displayName || "우리 아이",
-      activeMagic,
       camEnabled,
       micEnabled,
     };
@@ -964,7 +776,6 @@ export default function CallPage() {
     latestSantaMessage,
     latestChildMessage,
     displayName,
-    activeMagic,
     camEnabled,
     micEnabled,
   ]);
@@ -1178,23 +989,7 @@ export default function CallPage() {
         ctx.fillText(st.displayName, pipX + pipW / 2, pipY + pipH - 17);
       }
 
-      // 5. 활성화된 마법 이펙트 합성 (산타 얼굴을 가리지 않도록 좌측 상단 소형 배지로만 표시)
-      if (st.activeMagic) {
-        ctx.fillStyle = "rgba(17, 24, 39, 0.9)";
-        ctx.beginPath();
-        ctx.roundRect(28, 84, 245, 36, 14);
-        ctx.fill();
-        ctx.strokeStyle = "rgba(212, 175, 55, 0.65)";
-        ctx.lineWidth = 1.2;
-        ctx.stroke();
-
-        ctx.fillStyle = "#F9F6F0";
-        ctx.font = "bold 11px sans-serif";
-        ctx.textAlign = "left";
-        ctx.fillText(`✨ ${st.activeMagic.label.slice(0, 20)}`, 40, 106);
-      }
-
-      // 6. 하단 실시간 자막 박스 합성
+      // 5. 하단 실시간 자막 박스 합성 (부모님 추억 영상용)
       ctx.fillStyle = "rgba(17, 24, 39, 0.88)";
       ctx.beginPath();
       ctx.roundRect(28, 745, 484, 165, 22);
@@ -1337,8 +1132,7 @@ export default function CallPage() {
         speakerCompressor.release.value = 0.16;
 
         const speakerGain = audioCtx.createGain();
-        speakerGain.gain.value = speakerBoostEnabledRef.current ? 2.5 : 1.15;
-        speakerGainNodeRef.current = speakerGain;
+        speakerGain.gain.value = 2.5;
 
         speakerHighpass.connect(speakerWarmthEq);
         speakerWarmthEq.connect(speakerPresenceEq);
@@ -1561,9 +1355,8 @@ export default function CallPage() {
 
       recorder.start(500);
       mediaRecorderRef.current = recorder;
-      setIsRecording(true);
     } catch {
-      setIsRecording(false);
+      // 녹화 미지원 환경에서는 통화만 정상 진행
     }
 
     return () => {
@@ -1581,7 +1374,6 @@ export default function CallPage() {
         }
       }
       cleanupClonedTracks();
-      speakerGainNodeRef.current = null;
       setSpeakerWebAudioReady(false);
       if (audioCtx) {
         audioCtx.close().catch(() => {});
@@ -1589,16 +1381,12 @@ export default function CallPage() {
     };
   }, [callPhase]);
 
-  // 백엔드 DataChannel 리포트 수신 핸들러
-  const handleRemoteReport = useCallback(
-    (payload: Record<string, unknown>) => {
-      if (Array.isArray(payload.detectedGifts) && payload.detectedGifts.length > 0) {
-        setDetectedGifts(payload.detectedGifts as string[]);
-        triggerMagicEffect("gift", `산타 수첩에 '${payload.detectedGifts[0]}' 기록! 🎁`);
-      }
-    },
-    [triggerMagicEffect]
-  );
+  // 백엔드 DataChannel 리포트 수신 핸들러 (아이 화면 알림 없이 부모 비밀 리포트에만 조용히 반영)
+  const handleRemoteReport = useCallback((payload: Record<string, unknown>) => {
+    if (Array.isArray(payload.detectedGifts) && payload.detectedGifts.length > 0) {
+      setDetectedGifts(payload.detectedGifts as string[]);
+    }
+  }, []);
 
   // 백엔드 산타 AI의 실제 음성 대사 & 아이 음성 인식 결과를 실시간 자막에 반영
   const handleRemoteTranscript = useCallback(
@@ -1707,19 +1495,16 @@ export default function CallPage() {
       return;
     }
 
-    // 데모/오프라인 폴백 응답 + 마법 이펙트 연동
+    // 데모/오프라인 폴백 응답
     let santaReply = "";
     if (text.includes("진짜") || text.includes("가짜")) {
       santaReply =
         "호호호! 방금 루돌프 코가 반짝이는 바람에 북극 전파가 살짝 흔들렸나 보구나! 진짜 산타할아버지란다!";
-      triggerMagicEffect("rudolph", "루돌프가 반짝이는 코로 진짜라고 알려줘요! 🦌");
     } else if (text.includes("선물") || text.includes("받고 싶")) {
       santaReply =
         "허허허, 그렇구나! 산타할아버지가 마법 수첩에 꼭 적어두었단다. 크리스마스이브를 기대하렴!";
-      triggerMagicEffect("gift", "마법 수첩에 소원 선물이 기록되었어요! 🎁");
     } else {
       santaReply = `호호호! 목소리가 아주 씩씩해서 듣기 좋구나! 산타할아버지와 '${note.mission}' 약속도 꼭 지켜주렴!`;
-      triggerMagicEffect("stamp", "착한 어린이 약속 도장 쾅! ⭐");
     }
 
     setSantaSpeaking(true);
@@ -1803,13 +1588,6 @@ export default function CallPage() {
     "크리스마스 선물 받고 싶어요!",
     "올해 착한 일 많이 했어요!",
     "산타할아버지 진짜 있어요?",
-  ];
-
-  const magicButtons: Array<{ effect: SantaMagicEffectType; label: string; icon: string }> = [
-    { effect: "snow", label: "마법 눈꽃", icon: "❄️" },
-    { effect: "stamp", label: "칭찬 도장", icon: "⭐" },
-    { effect: "rudolph", label: "루돌프 코", icon: "🦌" },
-    { effect: "gift", label: "선물 수첩", icon: "🎁" },
   ];
 
   // 예약 대기 & 수신 전화 화면: 아이가 '받기'를 누르기 전까지 LiveKit 접속·카메라를 시작하지 않음
@@ -1944,7 +1722,6 @@ export default function CallPage() {
             onAvatarReady={setHasRemoteAvatarVideo}
             onRemoteReport={handleRemoteReport}
             onRemoteTranscript={handleRemoteTranscript}
-            onRemoteMagicFx={triggerMagicEffect}
             onRemoteEndCall={handleRemoteEndCall}
             onProvideChatSender={handleProvideChatSender}
             onLocalMicTrack={handleLocalMicTrack}
@@ -1957,9 +1734,6 @@ export default function CallPage() {
           />
         </LiveKitRoom>
       )}
-
-      {/* 실시간 마법 이펙트 오버레이 (눈꽃 파티클, 착한 어린이 도장, 루돌프 코, 선물 수첩) */}
-      <SantaMagicStageOverlay magic={activeMagic} />
 
       {/* ============================================================
           실시간 음성 파형 반응형 4종 멀티 모션 산타 스테이지 ($0/분, 무제한 통화 지원)
@@ -2052,9 +1826,7 @@ export default function CallPage() {
             산타할아버지
           </h1>
           <p className="text-sm text-[#F9F6F0]/75 mt-1 font-normal">
-            {avatarMode === "anam" || avatarMode === "simli"
-              ? `${currentModeBadge} 실시간 영상 연결 중...`
-              : "북극 산타 마을로 연결 중..."}
+            북극 산타 마을로 연결 중...
           </p>
 
           <div className="relative flex items-center justify-center mt-10 mb-6">
@@ -2089,72 +1861,26 @@ export default function CallPage() {
       </div>
 
       {/* ============================================================
-          상단 HUD: 통화 상태 배지, 녹화(REC) 표시 & 전면 카메라 PIP
+          상단 HUD: 최소한의 통화 상태 배지 & 전면 카메라 PIP
+          (REC, 모델명, 선물 감지, 스피커폰 배지는 아이 몰입을 위해 숨김)
       ============================================================ */}
       <header className="relative z-20 px-6 pt-6 space-y-2.5">
         <div className="flex items-start justify-between">
-          <div className="space-y-2">
-            <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#111827]/80 backdrop-blur-md border border-white/10">
-              <span
-                className={`w-2 h-2 rounded-full ${
-                  callPhase === "connected"
-                    ? "bg-emerald-400 animate-pulse"
-                    : "bg-[#D4AF37] animate-ping"
-                }`}
-              />
-              <span className="text-xs font-medium text-[#F9F6F0]">
-                {callPhase === "dialing" ? "연결 중" : "산타할아버지"}
+          <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#111827]/70 backdrop-blur-md border border-white/10">
+            <span
+              className={`w-2 h-2 rounded-full ${
+                callPhase === "connected"
+                  ? "bg-emerald-400 animate-pulse"
+                  : "bg-[#D4AF37] animate-ping"
+              }`}
+            />
+            <span className="text-xs font-medium text-[#F9F6F0]">
+              {callPhase === "dialing" ? "연결 중" : "산타할아버지"}
+            </span>
+            {callPhase === "connected" && (
+              <span className="text-xs font-mono text-[#D4AF37] pl-0.5">
+                {formatTime(elapsedSec)}
               </span>
-              {callPhase === "connected" && (
-                <span className="text-xs font-mono text-[#D4AF37] pl-0.5">
-                  {formatTime(elapsedSec)}
-                </span>
-              )}
-              {callPhase === "connected" && isRecording && (
-                <span className="inline-flex items-center gap-1 pl-1.5 ml-1 border-l border-white/15 text-[10px] font-semibold text-rose-400">
-                  <span className="w-1.5 h-1.5 rounded-full bg-rose-500 animate-ping" />
-                  REC
-                </span>
-              )}
-              <span className="pl-1.5 ml-1 border-l border-white/15 text-[10px] font-semibold text-[#D4AF37]">
-                {currentModeBadge}
-              </span>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-1.5">
-              {/* 스피커폰 볼륨 증폭 원터치 토글 (기본 MAX 2.6배 증폭 켜짐) */}
-              {callPhase === "connected" && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    unlockRoomAudioRef.current?.();
-                    setSpeakerBoostEnabled((v) => !v);
-                  }}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold border transition active:scale-95 ${
-                    speakerBoostEnabled
-                      ? "bg-[#D4AF37]/20 border-[#D4AF37]/70 text-[#F9F6F0] shadow-[0_0_12px_rgba(212,175,55,0.25)]"
-                      : "bg-[#111827]/85 border-white/15 text-[#F9F6F0]/75"
-                  }`}
-                >
-                  <Volume2 className="w-3.5 h-3.5 text-[#D4AF37] shrink-0" />
-                  <span>{speakerBoostEnabled ? "스피커폰 MAX 켜짐" : "스피커폰 표준"}</span>
-                </button>
-              )}
-
-              {detectedGifts.length > 0 && callPhase === "connected" && (
-                <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#111827]/85 backdrop-blur-md border border-[#D4AF37]/40">
-                  <Gift className="w-3.5 h-3.5 text-[#D4AF37] shrink-0" />
-                  <span className="text-[11px] text-[#F9F6F0]/90 font-medium truncate max-w-[160px]">
-                    {detectedGifts[0]}
-                  </span>
-                </div>
-              )}
-            </div>
-
-            {avatarMode === "simli" && callPhase === "connected" && hasRemoteAvatarVideo && (
-              <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-[#111827]/85 border border-white/15 text-[10px] text-[#F9F6F0]/75 max-w-[235px]">
-                <span>💡 Simli 대시보드에 산타 이미지 등록 전 기본 테스트 얼굴이 표시됩니다</span>
-              </div>
             )}
           </div>
 
@@ -2221,49 +1947,29 @@ export default function CallPage() {
       </header>
 
       {/* ============================================================
-          하단 영역: 마법 연출 칩, 실시간 자막, 대화 칩 & 통화 컨트롤 독
+          하단 영역: 최소한의 통화 컨트롤 독 (대화 칩 열었을 때만 자막·입력 표시)
       ============================================================ */}
       <footer className="relative z-20 mt-auto px-6 pb-8 pt-3 space-y-3">
-        {/* 원터치 실시간 마법 이펙트 바 */}
-        {callPhase === "connected" && (
-          <div className="flex items-center justify-between gap-1.5 overflow-x-auto pb-0.5">
-            {magicButtons.map((btn) => (
-              <button
-                key={btn.effect}
-                type="button"
-                onClick={() => triggerMagicEffect(btn.effect)}
-                className="flex-1 py-1.5 px-2.5 rounded-full bg-[#111827]/85 hover:bg-[#111827] border border-[#D4AF37]/35 text-[11px] font-medium text-[#F9F6F0]/90 flex items-center justify-center gap-1 shrink-0 transition active:scale-95"
-              >
-                <span>{btn.icon}</span>
-                <span>{btn.label}</span>
-              </button>
-            ))}
-          </div>
-        )}
-
-        {/* 연결 완료 후 산타 실시간 자막 배너 + 아이 실시간 음성 인식 자막 */}
-        {callPhase === "connected" && (
-          <div className="px-4 py-3.5 rounded-2xl bg-[#111827]/80 backdrop-blur-md border border-white/10 space-y-1.5">
-            <p className="text-sm text-[#F9F6F0] leading-relaxed font-medium">
-              &ldquo;{latestSantaMessage}&rdquo;
-            </p>
-            {interimChildText ? (
-              <p className="text-xs text-emerald-300 truncate pt-1 border-t border-white/[0.08]">
-                🎙️ 인식 중: &ldquo;{interimChildText}&rdquo;
-              </p>
-            ) : (
-              latestTurn?.speaker === "child" && (
-                <p className="text-xs text-[#D4AF37] truncate pt-1 border-t border-white/[0.08]">
-                  나: &ldquo;{latestTurn.text}&rdquo;
-                </p>
-              )
-            )}
-          </div>
-        )}
-
-        {/* 선택형 대화 칩 & 텍스트 입력창 */}
+        {/* '대화 칩' 버튼을 누를 때만 열리는 실시간 대화 내용 & 텍스트 입력 서랍 */}
         {callPhase === "connected" && showPromptSheet && (
-          <div className="p-3.5 rounded-2xl bg-[#111827]/95 backdrop-blur-md border border-white/10 space-y-2.5">
+          <div className="p-3.5 rounded-2xl bg-[#111827]/92 backdrop-blur-md border border-white/10 space-y-2.5">
+            <div className="px-3 py-2.5 rounded-xl bg-white/[0.04] border border-white/[0.07] space-y-1.5">
+              <p className="text-xs text-[#F9F6F0]/90 leading-relaxed font-medium break-keep">
+                &ldquo;{latestSantaMessage}&rdquo;
+              </p>
+              {interimChildText ? (
+                <p className="text-[11px] text-emerald-300 truncate pt-1 border-t border-white/[0.08]">
+                  인식 중: &ldquo;{interimChildText}&rdquo;
+                </p>
+              ) : (
+                latestTurn?.speaker === "child" && (
+                  <p className="text-[11px] text-[#D4AF37] truncate pt-1 border-t border-white/[0.08]">
+                    나: &ldquo;{latestTurn.text}&rdquo;
+                  </p>
+                )
+              )}
+            </div>
+
             <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
               {quickChips.map((chip) => (
                 <button

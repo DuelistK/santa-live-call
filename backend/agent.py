@@ -671,11 +671,8 @@ async def extract_gift_keywords_in_background(
             updated = True
 
     if updated:
+        # 아이 몰입감을 해치지 않도록 화면 알림/효과음 없이 백그라운드로 부모 비밀 리포트에만 조용히 기록합니다.
         await santa_agent.publish_report_to_frontend()
-        await santa_agent.publish_magic_fx(
-            effect="gift",
-            message=f"마법 수첩에 '{santa_agent.report.detectedGifts[0]}' 기록 🎁",
-        )
 
 
 DEFAULT_SANTA_VOICE_ID = "2uGLkMtcMeMQGcTp1GNS"
@@ -835,7 +832,6 @@ async def entrypoint(ctx: JobContext) -> None:
 
     santa_agent = SantaClausAgent(note=note, room=ctx.room)
     last_activity_ts = asyncio.get_event_loop().time()
-    last_magic_fx_time = 0.0
     last_published_child_final: tuple[float, str] = (0.0, "")
     child_turn_count = 0
     nudge_sent = False
@@ -873,7 +869,7 @@ async def entrypoint(ctx: JobContext) -> None:
     # 사용자/산타 대화가 추가될 때마다 프론트엔드 실시간 자막 및 대화록('santa-transcript' 토픽)으로 즉시 전송
     @session.on("conversation_item_added")
     def _on_conversation_item_added(event: Any) -> None:
-        nonlocal last_activity_ts, last_magic_fx_time, child_turn_count, farewell_requested, last_published_child_final
+        nonlocal last_activity_ts, child_turn_count, farewell_requested, last_published_child_final
         try:
             item = getattr(event, "item", None)
             if not item:
@@ -921,24 +917,6 @@ async def entrypoint(ctx: JobContext) -> None:
                     farewell_requested = True
                     logger.info("Santa finished farewell speech; scheduling automatic call hangup in 1.4s.")
                     asyncio.create_task(_trigger_graceful_hangup(delay_sec=1.4, reason="farewell_completed"))
-
-                # 산타 대사 중 핵심 이벤트가 있을 때만(최소 10초 간격 쿨다운 적용) 좌측 상단 소형 알림 표시
-                if (now_ts - last_magic_fx_time) >= 10.0 and not farewell_requested:
-                    if any(k in text_str for k in ("루돌프", "썰매")):
-                        last_magic_fx_time = now_ts
-                        asyncio.create_task(
-                            santa_agent.publish_magic_fx("rudolph", "루돌프가 반짝이는 코로 인사해요 🦌")
-                        )
-                    elif any(k in text_str for k in ("약속", "손가락", "도장")):
-                        last_magic_fx_time = now_ts
-                        asyncio.create_task(
-                            santa_agent.publish_magic_fx("stamp", "착한 어린이 약속 완료 ⭐")
-                        )
-                    elif any(k in text_str for k in ("수첩", "적어")):
-                        last_magic_fx_time = now_ts
-                        asyncio.create_task(
-                            santa_agent.publish_magic_fx("gift", "북극 마법 수첩 기록 중 🎁")
-                        )
 
             packet = json.dumps({"speaker": speaker, "text": text_str}, ensure_ascii=False).encode("utf-8")
             asyncio.create_task(
@@ -1164,17 +1142,10 @@ async def entrypoint(ctx: JobContext) -> None:
                 ):
                     wrapup_sent = True
                     farewell_requested = True
-                    fx_packet = json.dumps(
-                        {"effect": "sleigh_bell", "message": "요정들이 루돌프 썰매 점검 종을 울렸어요 🔔"},
-                        ensure_ascii=False,
-                    ).encode("utf-8")
-                    await ctx.room.local_participant.publish_data(
-                        fx_packet, reliable=True, topic="santa-magic-fx"
-                    )
                     session.generate_reply(
                         instructions=(
                             f"이제 통화를 따뜻하게 마무리할 시간입니다. "
-                            f"'앗, 요정 친구들이 루돌프 썰매 점검 시간이라고 종을 울리는구나. 우리 {note.childName}, 약속 꼭 지키고 크리스마스에 또 만나자. 메리 크리스마스.'라고 "
+                            f"'앗, 요정 친구들이 루돌프 썰매 점검 시간이라고 부르는구나. 우리 {note.childName}, 약속 꼭 지키고 크리스마스에 또 만나자. 메리 크리스마스.'라고 "
                             f"1~2문장으로 다정하게 작별 인사를 건네세요."
                         )
                     )
