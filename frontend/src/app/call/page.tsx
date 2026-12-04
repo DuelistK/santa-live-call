@@ -1,7 +1,7 @@
 "use client";
 // 산타 발신 연결 연출, 실시간 음성·아바타 통화, 마법 이펙트(AR·사운드) 및 하이라이트 영상 녹화 화면
 
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   LiveKitRoom,
@@ -90,6 +90,37 @@ function useOutgoingDialTone(active: boolean, muted: boolean) {
       if (ctx) {
         ctx.close().catch(() => {});
       }
+    };
+  }, [active, muted]);
+}
+
+// 산타에게서 걸려온 전화의 벨소리(캐럴 루프) + 진동. muted면 진동만 유지
+function useIncomingRingtone(active: boolean, muted: boolean) {
+  useEffect(() => {
+    if (!active || typeof window === "undefined") return;
+
+    let audio: HTMLAudioElement | null = null;
+    if (!muted) {
+      audio = new window.Audio("/audio/christmas-carol-bgm.mp3");
+      audio.loop = true;
+      audio.volume = 0.6;
+      audio.play().catch(() => {});
+    }
+
+    // 브라우저는 사용자가 한 번이라도 탭한 뒤에만 진동을 허용 (그 전 호출은 콘솔 오류만 남김)
+    const canVibrate =
+      typeof navigator.vibrate === "function" &&
+      (navigator.userActivation?.hasBeenActive ?? true);
+    const vibrate = () => {
+      if (canVibrate) navigator.vibrate([700, 400, 700]);
+    };
+    vibrate();
+    const timer = setInterval(vibrate, 3000);
+
+    return () => {
+      clearInterval(timer);
+      if (canVibrate) navigator.vibrate(0);
+      audio?.pause();
     };
   }, [active, muted]);
 }
@@ -604,7 +635,12 @@ export default function CallPage() {
   const [connDetails, setConnDetails] = useState<ConnectionDetailsResponse | null>(null);
   const [connectionError, setConnectionError] = useState<string | null>(null);
 
-  const [callPhase, setCallPhase] = useState<"dialing" | "connected" | "ending">("dialing");
+  // idle: URL 확인 전 / waiting: 예약 시간 대기 / ringing: 산타 수신 전화 / dialing: 연결 중
+  const [callPhase, setCallPhase] = useState<
+    "idle" | "waiting" | "ringing" | "dialing" | "connected" | "ending"
+  >("idle");
+  const [isIncomingCall, setIsIncomingCall] = useState(false);
+  const incomingDelaySecRef = useRef(0);
   const [hasRemoteAvatarVideo, setHasRemoteAvatarVideo] = useState(false);
 
   const [ringMuted, setRingMuted] = useState(false);
@@ -714,8 +750,32 @@ export default function CallPage() {
     []
   );
 
-  // 발신 연결 중일 때 부드러운 전화 연결음 재생
-  useOutgoingDialTone(callPhase === "dialing", ringMuted);
+  // 발신 연결 중일 때 부드러운 전화 연결음 재생 (걸려온 전화를 받은 뒤에는 생략)
+  useOutgoingDialTone(callPhase === "dialing" && !isIncomingCall, ringMuted);
+  useIncomingRingtone(callPhase === "ringing", ringMuted);
+
+  // 홈의 '먼저 전화 걸려오기'는 /call?incoming=초 로 진입. 첫 페인트 전에 단계를 정해 연결음·화면 깜빡임 방지
+  useLayoutEffect(() => {
+    const raw = new URLSearchParams(window.location.search).get("incoming");
+    const delaySec = raw === null ? NaN : Number(raw);
+    if (Number.isFinite(delaySec) && delaySec >= 0) {
+      incomingDelaySecRef.current = delaySec;
+      setIsIncomingCall(true);
+      setCallPhase(delaySec > 0 ? "waiting" : "ringing");
+    } else {
+      setCallPhase("dialing");
+    }
+  }, []);
+
+  // 예약한 시간이 지나면 벨 울리기
+  useEffect(() => {
+    if (callPhase !== "waiting") return;
+    const timer = setTimeout(
+      () => setCallPhase("ringing"),
+      incomingDelaySecRef.current * 1000
+    );
+    return () => clearTimeout(timer);
+  }, [callPhase]);
 
   // 마이크 권한 수동 재시도 (이중 마이크 점유로 인한 에코 캔슬레이션 해제를 막기 위해 확인 직후 즉시 트랙을 닫고 LiveKit 단독 점유 유지)
   const requestMicPermission = useCallback(async () => {
@@ -1751,6 +1811,99 @@ export default function CallPage() {
     { effect: "rudolph", label: "루돌프 코", icon: "🦌" },
     { effect: "gift", label: "선물 수첩", icon: "🎁" },
   ];
+
+  // 예약 대기 & 수신 전화 화면: 아이가 '받기'를 누르기 전까지 LiveKit 접속·카메라를 시작하지 않음
+  if (callPhase === "waiting" || callPhase === "ringing") {
+    const isRinging = callPhase === "ringing";
+    return (
+      <div className="relative flex-1 w-full h-full bg-[#0A0F1D] text-[#F9F6F0] overflow-hidden flex flex-col items-center justify-between px-6 pt-20 pb-12 select-none">
+        <div className="pointer-events-none absolute top-1/3 w-80 h-80 rounded-full bg-[#9E1B20]/18 blur-[95px]" />
+
+        <div className="relative flex flex-col items-center text-center">
+          <p className="text-xs font-medium tracking-widest uppercase text-[#D4AF37] mb-2">
+            {isRinging ? "North Pole Video Call" : "North Pole Standby"}
+          </p>
+          <h1 className="text-2xl font-bold text-[#F9F6F0] tracking-tight drop-shadow-md">
+            {isRinging ? "산타할아버지" : "산타할아버지가 곧 전화해요"}
+          </h1>
+          <p className="text-sm text-[#F9F6F0]/75 mt-1 font-normal">
+            {isRinging
+              ? "북극 산타 마을에서 영상통화가 걸려왔어요"
+              : "휴대폰을 아이에게 건네주세요"}
+          </p>
+
+          <div className="relative flex items-center justify-center mt-12">
+            {isRinging && (
+              <div
+                className="absolute w-56 h-56 rounded-full border border-[#D4AF37]/25 animate-ping"
+                style={{ animationDuration: "1.6s" }}
+              />
+            )}
+            <div className="absolute w-44 h-44 rounded-full border border-[#D4AF37]/35" />
+            <div
+              className={`relative w-36 h-36 rounded-full bg-[#111827] border-2 border-[#D4AF37]/75 shadow-[0_24px_60px_rgba(0,0,0,0.7)] overflow-hidden transition-opacity duration-500 ${
+                isRinging ? "opacity-100" : "opacity-60 animate-pulse"
+              }`}
+            >
+              <img
+                src="/images/santa-portal-portrait.png"
+                alt="산타할아버지"
+                className="w-full h-full object-cover"
+              />
+            </div>
+          </div>
+
+          {isRinging && (
+            <button
+              type="button"
+              onClick={() => setRingMuted((m) => !m)}
+              className="mt-12 inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white/[0.06] hover:bg-white/[0.1] border border-white/10 text-xs text-[#F9F6F0]/75 transition"
+            >
+              {ringMuted ? (
+                <VolumeX className="w-3.5 h-3.5 text-[#F9F6F0]/50" />
+              ) : (
+                <Volume2 className="w-3.5 h-3.5 text-[#D4AF37]" />
+              )}
+              <span>{ringMuted ? "벨소리 꺼짐" : "벨소리 켜짐"}</span>
+            </button>
+          )}
+        </div>
+
+        {isRinging ? (
+          <div className="relative w-full max-w-[300px] flex items-start justify-between">
+            <button
+              type="button"
+              onClick={() => router.push("/")}
+              className="flex flex-col items-center gap-2 cursor-pointer"
+            >
+              <span className="w-[68px] h-[68px] rounded-full bg-[#C2272D] shadow-[0_10px_28px_rgba(194,39,45,0.45)] flex items-center justify-center active:scale-95 transition">
+                <PhoneOff className="w-7 h-7 text-white" />
+              </span>
+              <span className="text-xs text-[#F9F6F0]/80">거절</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setCallPhase("dialing")}
+              className="flex flex-col items-center gap-2 cursor-pointer"
+            >
+              <span className="w-[68px] h-[68px] rounded-full bg-emerald-500 shadow-[0_10px_28px_rgba(16,185,129,0.45)] flex items-center justify-center animate-bounce active:scale-95 transition">
+                <Video className="w-7 h-7 text-white fill-current" />
+              </span>
+              <span className="text-xs text-[#F9F6F0]/80">받기</span>
+            </button>
+          </div>
+        ) : (
+          <button
+            type="button"
+            onClick={() => router.push("/")}
+            className="relative px-5 py-2.5 rounded-full bg-white/[0.06] hover:bg-white/[0.1] border border-white/10 text-xs text-[#F9F6F0]/75 transition cursor-pointer"
+          >
+            예약 취소
+          </button>
+        )}
+      </div>
+    );
+  }
 
   return (
     <div

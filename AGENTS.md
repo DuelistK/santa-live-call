@@ -55,7 +55,7 @@ santa/
         │   ├── layout.tsx                      # SantaSessionProvider 루트 레이아웃
         │   ├── page.tsx                        # 홈: 스토리 인트로, 비밀 수첩 시트, 아바타 모드·음성 실험실, 도장판
         │   ├── setup/page.tsx                  # `/?setup=1`로 리다이렉트만 수행 (입력 UI는 홈 시트에 있음)
-        │   ├── call/page.tsx                   # 발신 대기 + 통화 + PIP + 모션 루프 + 마법 효과 + 하이라이트 녹화
+        │   ├── call/page.tsx                   # 발신 대기(또는 ?incoming=초 예약 수신 전화) + 통화 + PIP + 모션 루프 + 마법 효과 + 하이라이트 녹화
         │   ├── report/page.tsx                 # 통화 종료 후 비밀 리포트 화면
         │   └── api/
         │       ├── connection-details/route.ts # LiveKit Token & 메타데이터 발급
@@ -157,6 +157,5 @@ cd frontend && npm run dev
 
 - `report-summary`, `vision-comment` API와 `certificateGenerator.ts`는 구현돼 있지만 호출하는 곳이 없습니다.
 - `agent.py`의 `record_child_gift_wish`, `trigger_santa_magic`에는 `@function_tool`이 없어 LLM이 호출할 수 없습니다 (도구 호출 금지 규칙과 일치하지만 사실상 쓰이지 않는 코드).
-- 홈의 예약 전화가 `/call?incoming=N`으로 이동하지만 `/call`은 `incoming` 파라미터를 읽지 않습니다.
 - `requirements.txt`·`pyproject.toml`에 `agent.py`가 쓰는 `psutil`, `certifi`가 빠져 있고, `pyproject.toml`에는 `livekit-plugins-simli`도 없습니다.
 - `/api/connection-details`에 인증이 없어 누구나 토큰을 발급받을 수 있습니다.
