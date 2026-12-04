@@ -144,7 +144,7 @@ try:
 except ImportError:
     _AudioSinkProxy = None  # type: ignore
 # 주의: LiveKit 플러그인들은 반드시 메인 스레드(파일 최상단)에서 import 해야 워커에 정상 등록됩니다!
-from livekit.plugins import anam, deepgram, elevenlabs, google, lemonslice, liveavatar, silero, simli
+from livekit.plugins import anam, deepgram, elevenlabs, google, lemonslice, liveavatar, openai, silero, simli
 
 load_dotenv()
 
@@ -748,19 +748,54 @@ async def entrypoint(ctx: JobContext) -> None:
             api_key=os.getenv("DEEPGRAM_API_KEY"),
         )
 
-    # - LLM: Google Gemini Flash (최소 추론 thinking_level=MINIMAL + 한국어 문장 잘림 방지를 위해 max_output_tokens=320 확보)
-    gemini_model = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip()
-    llm_kwargs: dict[str, Any] = {
-        "model": gemini_model,
-        "temperature": 0.7,
-        "max_output_tokens": 320,
-        "api_key": os.getenv("GOOGLE_API_KEY"),
-    }
-    if "2.5" in gemini_model:
-        llm_kwargs["thinking_config"] = {"thinking_budget": 0}
-    elif "3.5" in gemini_model:
-        llm_kwargs["thinking_config"] = {"thinking_level": "MINIMAL"}
-    llm_engine = google.LLM(**llm_kwargs)
+    # - LLM: LLM_PROVIDER(deepseek | openai | gemini)에 따라 선택하며, 키 미설정 시 Gemini로 안전 폴백합니다.
+    llm_provider = os.getenv("LLM_PROVIDER", "").strip().lower()
+    deepseek_api_key = os.getenv("DEEPSEEK_API_KEY", "").strip()
+    openai_api_key = os.getenv("OPENAI_API_KEY", "").strip()
+    has_deepseek_key = bool(deepseek_api_key and not deepseek_api_key.startswith("your_"))
+    has_openai_key = bool(openai_api_key and not openai_api_key.startswith("your_"))
+
+    if not llm_provider:
+        llm_provider = "deepseek" if has_deepseek_key else "gemini"
+
+    if llm_provider == "deepseek" and has_deepseek_key:
+        deepseek_model = os.getenv("DEEPSEEK_MODEL", "deepseek-flash").strip() or "deepseek-flash"
+        deepseek_base_url = os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com/v1").strip()
+        logger.info("Selected DeepSeek LLM model=%s (base_url=%s)", deepseek_model, deepseek_base_url)
+        llm_engine: Any = openai.LLM.with_deepseek(
+            model=deepseek_model,
+            api_key=deepseek_api_key,
+            base_url=deepseek_base_url,
+            temperature=0.7,
+        )
+    elif llm_provider == "openai" and has_openai_key:
+        openai_model = os.getenv("OPENAI_MODEL", "gpt-4o-mini").strip() or "gpt-4o-mini"
+        logger.info("Selected OpenAI LLM model=%s", openai_model)
+        llm_engine = openai.LLM(
+            model=openai_model,
+            api_key=openai_api_key,
+            temperature=0.7,
+            max_completion_tokens=320,
+        )
+    else:
+        if llm_provider in ("deepseek", "openai"):
+            logger.warning(
+                "LLM_PROVIDER=%s requested, but API key is missing/placeholder. Falling back to Gemini.",
+                llm_provider,
+            )
+        gemini_model = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip()
+        logger.info("Selected Google Gemini LLM model=%s", gemini_model)
+        llm_kwargs: dict[str, Any] = {
+            "model": gemini_model,
+            "temperature": 0.7,
+            "max_output_tokens": 320,
+            "api_key": os.getenv("GOOGLE_API_KEY"),
+        }
+        if "2.5" in gemini_model:
+            llm_kwargs["thinking_config"] = {"thinking_budget": 0}
+        elif "3.5" in gemini_model:
+            llm_kwargs["thinking_config"] = {"thinking_level": "MINIMAL"}
+        llm_engine = google.LLM(**llm_kwargs)
 
     # - TTS: backend/.env에 연동된 산타 보이스 ID + Voice Design v3 원음 그대로 재현하는 eleven_v3_conversational
     eleven_api_key = os.getenv("ELEVENLABS_API_KEY") or os.getenv("ELEVEN_API_KEY")
