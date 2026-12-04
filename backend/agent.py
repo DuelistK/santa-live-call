@@ -125,6 +125,20 @@ from livekit.agents import (
     cli,
     function_tool,
 )
+
+# Windows livekit-rtc(1.2.x) 멀티스레드 환경에서 첫 AudioResampler(soxr) FFI 초기화 경합 데드락 방지:
+# 1) 메인 스레드에서 FfiClient 및 soxr 테이블을 1회 안전하게 사전 초기화하고,
+# 2) AudioResampler.__init__ 진입을 Lock으로 직렬화해 동시 생성 경합을 원천 차단합니다.
+_AUDIO_RESAMPLER_INIT_LOCK = threading.Lock()
+_ORIG_AUDIO_RESAMPLER_INIT = rtc.AudioResampler.__init__
+
+
+def _serialized_audio_resampler_init(self: Any, *args: Any, **kwargs: Any) -> None:
+    with _AUDIO_RESAMPLER_INIT_LOCK:
+        _ORIG_AUDIO_RESAMPLER_INIT(self, *args, **kwargs)
+
+
+rtc.AudioResampler.__init__ = _serialized_audio_resampler_init  # type: ignore[method-assign]
 try:
     from livekit.agents.voice.io import _AudioSinkProxy
 except ImportError:
@@ -717,9 +731,12 @@ async def entrypoint(ctx: JobContext) -> None:
         boost_terms.append((note.giftHint, 3.5))
 
     try:
+        # WebRTC 브라우저 마이크 기본 샘플레이트(48kHz)를 Deepgram에 직접 전달하여
+        # Windows livekit-rtc AudioResampler(soxr) FFI 초기화 경합 및 리샘플링 지연을 원천 차단합니다.
         stt_engine = deepgram.STT(
             model="nova-2",
             language="ko",
+            sample_rate=48000,
             smart_format=False,
             no_delay=True,
             keywords=boost_terms,
@@ -729,6 +746,7 @@ async def entrypoint(ctx: JobContext) -> None:
         stt_engine = deepgram.STT(
             model="nova-2",
             language="ko",
+            sample_rate=48000,
             smart_format=False,
             api_key=os.getenv("DEEPGRAM_API_KEY"),
         )
@@ -1190,7 +1208,7 @@ def _cleanup_stale_agent_workers() -> None:
 
 
 def prewarm_process(proc: JobProcess) -> None:
-    """워커 유휴 서브프로세스를 미리 초기화하여 모드 전환/재접속 시 콜드 스타트 지연과 SSL 오류를 방지합니다."""
+    """워커 유휴 스레드/프로세스를 미리 초기화하여 콜드 스타트 지연과 SSL 오류를 방지합니다."""
     _configure_windows_ca_bundle()
     try:
         proc.userdata["vad"] = silero.VAD.load(min_silence_duration=0.50, min_speech_duration=0.15)
@@ -1203,6 +1221,13 @@ def prewarm_process(proc: JobProcess) -> None:
 
 if __name__ == "__main__":
     _cleanup_stale_agent_workers()
+    # 워커 스레드 풀 시작 전에 메인 스레드에서 livekit-rtc FfiClient + soxr 리샘플러를 1회 사전 초기화
+    try:
+        _r_quick = rtc.AudioResampler(48000, 16000, quality=rtc.AudioResamplerQuality.QUICK)
+        _r_high = rtc.AudioResampler(48000, 16000, quality=rtc.AudioResamplerQuality.HIGH)
+        del _r_quick, _r_high
+    except Exception:
+        pass
     cli.run_app(
         WorkerOptions(
             entrypoint_fnc=entrypoint,
