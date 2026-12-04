@@ -797,10 +797,10 @@ async def entrypoint(ctx: JobContext) -> None:
             llm_kwargs["thinking_config"] = {"thinking_level": "MINIMAL"}
         llm_engine = google.LLM(**llm_kwargs)
 
-    # - TTS: backend/.env에 연동된 산타 보이스 ID + Voice Design v3 원음 그대로 재현하는 eleven_v3_conversational
+    # - TTS: backend/.env에 연동된 산타 보이스 ID + 실시간 감정 연기·저지연 최적 모델 eleven_v4_turbo
     eleven_api_key = os.getenv("ELEVENLABS_API_KEY") or os.getenv("ELEVEN_API_KEY")
     voice_id = get_elevenlabs_voice_id()
-    eleven_model = os.getenv("ELEVENLABS_MODEL", "eleven_v3_conversational").strip()
+    eleven_model = os.getenv("ELEVENLABS_MODEL", "eleven_v4_turbo").strip()
     logger.info("Selected ElevenLabs voice_id=%s (model=%s)", voice_id, eleven_model)
     is_dialogue_model = eleven_model in (
         "eleven_v3",
