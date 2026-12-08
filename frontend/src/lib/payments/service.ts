@@ -1025,6 +1025,10 @@ export async function processPaymentWebhook(
       }
       const order = mapOrder(orderRow);
       await lockUserForUpdate(tx, order.userId);
+      // 이미 지급·환불된 주문에 늦게 온 승인 알림이 상태를 되돌리지 않게 한다
+      if (order.status === "paid" || order.status === "refunded") {
+        return { ok: true, duplicate: true, eventId: parsed.eventId };
+      }
       if (typeof parsed.amount === "number" && parsed.amount !== order.amount) {
         throw new Error("WEBHOOK_AMOUNT_MISMATCH");
       }
@@ -1034,6 +1038,35 @@ export async function processPaymentWebhook(
         now,
         order.id,
       ]);
+      // 승인 처리보다 웹훅이 먼저 와도 환불할 수 있도록 결제 키를 남긴다
+      if (parsed.providerTxId) {
+        await tx.execute(
+          `INSERT INTO payments (
+             id, order_id, user_id, provider, provider_tx_id, amount, currency,
+             status, method, safe_metadata_json, is_test, approved_at, failed_reason, created_at, updated_at
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, 'approved', $8, $9::jsonb, $10, $11, NULL, $12, $13)
+           ON CONFLICT (provider_tx_id) DO UPDATE SET
+             status = 'approved',
+             approved_at = EXCLUDED.approved_at,
+             failed_reason = NULL,
+             updated_at = EXCLUDED.updated_at`,
+          [
+            generateId("pay"),
+            order.id,
+            order.userId,
+            order.provider,
+            parsed.providerTxId,
+            order.amount,
+            order.currency,
+            parsed.method || order.provider,
+            JSON.stringify({ source: "webhook" }),
+            order.isTest,
+            now,
+            now,
+            now,
+          ]
+        );
+      }
       const grant = await grantEntitlementsForOrderTx(tx, order, product, parsed.providerSubId);
       return {
         ok: true,

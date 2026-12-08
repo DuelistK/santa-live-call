@@ -1,7 +1,7 @@
 "use client";
 // 주문 확인 · 보호자 확인 · 결제 진행 · 결제 성공/실패/취소 통합 체크아웃 화면
 
-import React, { Suspense, useEffect, useState } from "react";
+import React, { Suspense, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
@@ -36,6 +36,55 @@ interface ProviderOption {
   isTestOnly: boolean;
 }
 
+/** 서버(pgProvider.requestPayment)가 내려주는 토스 결제창형 호출 값 */
+interface TossSdkPayload {
+  clientKey: string;
+  customerKey: string;
+  orderId: string;
+  orderName: string;
+  amount: number;
+  currency: string;
+}
+
+interface TossPaymentWindow {
+  on(event: "paymentRequest" | "cancel", callback: () => void): void;
+}
+
+interface TossWidgets {
+  setAmount(amount: { currency: string; value: number }): Promise<void>;
+  renderPaymentWindow(params: {
+    orderName: string;
+    variantKey: { paymentMethod: string; agreement: string };
+  }): Promise<TossPaymentWindow>;
+  requestPayment(params: {
+    orderId: string;
+    orderName: string;
+    successUrl: string;
+    failUrl: string;
+  }): Promise<void>;
+}
+
+declare global {
+  interface Window {
+    TossPayments?: (clientKey: string) => {
+      widgets(params: { customerKey: string }): TossWidgets;
+    };
+  }
+}
+
+const TOSS_SDK_URL = "https://js.tosspayments.com/v2/standard";
+
+function loadTossSdk(): Promise<void> {
+  if (window.TossPayments) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = TOSS_SDK_URL;
+    script.onload = () => resolve();
+    script.onerror = () => reject(new Error("토스페이먼츠 결제창을 불러오지 못했습니다."));
+    document.head.appendChild(script);
+  });
+}
+
 function CheckoutContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -62,6 +111,90 @@ function CheckoutContent() {
   useEffect(() => {
     setGuardianConfirmed(parentUnlocked);
   }, [parentUnlocked]);
+
+  // 토스 결제창에서 성공/실패 URL로 돌아온 경우: 성공이면 서버 승인, 실패면 결과 화면
+  const pgResult = searchParams.get("pg");
+  const pgHandled = useRef(false);
+  useEffect(() => {
+    if (!pgResult || pgHandled.current) return;
+    pgHandled.current = true;
+    const clearQuery = () => router.replace(`/store/checkout?productId=${encodeURIComponent(productId)}`);
+
+    if (pgResult === "fail") {
+      const code = searchParams.get("code");
+      setStage(code === "PAY_PROCESS_CANCELED" ? "cancelled" : "failed");
+      setResultMessage(searchParams.get("message") || "결제가 완료되지 않았습니다.");
+      clearQuery();
+      return;
+    }
+
+    const orderId = searchParams.get("orderId");
+    const paymentKey = searchParams.get("paymentKey");
+    if (pgResult !== "success" || !orderId || !paymentKey) return;
+
+    setStage("processing");
+    fetch("/api/payments/confirm", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        orderId,
+        pgPaymentKey: paymentKey,
+        reportedAmount: Number(searchParams.get("amount")),
+      }),
+    })
+      .then(async (res) => {
+        const data = await res.json();
+        if (data.order) setResultOrder(data.order);
+        if (data.balance) setResultBalance(data.balance);
+        if (res.ok && data.ok) {
+          setStage("success");
+          setResultMessage(data.message || "서버 검증 및 이용권 지급이 완료되었습니다.");
+        } else {
+          setStage("failed");
+          setResultMessage(data.failedReason || data.error || "결제 승인에 실패했습니다.");
+        }
+      })
+      .catch(() => {
+        setStage("failed");
+        setResultMessage("네트워크 오류가 발생했습니다. 구매 내역에서 결제 상태를 확인해 주세요.");
+      })
+      .finally(clearQuery);
+  }, [pgResult, productId, router, searchParams]);
+
+  const openTossPaymentWindow = async (payload: TossSdkPayload, productIdForReturn: string) => {
+    try {
+      await loadTossSdk();
+      const widgets = window.TossPayments!(payload.clientKey).widgets({
+        customerKey: payload.customerKey,
+      });
+      await widgets.setAmount({ currency: payload.currency, value: payload.amount });
+      const paymentWindow = await widgets.renderPaymentWindow({
+        orderName: payload.orderName,
+        variantKey: { paymentMethod: "DEFAULT", agreement: "AGREEMENT" },
+      });
+      paymentWindow.on("cancel", () => {
+        setStage("cancelled");
+        setResultMessage("결제창을 닫아 결제가 진행되지 않았습니다.");
+      });
+      paymentWindow.on("paymentRequest", () => {
+        const returnUrl = `${window.location.origin}/store/checkout?productId=${encodeURIComponent(productIdForReturn)}`;
+        widgets
+          .requestPayment({
+            orderId: payload.orderId,
+            orderName: payload.orderName,
+            successUrl: `${returnUrl}&pg=success`,
+            failUrl: `${returnUrl}&pg=fail`,
+          })
+          .catch((err: unknown) => {
+            setStage("failed");
+            setResultMessage(err instanceof Error ? err.message : "결제 요청에 실패했습니다.");
+          });
+      });
+    } catch (err) {
+      setStage("failed");
+      setResultMessage(err instanceof Error ? err.message : "결제창을 열지 못했습니다.");
+    }
+  };
 
   useEffect(() => {
     // 첫 방문자의 세션 쿠키가 두 번 만들어지지 않도록 상품 조회 뒤에 로그인 상태를 확인
@@ -134,6 +267,12 @@ function CheckoutContent() {
 
       const createdOrder = orderData.order as Order;
       const providerTxId = orderData.paymentRequest?.providerTxId as string | undefined;
+
+      // 토스 결제창: 결제를 마치면 성공/실패 URL로 이 화면에 돌아와 서버 승인을 진행
+      if (orderData.paymentRequest?.checkoutAction === "client_sdk") {
+        await openTossPaymentWindow(orderData.paymentRequest.sdkPayload as TossSdkPayload, product.id);
+        return;
+      }
 
       // 2. 서버 결제 검증 및 승인 (클라이언트 단독 지급 금지)
       const confirmRes = await fetch("/api/payments/confirm", {

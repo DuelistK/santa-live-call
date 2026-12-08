@@ -87,6 +87,7 @@ export interface WebhookParseResult {
   providerTxId?: string;
   providerSubId?: string;
   amount?: number;
+  method?: string;
   reason?: string;
   error?: string;
 }
