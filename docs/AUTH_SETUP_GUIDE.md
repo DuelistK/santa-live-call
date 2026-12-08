@@ -52,11 +52,11 @@
 ## 4. 카카오 로그인
 
 1. Kakao Developers에서 애플리케이션을 추가합니다.
-2. **앱 키**의 **REST API 키**를 확인합니다. Supabase의 Client ID 자리에 이 값을 씁니다.
-3. **카카오 로그인 → 활성화 ON**, **Redirect URI**: `https://<project-ref>.supabase.co/auth/v1/callback`
-4. **보안 → Client Secret** 코드를 생성하고 사용 상태로 바꿉니다.
-5. **동의항목**: 닉네임, 프로필 사진, **카카오계정(이메일)**
-   - 이메일 동의항목은 사업자 정보를 등록해 **비즈 앱으로 전환**해야 쓸 수 있습니다. Supabase 카카오 연동은 이메일을 요청하므로, 비즈 앱 전환 전에는 카카오 로그인이 실패할 수 있습니다.
+2. **앱 → 플랫폼 키 → REST API 키**를 확인합니다. Supabase의 Client ID 자리에 이 값을 씁니다.
+3. **카카오 로그인 → 사용 설정 → 상태 ON**. Redirect URI는 **앱 → 플랫폼 키 → REST API 키** 상세의 **리다이렉트 URI**에 `https://<project-ref>.supabase.co/auth/v1/callback`을 등록합니다.
+4. **앱 → 플랫폼 키 → REST API 키 → 클라이언트 시크릿**에서 **코드 생성**을 누르고, **활성화 ON** 상태로 **저장**합니다. (예전 콘솔의 "보안 → Client Secret" 메뉴는 없어졌습니다.)
+5. **카카오 로그인 → 동의항목**: 닉네임, 프로필 사진, **카카오계정(이메일)**
+   - 이메일 동의항목은 **비즈 앱**이어야 설정할 수 있습니다. 사업자 등록 전이면 **앱 → 일반 → 비즈니스 정보 → 개인 개발자 비즈 앱**으로 전환합니다 (카카오디벨로퍼스 계정 본인인증 필요). Supabase 카카오 연동은 이메일을 요청하므로, 비즈 앱 전환 전에는 카카오 로그인이 실패할 수 있습니다.
 6. **Supabase → Authentication → Sign In / Providers → Kakao**에 REST API 키와 Client Secret을 넣고 켭니다.
 
 ## 5. 동작 확인 순서
