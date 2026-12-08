@@ -1,5 +1,12 @@
 // 이메일·비밀번호 로그인과 회원가입 API (Supabase Auth를 서버에서 호출하고 앱 사용자와 연결)
+import crypto from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
+import {
+  detectClientContext,
+  linkAuthIdentity,
+  readSessionUserId,
+  setUserSessionCookie,
+} from "@/lib/auth";
 import { DatabaseError } from "@/lib/db";
 import { completeAppLogin, createSupabaseAuthClient, safeNextPath } from "@/lib/supabaseAuth";
 
@@ -24,15 +31,24 @@ function logAuthError(mode: string, error: { status?: number; code?: string; mes
   });
 }
 
-export async function POST(req: NextRequest) {
-  const supabase = createSupabaseAuthClient(req);
-  if (!supabase) {
-    return NextResponse.json(
-      { error: "로그인 기능이 아직 설정되지 않았어요.", code: "AUTH_NOT_CONFIGURED" },
-      { status: 503 }
-    );
-  }
+/**
+ * PG 심사 등에 쓰는 예외 로그인 계정. 서버 환경변수 REVIEW_LOGIN_EMAIL·REVIEW_LOGIN_PASSWORD가
+ * 둘 다 있을 때만 켜지고, Supabase Auth를 거치지 않습니다. 심사가 끝나면 환경변수를 지워 끕니다.
+ */
+function getReviewAccount(): { email: string; password: string } | null {
+  const email = process.env.REVIEW_LOGIN_EMAIL?.trim().toLowerCase();
+  const password = process.env.REVIEW_LOGIN_PASSWORD;
+  if (!email || !password) return null;
+  return { email, password };
+}
 
+function safeEqual(a: string, b: string): boolean {
+  const ha = crypto.createHash("sha256").update(a).digest();
+  const hb = crypto.createHash("sha256").update(b).digest();
+  return crypto.timingSafeEqual(ha, hb);
+}
+
+export async function POST(req: NextRequest) {
   let body: { mode?: string; email?: string; password?: string; next?: string };
   try {
     body = await req.json();
@@ -51,6 +67,36 @@ export async function POST(req: NextRequest) {
   }
   if (password.length < 8 || password.length > 72) {
     return NextResponse.json({ error: "비밀번호는 8자 이상 72자 이하로 입력해 주세요." }, { status: 400 });
+  }
+
+  // 예외 로그인 계정의 이메일은 Supabase로 보내지 않고 여기서만 확인 (가입도 막음)
+  const review = getReviewAccount();
+  if (review && email === review.email) {
+    if (mode === "signup" || !safeEqual(password, review.password)) {
+      return NextResponse.json({ error: "이메일 또는 비밀번호가 맞지 않아요." }, { status: 400 });
+    }
+    try {
+      const result = await linkAuthIdentity({
+        currentUserId: readSessionUserId(req),
+        identity: { authUserId: `review:${review.email}`, email: review.email, provider: "review" },
+        ...detectClientContext(req),
+      });
+      return setUserSessionCookie(NextResponse.json({ ok: true, redirectTo: next }), result.userId);
+    } catch (err) {
+      if (err instanceof DatabaseError && err.isConnectionError) {
+        return NextResponse.json({ error: err.message, code: err.code }, { status: 503 });
+      }
+      console.error("POST /api/auth/email review login error:", err instanceof Error ? err.message : err);
+      return NextResponse.json({ error: "로그인 처리 중 문제가 생겼어요." }, { status: 500 });
+    }
+  }
+
+  const supabase = createSupabaseAuthClient(req);
+  if (!supabase) {
+    return NextResponse.json(
+      { error: "로그인 기능이 아직 설정되지 않았어요.", code: "AUTH_NOT_CONFIGURED" },
+      { status: 503 }
+    );
   }
 
   try {

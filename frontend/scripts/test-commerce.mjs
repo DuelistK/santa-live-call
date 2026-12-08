@@ -126,6 +126,49 @@ async function run() {
     await loginAsMember(OTHER_USER);
   });
 
+  // 1-c. 환경변수로 켜는 심사용 예외 로그인 (서버와 같은 값을 TEST_REVIEW_EMAIL/PASSWORD로 넘길 때만 실행)
+  const reviewEmail = process.env.TEST_REVIEW_EMAIL;
+  const reviewPassword = process.env.TEST_REVIEW_PASSWORD;
+  if (reviewEmail && reviewPassword) {
+    await check("1-c. 심사용 예외 로그인: 틀린 비밀번호·가입 차단, 맞으면 회원으로 결제 가능", async () => {
+      const reviewer = `usr_review_${Date.now()}`;
+      await api("/api/commerce/me", { userId: reviewer });
+
+      const wrong = await api("/api/auth/email", {
+        method: "POST",
+        userId: reviewer,
+        body: { mode: "signin", email: reviewEmail, password: `${reviewPassword}x` },
+      });
+      assert.equal(wrong.status, 400);
+
+      const signup = await api("/api/auth/email", {
+        method: "POST",
+        userId: reviewer,
+        body: { mode: "signup", email: reviewEmail, password: reviewPassword },
+      });
+      assert.equal(signup.status, 400);
+
+      const ok = await api("/api/auth/email", {
+        method: "POST",
+        userId: reviewer,
+        body: { mode: "signin", email: reviewEmail.toUpperCase(), password: reviewPassword },
+      });
+      assert.equal(ok.status, 200);
+      assert.equal(ok.json.ok, true);
+
+      const session = await api("/api/auth/session", { userId: reviewer });
+      assert.equal(session.json.isMember, true);
+      assert.equal(session.json.email, reviewEmail.toLowerCase());
+
+      const order = await api("/api/payments/orders", {
+        method: "POST",
+        userId: reviewer,
+        body: { productId: "prod_time_5m", provider: "mock", guardianVerified: true },
+      });
+      assert.equal(order.status, 201);
+    });
+  }
+
   // 2. 보호자 미확인 주문 차단
   await check("2. 보호자 확인 누락 시 주문 생성 차단 (403)", async () => {
     const r = await api("/api/payments/orders", {
