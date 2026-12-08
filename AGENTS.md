@@ -47,7 +47,8 @@ santa/
 ├── PRODUCTION_READINESS.md         # 상용 출시 점검표 (완료 항목, 남은 P0~P2 작업)
 ├── docs/
 │   ├── PAYMENT_INTEGRATION_GUIDE.md  # PG / Apple IAP / Google Play 결제 연동 가이드
-│   └── SUPABASE_INTEGRATION_GUIDE.md # Supabase 연결·마이그레이션·RLS 운영 가이드
+│   ├── SUPABASE_INTEGRATION_GUIDE.md # Supabase 연결·마이그레이션·RLS 운영 가이드
+│   └── AUTH_SETUP_GUIDE.md         # 보호자 로그인(이메일·구글·카카오) Supabase Auth 설정 가이드
 ├── .agents/skills/                 # 설치된 UI 스킬 (impeccable, ui-ux-pro-max)
 ├── backend/                        # Python 3.11+ LiveKit Agent 서버 (단일 파일)
 │   ├── agent.py                    # 산타 에이전트, 프롬프트 생성기, 아바타 팩토리, 통화 수명 관리
@@ -61,7 +62,8 @@ santa/
     │   └── postgres/
     │       ├── 001_postgres_commerce_schema.sql  # 15개 테이블, CHECK(>=0)·UNIQUE 제약
     │       ├── 002_supabase_rls_security.sql     # 전 테이블 RLS + anon/authenticated 권한 회수
-    │       └── 003_seed_default_products.sql     # 기본 상품 6종 시드
+    │       ├── 003_seed_default_products.sql     # 기본 상품 6종 시드
+    │       └── 004_user_auth_identity.sql        # users.auth_user_id(Supabase Auth 계정 연결) + 유니크 인덱스
     ├── scripts/                        # `node`로 직접 실행 (package.json scripts에 미등록)
     │   ├── migrate-postgres.mjs              # 마이그레이션 적용 (DIRECT_URL, IPv4 환경은 Session Pooler 폴백)
     │   ├── migrate-sqlite-to-postgres.mjs    # 기존 SQLite 데이터 → PostgreSQL 이전 + 체크섬 검증
@@ -77,6 +79,8 @@ santa/
         │   ├── layout.tsx                      # SantaSessionProvider 루트 레이아웃
         │   ├── page.tsx                        # 홈: 스토리 인트로, 비밀 수첩 시트, 아바타 모드·음성 실험실, 도장판
         │   ├── setup/page.tsx                  # `/?setup=1`로 리다이렉트만 수행 (입력 UI는 홈 시트에 있음)
+        │   ├── login/page.tsx                  # 보호자 로그인·회원가입 (카카오 · 구글 · 이메일)
+        │   ├── auth/{oauth,callback,confirm}/  # 소셜 로그인 시작 · OAuth 콜백 · 가입 인증 메일 확인 (route handler)
         │   ├── call/page.tsx                   # 발신 대기(또는 ?incoming=초 예약 수신 전화) + 통화 + PIP + 모션 루프 + 마법 효과 + 하이라이트 녹화
         │   ├── report/page.tsx                 # 통화 종료 후 비밀 리포트 화면
         │   ├── letters/page.tsx                # 하단 탭 2: 산타 편지 작성·답장·보관함 (프리미엄 편지지 권한 연동)
@@ -89,6 +93,7 @@ santa/
         │   ├── admin/page.tsx                  # 관리자 콘솔 (상품·가격, 이용권, 결제·환불, 통화 원가, 감사 로그)
         │   ├── legal/page.tsx                  # 이용약관·개인정보처리방침·환불 정책
         │   └── api/
+        │       ├── auth/{email,session,logout,test-login}/ # 이메일 로그인·가입, 로그인 상태, 로그아웃, 비운영 전용 테스트 로그인
         │       ├── connection-details/route.ts # 통화 권한 확인(authorizeCallSession) 후 LiveKit Token & 메타데이터 발급
         │       ├── call-sessions/[id]/event/   # connected / conversation_started / heartbeat / failed / end 이벤트로 통화 시간 정산
         │       ├── commerce/{me,products}/     # 내 잔여 시간·권한·구매 요약, 판매 상품 목록
@@ -109,7 +114,8 @@ santa/
         │   └── SantaSessionContext.tsx         # 다자녀 프로필, 노트, 도장, 통화 기록(최근 10개), 녹화 URL
         ├── lib/
         │   ├── db/index.ts                     # postgres.js(Supavisor, prepare:false) / 개발·테스트용 PGlite DB 계층, 트랜잭션·행 잠금 헬퍼
-        │   ├── auth.ts                         # HMAC 서명 HttpOnly 세션 쿠키(santa_uid_session), 관리자 인증, 로그 마스킹
+        │   ├── auth.ts                         # HMAC 서명 HttpOnly 세션 쿠키(santa_uid_session), 회원 계정 연결·결제 회원 확인, 관리자 인증, 로그 마스킹
+        │   ├── supabaseAuth.ts                 # 서버 전용 Supabase Auth 클라이언트, 로그인 완료 처리
         │   └── payments/
         │       ├── service.ts                  # 주문·결제 승인·웹훅·환불·구독·통화 권한/정산·관리자 기능 (커머스 로직 대부분)
         │       ├── policy.ts                   # 플랫폼·국가별 결제 정책, 운영 환경 Mock 결제 차단
@@ -158,7 +164,9 @@ santa/
    - 아이가 한 번도 말하지 않은 채 18초가 지나면 1회 긴장을 풀어주는 말을 건넵니다. 통화 2분 이후 45초 이상 아무 말이 없으면 썰매 종 효과와 함께 작별 인사로 마무리합니다. 대화 자체에는 시간 제한이 없고, 길이는 잔여 통화 시간(6번)으로만 제한됩니다.
 
 6. **커머스·통화 과금 (Commerce & Call Metering)**
-   - 새 사용자는 첫 요청 때 세션 쿠키와 함께 생성되고 환영 체험 시간(`WELCOME_TRIAL_SECONDS`, 기본 180초)을 받습니다. 별도 회원가입이나 Supabase Auth는 쓰지 않습니다.
+   - 새 사용자는 첫 요청 때 세션 쿠키와 함께 생성되고 환영 체험 시간(`WELCOME_TRIAL_SECONDS`, 기본 180초)을 받습니다. 체험 통화는 가입 없이 할 수 있습니다.
+   - **결제는 로그인한 회원만 합니다.** 구매한 시간을 기기가 아니라 계정에 보관하기 위해서입니다. 주문·결제 승인·환불·구매 복원·구독 해지 API는 비회원이면 401(`LOGIN_REQUIRED`)을 돌려줍니다 (`requireMember`).
+   - 로그인은 Supabase Auth(이메일·구글·카카오)를 서버에서만 호출해 신원을 확인하고, `linkAuthIdentity()`로 `users.auth_user_id`에 연결합니다. 세션의 기준은 계속 HMAC 쿠키입니다. 처음 로그인하면 현재 비로그인 사용자를 그대로 회원으로 바꾸고, 다른 기기에서 기존 계정으로 로그인하면 그 계정으로 전환합니다 (그 기기의 비로그인 체험 시간은 버림). 설정 방법은 `docs/AUTH_SETUP_GUIDE.md`, 결정 이유는 `context-notes.md`를 참고하세요.
    - 통화 시간은 서버가 잽니다. 프론트가 `call-sessions/[id]/event`로 `connected` → `conversation_started` → `heartbeat` → `end`(또는 `failed`)를 보내고, 남은 시간이 60초·30초일 때와 소진됐을 때 `warning`을 돌려줍니다.
    - 차감은 `conversation_started` 이후 시간만 합니다. 대화 시작 전에 끝나거나 연결에 실패하면 0초 차감입니다. 하트비트가 45초 넘게 끊긴 세션은 다음 통화 권한 확인 때 자동 정산됩니다.
    - 결제 승인·웹훅은 멱등 처리하고, 환불하면 지급했던 이용권을 회수합니다. 잔액은 `usage_ledger` 원장으로 다시 계산합니다 (`recomputeUserBalanceTx`).
@@ -190,7 +198,7 @@ santa/
 - **Frontend (`frontend/.env.local`):**
   - 통화·AI: `LIVEKIT_URL`(또는 `NEXT_PUBLIC_LIVEKIT_URL`), `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, `GOOGLE_API_KEY`(또는 `GEMINI_API_KEY`), `GEMINI_MODEL`
   - DB: `DATABASE_URL`(Transaction Pooler `:6543`), `DIRECT_URL`(마이그레이션용 `:5432`), `PG_POOL_MAX`, `PG_CONNECT_TIMEOUT_SEC`, `PGSSLMODE`, `SANTA_AUTO_MIGRATE`(운영은 `false`), `SANTA_LOCAL_TEST_PGLITE`, `SANTA_PGLITE_DIR`
-  - 인증·체험: `SANTA_SESSION_SECRET`(32바이트 이상), `ADMIN_ACCESS_KEY`, `WELCOME_TRIAL_SECONDS`
+  - 인증·체험: `SANTA_SESSION_SECRET`(32바이트 이상), `ADMIN_ACCESS_KEY`, `WELCOME_TRIAL_SECONDS`, `SUPABASE_URL`, `SUPABASE_ANON_KEY`(로그인용, `NEXT_PUBLIC_` 없이 서버 전용)
   - 결제: `DISABLE_MOCK_PAYMENT`, `MOCK_WEBHOOK_SECRET`, `PG_ENABLED`, `PG_API_BASE_URL`, `PG_MERCHANT_ID`, `PG_SECRET_KEY`, `PG_WEBHOOK_SECRET`, `APPLE_IAP_*`, `GOOGLE_PLAY_*`
 - 값이 `your_`로 시작하면 미설정으로 간주하고 폴백합니다.
 

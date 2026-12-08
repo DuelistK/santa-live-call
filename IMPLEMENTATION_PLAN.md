@@ -22,6 +22,8 @@
 
 ## 2. 인증 구조 검토 결론 (Supabase Auth 미도입 사유)
 
+> **2026-12-08 변경:** 쿠키만으로는 기기를 바꾸면 구매한 통화 시간이 사라지므로, **결제는 로그인 회원만** 하도록 Supabase Auth(이메일·구글·카카오) 로그인을 도입했습니다. 아래 결론 중 "Supabase Auth 미도입"은 더 이상 유효하지 않습니다. HMAC 세션 쿠키는 그대로 세션의 기준으로 쓰고, Supabase Auth는 로그인 순간의 신원 확인에만 씁니다 (`context-notes.md`, `docs/AUTH_SETUP_GUIDE.md` 참고).
+
 - 기존 앱은 보호자 가입 장벽 없이 즉시 체험할 수 있는 **HMAC-SHA256 서명 `HttpOnly` 세션 쿠키(`santa_uid_session`) + 보호자 잠금 게이트(`ParentGateModal`) + 별도 관리자 인증(`ADMIN_ACCESS_KEY`)**으로 동작합니다.
 - Supabase PostgreSQL로 전환한다고 해서 기존 세션을 Supabase Auth로 강제 교체하면 기존 사용자 식별자(`usr_*`)와 체험 흐름이 깨지고, 불필요한 이메일/비밀번호 온보딩 마찰이 발생합니다.
 - 따라서 **기존 HMAC 세션 인증을 유지**하되:
