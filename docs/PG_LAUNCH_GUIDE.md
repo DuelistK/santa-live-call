@@ -70,7 +70,7 @@
 2. 통신판매업 신고 면제 근거를 확인합니다. 간이과세자이거나 직전 연도 거래가 50회 미만이어야 면제됩니다. 해당하지 않으면 신고 후 번호를 `BUSINESS_MAIL_ORDER_REPORT`에 넣습니다.
 3. 개인정보처리방침에 '확정 후 기재'로 남은 항목을 채웁니다 (`frontend/src/app/legal/page.tsx`의 `PROCESSORS`).
    - 운영에 쓸 AI 언어 모델 업체·국가·보관 기간
-   - Supabase 프로젝트 리전 (대시보드 → Project Settings → General)
+   - Supabase는 서울 리전(`ap-northeast-2`)으로 기재했습니다. 프로젝트를 옮기면 함께 고칩니다.
 4. 관리자 콘솔에서 판매 가격을 확정합니다.
 5. 테스트 키로 결제 → 승인 → 구매 내역 → 환불 신청까지 한 번 해 봅니다.
 

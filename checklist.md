@@ -96,7 +96,7 @@
 - [ ] 시즌 패스 종료 시각 `2026-12-31T23:59:59Z` = 한국 시간 1월 1일 08:59 → 의도 확인
 - [ ] 14세 미만 법정대리인 동의 확인 절차 (미구현, 방식 결정 필요)
 - [ ] 운영 AI 언어 모델 업체 확정 → 처리방침 `PROCESSORS` 채우기
-- [ ] Supabase 리전 확인 → 처리방침 채우기
+- [x] Supabase 리전 확인 → 처리방침 채우기 (서울 ap-northeast-2, IMPLEMENTATION_PLAN.md 8번 기록)
 - [ ] 통신판매업 신고 면제 근거 확인 (간이과세자 여부)
 - [ ] 공정위 사업자정보 공개페이지 주소 → `BUSINESS_INFO_CHECK_URL`
 - [ ] Deepgram `mip_opt_out`, ElevenLabs 학습 제외 설정 여부 결정

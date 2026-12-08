@@ -70,7 +70,7 @@ const PROCESSORS: {
   },
   {
     name: "Supabase",
-    country: "데이터베이스 리전 (확정 후 기재)",
+    country: "대한민국 (서울 리전 ap-northeast-2에 저장)",
     task: "회원·주문·통화 기록 저장, 로그인 처리",
     items: "아래 '서버에 저장하는 정보' 전체",
     retention: "회원 탈퇴 또는 보관 기간 종료 시까지",
