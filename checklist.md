@@ -34,4 +34,4 @@
 - [x] 이메일 가입·로그인 실제 확인 (2026-12-08, 로그인 후 주문·결제 승인 통과)
 - [ ] Supabase 가입 인증 메일 링크가 앱으로 돌아오지 않음: Site URL·Redirect URLs·메일 템플릿 확인 (가이드 2번)
 - [ ] 구글·카카오: Supabase Providers에서 켜고 실제 로그인 확인 (현재 `provider is not enabled`)
-- [ ] 사내망 로컬 개발: Node가 회사 인증서를 몰라 Supabase 연결 실패 → `--use-system-ca` 적용 방법 결정
+- [x] 사내망 로컬 개발: `npm run dev`에 `--use-system-ca` 적용 (Supabase 연결 확인)

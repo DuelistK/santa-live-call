@@ -213,6 +213,7 @@ cd frontend && npm run dev
 ```
 
 - `agent.py`는 import 시점에 Windows 루트 인증서를 모아 `combined_cacert.pem`을 만들고 `ssl.create_default_context`를 전역으로 교체합니다 (사내망 SSL 오류 우회). 배포 환경에서 수정할 때 유의하세요.
+- 프론트 `npm run dev`는 같은 이유로 `node --use-system-ca`로 Next를 띄웁니다 (OS 인증서 저장소 신뢰). 사내망에서 이 옵션이 없으면 Supabase Auth 요청이 `SELF_SIGNED_CERT_IN_CHAIN`으로 실패합니다. Node 24 이상(최소 22.15)이 필요합니다.
 - `DATABASE_URL`이 없으면 개발 환경에서는 임베디드 PGlite로 동작합니다. 첫 DB 접근 때 미적용 마이그레이션을 자동 적용하며, Supabase 연결에서는 `SANTA_AUTO_MIGRATE=false`로 끌 수 있습니다 (운영 권장). 원격 Supabase에 직접 적용할 때는 `node --env-file=.env.local scripts/migrate-postgres.mjs`를 씁니다.
 - 기본 확인은 `npm run build`(프론트)와 `python -m py_compile agent.py`(백엔드)입니다. 커머스·DB를 건드렸다면 `frontend/scripts/test-commerce.mjs`(서버를 띄운 뒤 `TEST_BASE_URL` 지정, 기본 `http://127.0.0.1:3099`)와 `test-postgres-advanced.mjs`도 실행합니다.
 
