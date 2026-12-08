@@ -57,4 +57,5 @@
 5. [x] 기존 SQLite → PostgreSQL 무손실 데이터 이전 및 정합성 체크섬 CLI (`migrate-sqlite-to-postgres.mjs`) 구현
 6. [x] `next build`(30/30), PostgreSQL 심화 테스트(연결 실패·롤백·CHECK·RLS·SQLite 이전), 11개 커머스/동시성 회귀 테스트, 재시작 보존, 운영 보안 가드 검증 완료
 7. [x] 운영·보안·결제 연동 문서 4종 작성/갱신 완료
-8. [ ] *(사용자 작업 대기)* Supabase 프로젝트 생성 → `DATABASE_URL`/`DIRECT_URL` 설정 → 원격 마이그레이션 및 실원격 DB 연동 최종 검증
+8. [x] 원격 Supabase Seoul(`ap-northeast-2`, PostgreSQL 17.12) 실연결 · TLSv1.3 확인 · IPv6 Direct → Session Pooler(`:5432`) 폴백 적용 · 마이그레이션 3종(15개 테이블/RLS/6종 시드) 적용 · 11/11 회귀/동시성 테스트 · 서버 재시작 보존 · LiveKit 영상통화 회귀 · 합성 테스트 데이터 정리(`cleanup-test-data.mjs`) · Vercel `icn1` 리전 충돌 점검 완료
+9. [ ] *(승인 후 진행)* `main` 브랜치 병합 · Vercel 운영 환경변수 등록 · PG사 어댑터 구현 · 프로덕션 배포

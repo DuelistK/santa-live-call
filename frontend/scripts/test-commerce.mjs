@@ -388,17 +388,33 @@ async function run() {
     assert.equal(authOv.status, 200);
     assert.ok(authOv.json.metrics.totalApiCostKrw >= 0);
 
+    const tempCode = `TEST_SMOKE_${Date.now()}`;
+    const createdProd = await api("/api/admin/products", {
+      method: "POST",
+      headers: { "x-admin-key": ADMIN_KEY },
+      body: {
+        code: tempCode,
+        name: "테스트 전용 임시 이용권",
+        productType: "one_time_time",
+        priceAmount: 1000,
+        grantSeconds: 60,
+        isActive: false,
+      },
+    });
+    assert.equal(createdProd.status, 200);
+    assert.ok(createdProd.json.product?.id);
+
     const upd = await api("/api/admin/products", {
       method: "POST",
       headers: { "x-admin-key": ADMIN_KEY },
       body: {
-        id: "prod_time_5m",
-        code: "TIME_PACK_5M",
-        name: "산타 통화 5분 충전권",
+        id: createdProd.json.product.id,
+        code: tempCode,
+        name: "테스트 전용 임시 이용권 (수정)",
         productType: "one_time_time",
-        priceAmount: 3900,
-        grantSeconds: 300,
-        isActive: true,
+        priceAmount: 1900,
+        grantSeconds: 120,
+        isActive: false,
       },
     });
     assert.equal(upd.status, 200);
@@ -406,7 +422,11 @@ async function run() {
     const afterOv = await api("/api/admin/overview", {
       headers: { "x-admin-key": ADMIN_KEY },
     });
-    assert.ok(afterOv.json.auditLogs.some((l) => l.action === "product.update"));
+    assert.ok(
+      afterOv.json.auditLogs.some(
+        (l) => l.action === "product.update" && l.targetId === createdProd.json.product.id
+      )
+    );
 
     const pgOrd = await api("/api/payments/orders", {
       method: "POST",

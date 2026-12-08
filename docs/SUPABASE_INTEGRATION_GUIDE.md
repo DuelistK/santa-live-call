@@ -16,15 +16,19 @@
 
 | 환경변수명 | Dashboard 위치 | 포트 | 용도 |
 |---|---|---|---|
-| `DATABASE_URL` | **Connection String → Transaction pooler (Supavisor)** | `6543` | Next.js / Vercel 서버리스 런타임 쿼리 (`prepare: false` 적용됨) |
-| `DIRECT_URL` | **Connection String → Direct connection** | `5432` | 스키마 마이그레이션(`migrate-postgres.mjs`), 데이터 이전, `pg_dump` 백업 |
+| `DATABASE_URL` | **Connection String → Transaction pooler (Supavisor)** | `6543` | Next.js / Vercel 서버리스 런타임 쿼리 (`prepare: false`, IPv4 지원) |
+| `DIRECT_URL` | **Connection String → Session pooler (IPv4 환경 권장)** 또는 **Direct connection (IPv6 환경)** | `5432` | 스키마 마이그레이션(`migrate-postgres.mjs`), 데이터 이전, `pg_dump` 백업 |
 
-> **주의:** Vercel 같은 서버리스 환경에서 `5432` Direct URL을 런타임 `DATABASE_URL`로 사용하면 동시 접속 급증 시 `max_connections` 한도에 도달할 수 있습니다. 반드시 런타임은 **`6543` Transaction Pooler**를 사용하세요.
+> **주의 (IPv6 & 서버리스 풀링):**
+> - **Vercel / Windows / GitHub Actions 등 IPv4 전용 네트워크**에서는 Supabase `Direct connection`(`db.<ref>.supabase.co:5432`)이 IPv6(`AAAA`) 레코드만 제공하여 `ENOTFOUND` 오류가 발생합니다. 이 경우 **Connect → Session pooler (Port `5432`, `aws-1-ap-northeast-2.pooler.supabase.com`)** URI를 `DIRECT_URL`로 사용하세요. (`migrate-postgres.mjs`도 `DIRECT_URL`의 IPv6 `ENOTFOUND` 감지 시 자동으로 Session Pooler `:5432` 경로로 폴백합니다.)
+> - Vercel 런타임 `DATABASE_URL`은 반드시 **`6543` Transaction Pooler**를 사용해야 `max_connections` 고갈을 방지할 수 있습니다.
+> - **Vercel 리전 정합성:** Supabase `Northeast Asia (Seoul, ap-northeast-2)`와 Vercel Function Region `Seoul (icn1)`을 일치시키며, 코드 내에 `vercel.json` 리전 오버라이드나 `preferredRegion` / `runtime = "edge"` 충돌이 없음을 확인했습니다.
 
-### Step 3. Data API 노출 최소화 확인 (권장 보안 설정)
-1. **Project Settings → Data API**: 본 앱은 Next.js 서버 API만 DB에 직접 접근하며 브라우저에서 Supabase PostgREST Data API를 사용하지 않습니다.
+### Step 3. SSL 및 Data API 보안 설정 확인
+1. **Project Settings → Data API**: **Disabled** 유지 권장 (본 앱은 Next.js 서버 API만 DB에 직접 접근하며 브라우저에서 PostgREST Data API를 사용하지 않습니다).
 2. 마이그레이션 `002_supabase_rls_security.sql`이 **모든 15개 테이블에 RLS 활성화 + `anon`/`authenticated` 권한 전면 회수**를 자동 적용합니다.
-3. 추가로 Dashboard **Database → Roles / Security Advisor**에서 `RLS Disabled in Public` 경고가 **0건**인지 확인하세요.
+3. **Project Settings → Database → SSL Configuration**: 클라이언트는 기본 `ssl: "require"`(TLSv1.3)로 연결하지만, 운영 전환 전 Dashboard에서 **"Enforce SSL on incoming connections"**를 활성화하면 비암호화 연결을 서버 측에서도 원천 차단할 수 있습니다.
+4. Dashboard **Advisors → Security Advisor**에서 `RLS Disabled in Public` 경고가 **0건**인지 확인하세요.
 
 ---
 
@@ -42,11 +46,20 @@
 
 ### 방법 A. CLI로 원격 적용 (권장)
 ```bash
-# 1. 환경변수 설정 (터미널 세션 또는 .env.local — 실제 비밀번호는 커밋 금지)
-export DIRECT_URL="postgresql://postgres:[YOUR-PASSWORD]@db.[PROJECT-REF].supabase.co:5432/postgres"
-
+# 1. frontend/.env.local에 DATABASE_URL(:6543) 및 DIRECT_URL(Session pooler :5432 권장) 설정 (비밀번호 커밋 금지)
 # 2. PostgreSQL 마이그레이션 3종(스키마 · RLS 보안 · 초기 상품 시드) 멱등 실행
-node frontend/scripts/migrate-postgres.mjs
+cd frontend
+node --env-file=.env.local scripts/migrate-postgres.mjs
+```
+
+### 원격 개발 DB 회귀 테스트 후 테스트 데이터 정리
+개발/검증용 Supabase DB에서 회귀 테스트(`scripts/test-commerce.mjs`)를 실행한 뒤에는 반드시 전용 정리 스크립트로 합성 테스트 데이터(`usr_pg_*`, `usr_persist_*`, `TEST_SMOKE_*` 등)만 제거하여 초기 시드 상품 6종 외의 테스트 레코드가 남지 않도록 관리합니다.
+```bash
+cd frontend
+# 사전 대상 건수 확인
+node --env-file=.env.local scripts/cleanup-test-data.mjs --dry-run
+# 합성 테스트 데이터만 안전 삭제 (초기 시드 상품 6종 및 실제 사용자 데이터 보존)
+node --env-file=.env.local scripts/cleanup-test-data.mjs
 ```
 
 ### 방법 B. Supabase Dashboard SQL Editor 수동 실행
