@@ -400,7 +400,7 @@ function CheckoutContent() {
                     {product.priceAmount.toLocaleString("ko-KR")}원
                   </div>
                   <div className="text-[10px] text-[#C9C1B0]">
-                    {product.priceStatus === "tentative" ? "미확정 테스트가" : "부가세 포함"}
+                    {product.priceStatus === "tentative" ? "미확정 테스트가" : "최종 결제금액"}
                   </div>
                 </div>
               </div>
@@ -424,14 +424,35 @@ function CheckoutContent() {
                   </span>
                 </div>
                 <div className="flex justify-between">
+                  <span className="text-[#C9C1B0]">이용 기간</span>
+                  <span className="font-semibold text-[#F7F2E7]">
+                    {product.seasonEndAt
+                      ? `${new Date(product.seasonEndAt).toLocaleDateString("ko-KR", { timeZone: "Asia/Seoul" })}까지`
+                      : product.validityDays
+                      ? `구매일로부터 ${product.validityDays}일`
+                      : "기간 제한 없음"}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-[#C9C1B0]">지급 시점</span>
+                  <span className="font-semibold text-[#F7F2E7]">결제 승인 즉시 계정에 지급</span>
+                </div>
+                <div className="flex justify-between">
                   <span className="text-[#C9C1B0]">{SHOW_SUBSCRIPTIONS ? "해지 · 환불 조건" : "환불 조건"}</span>
                   <span className="font-medium text-[#F2DA9A] text-right max-w-[190px]">
                     {product.billingCycle !== "none"
                       ? "언제든 다음 결제일 전 해지 가능"
-                      : "미사용 시 7일 내 청약철회 가능"}
+                      : "미사용 시 7일 내 전액 · 이후 남은 이용분 비례 환불"}
                   </span>
                 </div>
               </div>
+
+              <ul className="text-[11px] leading-relaxed text-[#C9C1B0] space-y-1 list-disc pl-4">
+                <li>홈에서 영상통화를 시작하면 산타와 실제로 대화한 시간만 초 단위로 차감돼요.</li>
+                <li>연결에 실패하거나 대화가 시작되기 전에 끝나면 시간이 차감되지 않아요.</li>
+                <li>남은 시간은 같은 계정으로 로그인하면 다른 기기에서도 그대로 쓸 수 있어요.</li>
+                <li>산타는 AI 기술로 만든 가상 캐릭터이며, 실제 사람이 통화하지 않아요.</li>
+              </ul>
             </section>
 
             {/* 결제 수단(플랫폼 정책 기반 노출) */}
@@ -455,9 +476,11 @@ function CheckoutContent() {
                       </div>
                       <div className="text-[10px] text-[#C9C1B0] mt-0.5">
                         {p.configured
-                          ? p.isTestOnly
+                          ? p.id === "mock"
                             ? "실제 과금 없음 · 개발/테스트 전용 시뮬레이터"
-                            : "사용 가능"
+                            : p.isTestOnly
+                            ? "토스페이먼츠 테스트 결제 · 실제 과금 없음"
+                            : "신용·체크카드 등 토스페이먼츠 결제"
                           : "PG/스토어 계약 및 API 키 설정 후 활성화됩니다"}
                       </div>
                     </div>

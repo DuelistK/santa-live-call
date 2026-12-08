@@ -25,6 +25,21 @@ import { Product, UsageBalance } from "@/types/commerce";
 
 type StoreTab = "one_time" | "subscription" | "season_pass";
 
+
+/** 상품 유형별로 실제 서비스 장면 이미지를 보여 준다 (심사 기준: 실제 상품 이미지) */
+function productImageFor(p: Product): string {
+  switch (p.productType) {
+    case "one_time_count":
+      return "/images/santa-live-stage.png";
+    case "one_time_split":
+      return "/images/story-north-pole.png";
+    case "season_pass":
+      return "/images/story-magic-book.png";
+    default:
+      return "/images/santa-portal-portrait.png";
+  }
+}
+
 function formatPrice(amount: number, currency: string) {
   if (currency === "KRW") return `${amount.toLocaleString("ko-KR")}원`;
   return `${currency} ${amount.toLocaleString()}`;
@@ -185,6 +200,11 @@ function StoreContent() {
             ))}
         </div>
 
+        {/* 서비스 성격 고지: AI 기반 가상 캐릭터 */}
+        <p className="rounded-2xl bg-[#121C30]/70 border border-[#F6E8C6]/10 px-3.5 py-2.5 text-[11px] leading-relaxed text-[#C9C1B0]">
+          산타 영상통화는 AI 기술로 만든 가상 산타 캐릭터와 대화하는 서비스예요. 실제 사람이 통화하지 않아요.
+        </p>
+
         {/* 상품 목록 */}
         {loading ? (
           <div className="space-y-3">
@@ -202,6 +222,13 @@ function StoreContent() {
                 key={product.id}
                 className="rounded-[22px] bg-[#121C30]/95 border border-[#F6E8C6]/12 p-4 space-y-3 shadow-lg"
               >
+                {/* 실제 서비스 화면 이미지 (상품마다 다른 장면) */}
+                <img
+                  src={productImageFor(product)}
+                  alt={`${product.name} 이용 화면 예시`}
+                  className="w-full h-28 object-cover rounded-[16px] border border-white/10"
+                  loading="lazy"
+                />
                 <div className="flex items-start justify-between gap-3">
                   <div className="space-y-1 min-w-0">
                     <div className="flex items-center gap-1.5 flex-wrap">
@@ -233,7 +260,7 @@ function StoreContent() {
                       {formatPrice(product.priceAmount, product.currency)}
                     </div>
                     <div className="text-[10px] text-[#C9C1B0]/80">
-                      {product.priceStatus === "tentative" ? "테스트 기준가(미확정)" : "확정가"}
+                      {product.priceStatus === "tentative" ? "테스트 기준가(미확정)" : "최종 결제금액"}
                     </div>
                   </div>
                 </div>
