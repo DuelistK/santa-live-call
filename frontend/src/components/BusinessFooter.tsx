@@ -22,7 +22,7 @@ function FooterBody({ align }: { align: "center" | "left" }) {
           info.registrationNumber && `사업자등록번호 ${info.registrationNumber}`,
         ].filter(Boolean) as string[],
         [info.address && `주소 ${info.address}`].filter(Boolean) as string[],
-        [info.mailOrderReport && `통신판매업 신고 ${info.mailOrderReport}`].filter(Boolean) as string[],
+        [info.mailOrderReport && `통신판매업 ${info.mailOrderReport}`].filter(Boolean) as string[],
         [
           info.phone && `고객센터 ${info.phone}`,
           info.email && info.email,
