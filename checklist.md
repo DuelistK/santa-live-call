@@ -31,4 +31,7 @@
 - [x] `docs/AUTH_SETUP_GUIDE.md` (Supabase·구글·카카오 설정, 인증 메일 템플릿)
 - [x] AGENTS.md, IMPLEMENTATION_PLAN.md(인증 결론) 갱신
 - [ ] `.env.local.example`에 `SUPABASE_URL`, `SUPABASE_ANON_KEY` 추가 (권한 설정상 에이전트가 열 수 없어 사용자가 직접)
-- [ ] Supabase·구글·카카오 콘솔 설정 후 실제 로그인 확인 (`docs/AUTH_SETUP_GUIDE.md` 5번)
+- [x] 이메일 가입·로그인 실제 확인 (2026-12-08, 로그인 후 주문·결제 승인 통과)
+- [ ] Supabase 가입 인증 메일 링크가 앱으로 돌아오지 않음: Site URL·Redirect URLs·메일 템플릿 확인 (가이드 2번)
+- [ ] 구글·카카오: Supabase Providers에서 켜고 실제 로그인 확인 (현재 `provider is not enabled`)
+- [ ] 사내망 로컬 개발: Node가 회사 인증서를 몰라 Supabase 연결 실패 → `--use-system-ca` 적용 방법 결정

@@ -21,3 +21,8 @@
 - **회원만 허용하는 API**: 주문 생성, 결제 승인, 환불, 구매 복원, 구독 해지. 웹훅은 PG사가 호출하므로 제외. 조회(`commerce/me`)와 통화는 비회원도 허용.
 - **테스트**: Supabase 없이 계정 연결 로직을 검증하려고 비운영 전용 `POST /api/auth/test-login`을 둔다. 운영(`NODE_ENV=production`)에서는 404를 돌려준다. 기존 `x-santa-test-user-id` 헤더와 같은 방식의 테스트 장치다.
 - 알려진 한계: 로그아웃하면 새 비로그인 사용자가 생겨 체험 180초를 다시 받는다. 쿠키를 지워도 같은 일이 생기던 기존 동작과 같으며, 이번 범위에서는 막지 않는다.
+
+## 2026-12-08 실제 로그인 확인 중 발견
+- **사내망 인증서:** 로컬 개발 서버(Next/Node)가 Supabase Auth에 요청할 때 `SELF_SIGNED_CERT_IN_CHAIN`으로 실패했다 (사내 보안 장비가 TLS 중간에 회사 인증서를 끼움). Node 24의 `--use-system-ca`(Windows 인증서 저장소 신뢰)로 해결됐다. 백엔드 `agent.py`가 Windows 루트 인증서를 모으는 것과 같은 문제다. 셸에서 직접 실행한 Node는 같은 주소에 정상 연결돼서, 차단 여부가 프로세스마다 다른 것으로 보인다. 배포 환경(Vercel)과는 무관하다.
+- **example.com 주소는 Supabase가 `email_address_invalid`로 거절한다.** 테스트 가입은 실제로 받을 수 있는 주소로 해야 한다.
+- 가입 인증 메일 링크를 눌러도 로컬 서버로 요청이 오지 않았다. Supabase Site URL/Redirect URLs 또는 메일 템플릿 설정 문제로 추정한다. Supabase 쪽 인증은 끝나서 이메일 로그인은 됐다.
