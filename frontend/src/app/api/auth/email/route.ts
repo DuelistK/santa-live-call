@@ -14,6 +14,16 @@ function translateAuthError(message: string): string {
   return "로그인 처리 중 문제가 생겼어요. 잠시 후 다시 시도해 주세요.";
 }
 
+// 화면에는 번역된 문구만 보이므로, 원인 파악용으로 Supabase 오류 코드를 서버 로그에 남김 (이메일·비밀번호는 남기지 않음)
+function logAuthError(mode: string, error: { status?: number; code?: string; message: string }) {
+  console.warn("[auth/email] supabase error", {
+    mode,
+    status: error.status,
+    code: error.code,
+    message: error.message,
+  });
+}
+
 export async function POST(req: NextRequest) {
   const supabase = createSupabaseAuthClient(req);
   if (!supabase) {
@@ -51,6 +61,7 @@ export async function POST(req: NextRequest) {
         options: { emailRedirectTo: `${origin}${next}` },
       });
       if (error) {
+        logAuthError("signup", error);
         return NextResponse.json({ error: translateAuthError(error.message) }, { status: 400 });
       }
       // 이메일 인증을 끈 프로젝트라면 가입과 동시에 세션이 생기므로 바로 로그인 처리
@@ -65,6 +76,7 @@ export async function POST(req: NextRequest) {
 
     const { data, error } = await supabase.client.auth.signInWithPassword({ email, password });
     if (error || !data.user) {
+      if (error) logAuthError("signin", error);
       return NextResponse.json(
         { error: translateAuthError(error?.message || "") },
         { status: 400 }

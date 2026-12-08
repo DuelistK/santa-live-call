@@ -24,6 +24,13 @@ export async function GET(req: NextRequest) {
   try {
     const { data, error } = await supabase.client.auth.verifyOtp({ type, token_hash: tokenHash });
     if (error || !data.user) {
+      if (error) {
+        console.warn("[auth/confirm] supabase error", {
+          status: error.status,
+          code: error.code,
+          message: error.message,
+        });
+      }
       loginUrl.searchParams.set("error", "인증 링크가 만료됐어요. 다시 로그인하거나 가입해 주세요.");
       return NextResponse.redirect(loginUrl);
     }
