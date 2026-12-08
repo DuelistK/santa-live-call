@@ -38,3 +38,9 @@ yarn-error.log*
 tsconfig.tsbuildinfo
 **/tsconfig.tsbuildinfo
 .vercel
+
+# Local SQLite database files
+frontend/data/
+*.db
+*.db-wal
+*.db-shm

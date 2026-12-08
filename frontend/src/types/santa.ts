@@ -68,4 +68,6 @@ export interface ConnectionDetailsResponse {
   participantToken: string;
   demoMode: boolean;
   metadata: SecretSantaNote;
+  callSessionId?: string;
+  remainingSeconds?: number;
 }

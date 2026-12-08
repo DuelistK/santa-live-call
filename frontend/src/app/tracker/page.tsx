@@ -1,0 +1,233 @@
+"use client";
+// 하단 탭 3: 산타 추적 (북극 썰매 레이더 · 경로 단계 · 루돌프 상태 · 이브 준비 체크리스트)
+
+import React, { useEffect, useState } from "react";
+import { Compass, Sparkles, Check, MapPin, Wind, ThermometerSnowflake } from "lucide-react";
+import { NorthPoleBackdrop } from "@/components/NorthPoleBackdrop";
+import { BottomTabNav } from "@/components/BottomTabNav";
+
+const SLEIGH_STOPS = [
+  { id: 1, name: "북극 산타 마을 공방", status: "선물 포장 및 썰매 점검 중", progress: 25 },
+  { id: 2, name: "핀란드 로바니에미", status: "루돌프 워밍업 비행 예정", progress: 50 },
+  { id: 3, name: "시베리아 오로라 하늘길", status: "크리스마스 이브 야간 항로", progress: 75 },
+  { id: 4, name: "대한민국 우리 집 상공", status: "12월 24일 밤 도착 예정", progress: 100 },
+];
+
+const EVE_CHECKLIST = [
+  "잠자리에 들기 전 깨끗이 양치하기",
+  "내일 입을 옷과 장난감 스스로 정리하기",
+  "산타할아버지께 고마운 마음 떠올리기",
+  "일찍 포근하게 잠들기",
+];
+
+export default function TrackerPage() {
+  const [now, setNow] = useState<Date | null>(null);
+  const [checkedItems, setCheckedItems] = useState<string[]>([]);
+  const [hasPremium, setHasPremium] = useState(false);
+
+  useEffect(() => {
+    setNow(new Date());
+    const timer = setInterval(() => setNow(new Date()), 1000);
+    fetch("/api/commerce/me")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (data?.balance?.hasPremiumContent) setHasPremium(true);
+      })
+      .catch(() => {});
+    return () => clearInterval(timer);
+  }, []);
+
+  const currentYear = now ? now.getFullYear() : 2026;
+  const target = new Date(currentYear, 11, 25, 0, 0, 0);
+  if (now && now > target) {
+    target.setFullYear(currentYear + 1);
+  }
+  const diffMs = now ? Math.max(0, target.getTime() - now.getTime()) : 0;
+  const days = Math.floor(diffMs / 86_400_000);
+  const hours = Math.floor((diffMs % 86_400_000) / 3_600_000);
+  const mins = Math.floor((diffMs % 3_600_000) / 60_000);
+  const secs = Math.floor((diffMs % 60_000) / 1000);
+
+  const activeStageIndex = days <= 0 ? 3 : days <= 1 ? 2 : days <= 7 ? 1 : 0;
+
+  const toggleCheck = (item: string) => {
+    setCheckedItems((prev) =>
+      prev.includes(item) ? prev.filter((x) => x !== item) : [...prev, item]
+    );
+  };
+
+  return (
+    <div className="relative flex-1 flex flex-col bg-[#0A1120] text-[#F7F2E7] overflow-hidden select-none">
+      <NorthPoleBackdrop intensity="normal" />
+
+      <div className="relative z-10 flex-1 overflow-y-auto px-5 pt-6 pb-6 space-y-5">
+        <header className="space-y-1">
+          <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#DFBC68]">
+            <Compass className="w-3.5 h-3.5" />
+            <span>NORTH POLE RADAR</span>
+          </span>
+          <h1 className="font-story text-2xl font-bold text-[#F7F2E7]">
+            실시간 산타 썰매 추적
+          </h1>
+          <p className="text-xs text-[#C9C1B0]">
+            산타할아버지와 루돌프가 지금 어디서 무엇을 준비하고 있는지 확인해 보세요.
+          </p>
+        </header>
+
+        {/* 실시간 레이더 맵 카드 */}
+        <section className="rounded-[24px] bg-gradient-to-b from-[#13203A] to-[#0D1628] border border-[#DFBC68]/35 p-4 space-y-4 shadow-xl">
+          <div className="relative h-44 rounded-2xl bg-[#080F1E] border border-white/10 overflow-hidden flex items-center justify-center">
+            <svg viewBox="0 0 320 170" className="w-full h-full">
+              <defs>
+                <radialGradient id="radarGlow" cx="50%" cy="50%" r="50%">
+                  <stop offset="0%" stopColor="#DFBC68" stopOpacity="0.22" />
+                  <stop offset="100%" stopColor="#080F1E" stopOpacity="0" />
+                </radialGradient>
+              </defs>
+              <rect width="320" height="170" fill="#080F1E" />
+              <circle cx="160" cy="85" r="72" fill="url(#radarGlow)" />
+              <circle cx="160" cy="85" r="65" fill="none" stroke="#DFBC68" strokeOpacity="0.18" strokeDasharray="3 3" />
+              <circle cx="160" cy="85" r="38" fill="none" stroke="#DFBC68" strokeOpacity="0.25" />
+              <path
+                d="M 45 42 Q 120 25, 165 65 T 278 122"
+                fill="none"
+                stroke="#DFBC68"
+                strokeWidth="2"
+                strokeDasharray="5 4"
+                strokeOpacity="0.7"
+              />
+              {/* 북극 기점 */}
+              <circle cx="45" cy="42" r="5" fill="#EDD18B" />
+              {/* 현재 산타 위치 펄스 */}
+              <circle
+                cx={activeStageIndex === 0 ? 60 : activeStageIndex === 1 ? 128 : activeStageIndex === 2 ? 205 : 274}
+                cy={activeStageIndex === 0 ? 40 : activeStageIndex === 1 ? 48 : activeStageIndex === 2 ? 96 : 121}
+                r="10"
+                fill="#BF262E"
+                fillOpacity="0.35"
+              />
+              <circle
+                cx={activeStageIndex === 0 ? 60 : activeStageIndex === 1 ? 128 : activeStageIndex === 2 ? 205 : 274}
+                cy={activeStageIndex === 0 ? 40 : activeStageIndex === 1 ? 48 : activeStageIndex === 2 ? 96 : 121}
+                r="4.5"
+                fill="#FF6B6B"
+              />
+              {/* 한국 도착지 */}
+              <circle cx="278" cy="122" r="4.5" fill="#34D399" />
+              <text x="24" y="28" fill="#C9C1B0" fontSize="9">북극 공방</text>
+              <text x="242" y="144" fill="#A7F3D0" fontSize="9">우리 집</text>
+            </svg>
+
+            <div className="absolute bottom-2.5 left-3 right-3 flex items-center justify-between text-[11px] bg-[#0A1120]/85 backdrop-blur-md px-3 py-1.5 rounded-full border border-white/10">
+              <span className="inline-flex items-center gap-1 text-[#EDD18B] font-semibold">
+                <MapPin className="w-3 h-3" />
+                <span>{SLEIGH_STOPS[activeStageIndex].name}</span>
+              </span>
+              <span className="font-mono text-[#F7F2E7] tabular-nums">
+                D-{days} {String(hours).padStart(2, "0")}:{String(mins).padStart(2, "0")}:{String(secs).padStart(2, "0")}
+              </span>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-3 gap-2 text-center">
+            <div className="rounded-xl bg-[#0A1120]/80 border border-white/10 p-2.5">
+              <ThermometerSnowflake className="w-4 h-4 text-sky-300 mx-auto mb-1" />
+              <div className="text-[10px] text-[#C9C1B0]">북극 기온</div>
+              <div className="text-xs font-bold text-[#F7F2E7] mt-0.5">-18°C</div>
+            </div>
+            <div className="rounded-xl bg-[#0A1120]/80 border border-white/10 p-2.5">
+              <Sparkles className="w-4 h-4 text-[#DFBC68] mx-auto mb-1" />
+              <div className="text-[10px] text-[#C9C1B0]">루돌프 코 밝기</div>
+              <div className="text-xs font-bold text-[#EDD18B] mt-0.5">98%</div>
+            </div>
+            <div className="rounded-xl bg-[#0A1120]/80 border border-white/10 p-2.5">
+              <Wind className="w-4 h-4 text-emerald-300 mx-auto mb-1" />
+              <div className="text-[10px] text-[#C9C1B0]">썰매 상태</div>
+              <div className="text-xs font-bold text-emerald-300 mt-0.5">출발 준비</div>
+            </div>
+          </div>
+
+          {hasPremium && (
+            <div className="rounded-xl bg-[#DFBC68]/12 border border-[#DFBC68]/40 p-3 text-[11px] text-[#F2DA9A]">
+              <strong>[프리미엄 관제탑 스페셜]</strong> 요정 관제사가 우리 집 굴뚝 좌표를 최우선 황금 항로에 등록했어요!
+            </div>
+          )}
+        </section>
+
+        {/* 이동 경로 타임라인 */}
+        <section className="rounded-[20px] bg-[#121C30]/90 border border-[#F6E8C6]/10 p-4 space-y-2.5">
+          <h2 className="text-xs font-bold text-[#F7F2E7]">산타 썰매 비행 일정</h2>
+          <div className="space-y-2">
+            {SLEIGH_STOPS.map((stop, idx) => {
+              const active = idx === activeStageIndex;
+              return (
+                <div
+                  key={stop.id}
+                  className={`flex items-center justify-between gap-2 p-3 rounded-xl border text-xs ${
+                    active
+                      ? "bg-[#DFBC68]/15 border-[#DFBC68]/50"
+                      : "bg-[#0A1120]/70 border-white/[0.07]"
+                  }`}
+                >
+                  <div>
+                    <div className="font-semibold text-[#F7F2E7]">{stop.name}</div>
+                    <div className="text-[11px] text-[#C9C1B0] mt-0.5">{stop.status}</div>
+                  </div>
+                  <span
+                    className={`text-[10px] font-bold px-2 py-0.5 rounded-full shrink-0 ${
+                      active
+                        ? "bg-[#DFBC68] text-[#0E1628]"
+                        : "bg-white/10 text-[#C9C1B0]"
+                    }`}
+                  >
+                    {active ? "현재 위치" : `${stop.progress}%`}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+
+        {/* 산타 맞이 체크리스트 */}
+        <section className="rounded-[20px] bg-[#121C30]/90 border border-[#F6E8C6]/10 p-4 space-y-2.5">
+          <div className="flex items-center justify-between">
+            <h2 className="text-xs font-bold text-[#F7F2E7]">산타 맞이 준비 미션</h2>
+            <span className="text-[11px] text-[#EDD18B] tabular-nums">
+              {checkedItems.length}/{EVE_CHECKLIST.length} 완료
+            </span>
+          </div>
+          <div className="space-y-1.5">
+            {EVE_CHECKLIST.map((item) => {
+              const done = checkedItems.includes(item);
+              return (
+                <button
+                  key={item}
+                  type="button"
+                  onClick={() => toggleCheck(item)}
+                  className={`w-full p-3 rounded-xl border text-left flex items-center gap-2.5 text-xs transition cursor-pointer ${
+                    done
+                      ? "bg-emerald-500/12 border-emerald-400/35 text-emerald-200"
+                      : "bg-[#0A1120]/70 border-white/10 text-[#F7F2E7]/85"
+                  }`}
+                >
+                  <span
+                    className={`w-5 h-5 rounded-full flex items-center justify-center border shrink-0 ${
+                      done
+                        ? "bg-emerald-400 border-emerald-400 text-[#0A1120]"
+                        : "border-white/25"
+                    }`}
+                  >
+                    {done && <Check className="w-3 h-3" />}
+                  </span>
+                  <span>{item}</span>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      </div>
+
+      <BottomTabNav />
+    </div>
+  );
+}

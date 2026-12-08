@@ -24,8 +24,12 @@ import {
   Send,
   AlertCircle,
   RefreshCw,
+  Clock,
+  Lock,
+  WifiOff,
 } from "lucide-react";
 import { useSantaSession } from "@/context/SantaSessionContext";
+import { ParentGateModal } from "@/components/ParentGateModal";
 import { ChatTurn, ConnectionDetailsResponse } from "@/types/santa";
 
 // Web Audio API 기반 통화 연결음(듀얼 톤 신호음) 생성 훅
@@ -234,6 +238,7 @@ function LiveKitActiveStage({
   onRemoteAudioTracks,
   onAudioPlaybackBlocked,
   onProvideAudioUnlocker,
+  onConnectionStateChange,
   micEnabled,
   camEnabled,
 }: {
@@ -247,6 +252,7 @@ function LiveKitActiveStage({
   onRemoteAudioTracks: (tracks: MediaStreamTrack[]) => void;
   onAudioPlaybackBlocked: (blocked: boolean) => void;
   onProvideAudioUnlocker: (unlocker: (() => void) | null) => void;
+  onConnectionStateChange: (reconnecting: boolean) => void;
   micEnabled: boolean;
   camEnabled: boolean;
 }) {
@@ -294,19 +300,26 @@ function LiveKitActiveStage({
         });
     };
 
+    const handleReconnecting = () => onConnectionStateChange(true);
+    const handleReconnected = () => onConnectionStateChange(false);
+
     unlockAudio();
     onProvideAudioUnlocker(unlockAudio);
     room.on(RoomEvent.AudioPlaybackStatusChanged, syncPlaybackState);
+    room.on(RoomEvent.Reconnecting, handleReconnecting);
+    room.on(RoomEvent.Reconnected, handleReconnected);
     window.addEventListener("pointerdown", unlockAudio, { passive: true });
     window.addEventListener("touchstart", unlockAudio, { passive: true });
 
     return () => {
       onProvideAudioUnlocker(null);
       room.off(RoomEvent.AudioPlaybackStatusChanged, syncPlaybackState);
+      room.off(RoomEvent.Reconnecting, handleReconnecting);
+      room.off(RoomEvent.Reconnected, handleReconnected);
       window.removeEventListener("pointerdown", unlockAudio);
       window.removeEventListener("touchstart", unlockAudio);
     };
-  }, [room, onAudioPlaybackBlocked, onProvideAudioUnlocker]);
+  }, [room, onAudioPlaybackBlocked, onProvideAudioUnlocker, onConnectionStateChange]);
 
   useEffect(() => {
     localParticipant
@@ -495,6 +508,19 @@ export default function CallPage() {
 
   const [connDetails, setConnDetails] = useState<ConnectionDetailsResponse | null>(null);
   const [connectionError, setConnectionError] = useState<string | null>(null);
+  const [accessBlock, setAccessBlock] = useState<{
+    code: "INSUFFICIENT_BALANCE" | "CONCURRENT_CALL_ACTIVE";
+    message: string;
+  } | null>(null);
+  const [showStoreGate, setShowStoreGate] = useState(false);
+  const [remainingSeconds, setRemainingSeconds] = useState<number | null>(null);
+  const [timeWarningBanner, setTimeWarningBanner] = useState<string | null>(null);
+  const [isReconnecting, setIsReconnecting] = useState(false);
+
+  const callSessionIdRef = useRef<string | null>(null);
+  const conversationStartedSentRef = useRef(false);
+  const sessionSettledRef = useRef(false);
+  const warningShownRef = useRef<{ w60: boolean; w30: boolean }>({ w60: false, w30: false });
 
   // idle: URL 확인 전 / waiting: 예약 시간 대기 / ringing: 산타 수신 전화 / dialing: 연결 중
   const [callPhase, setCallPhase] = useState<
@@ -652,19 +678,64 @@ export default function CallPage() {
     setShowPromptSheet(true);
   }, []);
 
-  // LiveKit 연결 토큰 발급
+  const sendSessionEvent = useCallback(
+    async (
+      event: "connected" | "conversation_started" | "heartbeat" | "failed" | "end",
+      reason?: string
+    ) => {
+      const sid = callSessionIdRef.current;
+      if (!sid) return null;
+      try {
+        const res = await fetch(`/api/call-sessions/${sid}/event`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ event, reason }),
+          keepalive: event === "end" || event === "failed",
+        });
+        if (!res.ok) return null;
+        return (await res.json()) as {
+          remainingSeconds?: number;
+          warning?: "60s" | "30s" | "exhausted" | null;
+        };
+      } catch {
+        return null;
+      }
+    },
+    []
+  );
+
+  // LiveKit 연결 토큰 발급 + 이용권·잔여 시간·동시 통화 서버 검증
   const fetchConnectionToken = useCallback(async () => {
     setConnectionError(null);
+    setAccessBlock(null);
     try {
       const res = await fetch("/api/connection-details", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(note),
       });
+      if (res.status === 402 || res.status === 409) {
+        const errData = (await res.json()) as {
+          code?: "INSUFFICIENT_BALANCE" | "CONCURRENT_CALL_ACTIVE";
+          error?: string;
+        };
+        setAccessBlock({
+          code: errData.code || (res.status === 409 ? "CONCURRENT_CALL_ACTIVE" : "INSUFFICIENT_BALANCE"),
+          message: errData.error || "영상통화 이용 시간이 부족합니다.",
+        });
+        return;
+      }
       if (!res.ok) {
         throw new Error("연결 정보를 가져오지 못했습니다.");
       }
       const data = (await res.json()) as ConnectionDetailsResponse;
+      callSessionIdRef.current = data.callSessionId || null;
+      conversationStartedSentRef.current = false;
+      sessionSettledRef.current = false;
+      warningShownRef.current = { w60: false, w30: false };
+      if (typeof data.remainingSeconds === "number") {
+        setRemainingSeconds(data.remainingSeconds);
+      }
       setConnDetails(data);
     } catch {
       setConnectionError("네트워크 상태를 확인한 후 다시 시도해 주세요.");
@@ -742,14 +813,79 @@ export default function CallPage() {
     displayName,
   ]);
 
-  // 통화 시간 타이머
+  // 통화 시간 타이머 + 서버 기준 하트비트(5초) · 60/30초 안내 · 소진 시 자연 종료
   useEffect(() => {
     if (callPhase !== "connected") return;
-    const interval = setInterval(() => {
+    sendSessionEvent("connected");
+
+    const secInterval = setInterval(() => {
       setElapsedSec((prev) => prev + 1);
+      if (conversationStartedSentRef.current) {
+        setRemainingSeconds((prev) => (prev !== null ? Math.max(0, prev - 1) : null));
+      }
     }, 1000);
-    return () => clearInterval(interval);
-  }, [callPhase]);
+
+    const hbInterval = setInterval(async () => {
+      const data = await sendSessionEvent("heartbeat");
+      if (!data) return;
+      if (typeof data.remainingSeconds === "number") {
+        setRemainingSeconds(data.remainingSeconds);
+      }
+      if (data.warning === "60s" && !warningShownRef.current.w60) {
+        warningShownRef.current.w60 = true;
+        setTimeWarningBanner("루돌프 썰매 출발까지 약 1분 남았어요");
+        setTimeout(() => setTimeWarningBanner(null), 5000);
+      } else if (data.warning === "30s" && !warningShownRef.current.w30) {
+        warningShownRef.current.w30 = true;
+        setTimeWarningBanner("곧 산타할아버지가 선물을 실으러 가요 · 30초 남았어요");
+        setTimeout(() => setTimeWarningBanner(null), 5000);
+      } else if (data.warning === "exhausted") {
+        setTimeWarningBanner("오늘의 산타 통화 시간이 모두 끝나 인사하고 있어요");
+        setTimeout(() => {
+          endCallFnRef.current();
+        }, 1200);
+      }
+    }, 5000);
+
+    return () => {
+      clearInterval(secInterval);
+      clearInterval(hbInterval);
+    };
+  }, [callPhase, sendSessionEvent]);
+
+  // 실제 산타 음성 발화 또는 데모 연결 시 '대화 시작' 마킹 (연결 실패·대화 시작 전 종료 시 0초 차감 보장)
+  useEffect(() => {
+    if (callPhase !== "connected" || conversationStartedSentRef.current) return;
+    if (santaSpeaking || connDetails?.demoMode) {
+      conversationStartedSentRef.current = true;
+      sendSessionEvent("conversation_started");
+    }
+  }, [callPhase, santaSpeaking, connDetails?.demoMode, sendSessionEvent]);
+
+  // 비정상 종료(브라우저 닫기/새로고침) 시 sendBeacon으로 서버 측 사용량 정산
+  useEffect(() => {
+    const handleUnload = () => {
+      const sid = callSessionIdRef.current;
+      if (!sid || sessionSettledRef.current) return;
+      sessionSettledRef.current = true;
+      const payload = JSON.stringify({
+        event: conversationStartedSentRef.current ? "end" : "failed",
+        reason: "page_unload",
+      });
+      if (typeof navigator !== "undefined" && navigator.sendBeacon) {
+        navigator.sendBeacon(
+          `/api/call-sessions/${sid}/event`,
+          new Blob([payload], { type: "application/json" })
+        );
+      }
+    };
+    window.addEventListener("pagehide", handleUnload);
+    window.addEventListener("beforeunload", handleUnload);
+    return () => {
+      window.removeEventListener("pagehide", handleUnload);
+      window.removeEventListener("beforeunload", handleUnload);
+    };
+  }, []);
 
   const latestTurn = transcript[transcript.length - 1];
   const latestSantaMessage =
@@ -1525,10 +1661,18 @@ export default function CallPage() {
     ]);
   };
 
-  // 통화 종료 -> 녹화 영상 Blob 생성 및 리포트 저장 후 /report 화면으로 이동
+  // 통화 종료 -> 서버 사용량 정산 + 녹화 영상 Blob 생성 및 리포트 저장 후 /report 화면으로 이동
   const handleEndCall = () => {
     if (callPhase === "ending") return;
     setCallPhase("ending");
+
+    if (callSessionIdRef.current && !sessionSettledRef.current) {
+      sessionSettledRef.current = true;
+      void sendSessionEvent(
+        conversationStartedSentRef.current ? "end" : "failed",
+        conversationStartedSentRef.current ? "user_or_auto_end" : "ended_before_conversation"
+      );
+    }
 
     const finalChildName = displayName || "우리 아이";
     const finalGifts =
@@ -1589,6 +1733,74 @@ export default function CallPage() {
     "올해 착한 일 많이 했어요!",
     "산타할아버지 진짜 있어요?",
   ];
+
+  // 이용권 시간 부족(402) 또는 동시 통화 중(409): 아이에게 결제 압박을 주지 않고 부드럽게 보호자에게 안내
+  if (accessBlock) {
+    const isBalanceShort = accessBlock.code === "INSUFFICIENT_BALANCE";
+    return (
+      <div className="relative flex-1 w-full h-full bg-[#0A1120] text-[#F7F2E7] overflow-hidden flex flex-col items-center justify-center px-7 text-center select-none">
+        <div className="pointer-events-none absolute top-1/3 w-72 h-72 rounded-full bg-[#DFBC68]/12 blur-[90px]" />
+        <div className="relative z-10 max-w-[330px] space-y-5">
+          <div className="mx-auto w-24 h-24 rounded-full p-[2px] bg-gradient-to-b from-[#F2DA9A] via-[#C69E45] to-[#77581A] shadow-xl">
+            <img
+              src="/images/santa-portal-portrait.png?v=2"
+              alt="산타할아버지"
+              className="w-full h-full rounded-full object-cover"
+            />
+          </div>
+          <div className="space-y-2">
+            <h1 className="font-story text-xl font-bold text-[#F7F2E7] leading-snug">
+              {isBalanceShort
+                ? "산타할아버지가 잠시 루돌프를 돌보고 있어요"
+                : "이미 산타와 연결된 통화가 있어요"}
+            </h1>
+            <p className="text-xs text-[#C9C1B0] leading-relaxed">
+              {isBalanceShort
+                ? "잠시 후 다시 만나기 위해 보호자님께 화면을 보여주세요."
+                : accessBlock.message}
+            </p>
+          </div>
+          <div className="space-y-2.5 pt-2">
+            {isBalanceShort ? (
+              <button
+                type="button"
+                onClick={() => setShowStoreGate(true)}
+                className="w-full h-12 rounded-full bg-[#DFBC68] hover:bg-[#e8ca7e] text-[#0E1628] font-semibold text-xs flex items-center justify-center gap-1.5 transition cursor-pointer"
+              >
+                <Lock className="w-3.5 h-3.5" />
+                <span>보호자 이용권 확인하기</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={fetchConnectionToken}
+                className="w-full h-12 rounded-full bg-[#DFBC68] hover:bg-[#e8ca7e] text-[#0E1628] font-semibold text-xs flex items-center justify-center gap-1.5 transition cursor-pointer"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>다시 연결 확인하기</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => router.push("/")}
+              className="w-full h-11 rounded-full bg-white/[0.06] hover:bg-white/[0.1] border border-white/10 text-xs font-medium text-[#C9C1B0] transition cursor-pointer"
+            >
+              홈으로 돌아가기
+            </button>
+          </div>
+        </div>
+
+        <ParentGateModal
+          open={showStoreGate}
+          onClose={() => setShowStoreGate(false)}
+          onVerified={() => {
+            setShowStoreGate(false);
+            router.push("/store");
+          }}
+        />
+      </div>
+    );
+  }
 
   // 예약 대기 & 수신 전화 화면: 아이가 '받기'를 누르기 전까지 LiveKit 접속·카메라를 시작하지 않음
   if (callPhase === "waiting" || callPhase === "ringing") {
@@ -1729,6 +1941,7 @@ export default function CallPage() {
             onRemoteAudioTracks={handleRemoteAudioTracks}
             onAudioPlaybackBlocked={setAudioPlaybackBlocked}
             onProvideAudioUnlocker={handleProvideAudioUnlocker}
+            onConnectionStateChange={setIsReconnecting}
             micEnabled={micEnabled && micPermissionState !== "denied"}
             camEnabled={camEnabled}
           />
@@ -1882,6 +2095,12 @@ export default function CallPage() {
                 {formatTime(elapsedSec)}
               </span>
             )}
+            {callPhase === "connected" && remainingSeconds !== null && (
+              <span className="inline-flex items-center gap-1 pl-1.5 ml-0.5 border-l border-white/15 text-[11px] font-mono text-[#C9C1B0]">
+                <Clock className="w-3 h-3 text-[#DFBC68]" />
+                <span>{formatTime(remainingSeconds)}</span>
+              </span>
+            )}
           </div>
 
           {/* 우측 상단 우리 아이 전면 카메라 PIP */}
@@ -1893,6 +2112,21 @@ export default function CallPage() {
             onPermissionDenied={handleCamPermissionDenied}
           />
         </div>
+
+        {/* 잔여 시간 60초 / 30초 전 부드러운 안내 */}
+        {timeWarningBanner && callPhase === "connected" && (
+          <div className="px-3.5 py-2 rounded-2xl bg-[#111827]/90 backdrop-blur-md border border-[#DFBC68]/45 text-xs font-medium text-[#F2DA9A] text-center shadow-lg">
+            {timeWarningBanner}
+          </div>
+        )}
+
+        {/* 네트워크 재연결 중 안내 */}
+        {isReconnecting && callPhase === "connected" && (
+          <div className="flex items-center justify-center gap-2 px-3.5 py-2 rounded-2xl bg-[#111827]/92 border border-amber-400/40 text-xs text-amber-200 shadow-lg">
+            <WifiOff className="w-3.5 h-3.5 shrink-0" />
+            <span>북극 전파를 다시 연결하고 있어요...</span>
+          </div>
+        )}
 
         {/* 모바일 브라우저 자동재생 정책으로 원격 스피커 오디오가 잠겼을 때 원터치 해제 배너 */}
         {audioPlaybackBlocked && callPhase === "connected" && (

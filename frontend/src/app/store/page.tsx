@@ -1,0 +1,505 @@
+"use client";
+// 보호자용 이용권 · 정기 구독 · 크리스마스 시즌 패스 스토어 및 상품 상세/혜택 비교 화면
+
+import React, { Suspense, useEffect, useState } from "react";
+import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
+import {
+  ArrowLeft,
+  Clock,
+  Crown,
+  Sparkles,
+  Check,
+  ShieldCheck,
+  Receipt,
+  X,
+  Info,
+  FileText,
+} from "lucide-react";
+import { NorthPoleBackdrop } from "@/components/NorthPoleBackdrop";
+import { ParentGateModal } from "@/components/ParentGateModal";
+import { useSantaSession } from "@/context/SantaSessionContext";
+import { Product, UsageBalance } from "@/types/commerce";
+
+type StoreTab = "one_time" | "subscription" | "season_pass";
+
+function formatPrice(amount: number, currency: string) {
+  if (currency === "KRW") return `${amount.toLocaleString("ko-KR")}원`;
+  return `${currency} ${amount.toLocaleString()}`;
+}
+
+function formatGrantLabel(p: Product) {
+  const mins = Math.floor(p.grantSeconds / 60);
+  if (p.grantCallCount > 0) {
+    return `${p.grantCallCount}회 (총 ${mins}분)`;
+  }
+  return `${mins}분 (${p.grantSeconds}초)`;
+}
+
+function StoreContent() {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const { parentUnlocked, unlockParentGate } = useSantaSession();
+
+  const initialTab = (searchParams.get("tab") as StoreTab) || "one_time";
+  const [activeTab, setActiveTab] = useState<StoreTab>(
+    ["one_time", "subscription", "season_pass"].includes(initialTab)
+      ? initialTab
+      : "one_time"
+  );
+  const [products, setProducts] = useState<Product[]>([]);
+  const [balance, setBalance] = useState<UsageBalance | null>(null);
+  const [mockAllowed, setMockAllowed] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
+  const [showCompare, setShowCompare] = useState(false);
+  const [showGate, setShowGate] = useState(false);
+  const [pendingProductId, setPendingProductId] = useState<string | null>(null);
+
+  useEffect(() => {
+    Promise.all([
+      fetch("/api/commerce/products").then((r) => r.json()),
+      fetch("/api/commerce/me").then((r) => r.json()),
+    ])
+      .then(([prodData, meData]) => {
+        if (Array.isArray(prodData?.products)) {
+          setProducts(prodData.products);
+        }
+        setMockAllowed(Boolean(prodData?.mockPaymentAllowed));
+        if (meData?.balance) {
+          setBalance(meData.balance);
+        }
+      })
+      .finally(() => setLoading(false));
+  }, []);
+
+  const filteredProducts = products.filter((p) => {
+    if (activeTab === "one_time") {
+      return (
+        p.productType === "one_time_time" ||
+        p.productType === "one_time_count" ||
+        p.productType === "one_time_split"
+      );
+    }
+    if (activeTab === "subscription") return p.productType === "subscription";
+    return p.productType === "season_pass";
+  });
+
+  const handleStartCheckout = (productId: string) => {
+    if (!parentUnlocked) {
+      setPendingProductId(productId);
+      setShowGate(true);
+      return;
+    }
+    router.push(`/store/checkout?productId=${encodeURIComponent(productId)}`);
+  };
+
+  return (
+    <div className="relative flex-1 flex flex-col bg-[#0A1120] text-[#F7F2E7] overflow-hidden select-none">
+      <NorthPoleBackdrop intensity="normal" />
+
+      <div className="relative z-10 flex-1 overflow-y-auto px-5 pt-6 pb-8 space-y-5">
+        {/* 상단 헤더 */}
+        <header className="flex items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={() => router.push("/")}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full glass-pill text-xs font-medium text-[#F7F2E7]/90 cursor-pointer"
+          >
+            <ArrowLeft className="w-3.5 h-3.5 text-[#DFBC68]" />
+            <span>홈으로</span>
+          </button>
+
+          <Link
+            href="/store/account"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full glass-pill hover:border-[#DFBC68]/45 text-xs font-medium text-[#EDD18B]"
+          >
+            <Receipt className="w-3.5 h-3.5 text-[#DFBC68]" />
+            <span>보유 이용권 · 내역</span>
+          </Link>
+        </header>
+
+        {/* 타이틀 & 현재 잔액 */}
+        <section className="space-y-2">
+          <div className="flex items-center justify-between">
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#DFBC68]">
+              <ShieldCheck className="w-3.5 h-3.5" />
+              <span>보호자 전용 이용권 스토어</span>
+            </span>
+            {mockAllowed && (
+              <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-500/20 border border-amber-400/40 text-amber-200 font-semibold">
+                테스트 결제 모드
+              </span>
+            )}
+          </div>
+          <h1 className="font-story text-2xl font-bold text-[#F7F2E7]">
+            산타와 더 오래 이야기해요
+          </h1>
+          <p className="text-xs text-[#C9C1B0] leading-relaxed">
+            모든 상품 가격과 혜택은 서버 설정 기준으로 적용되며, 연결 실패나 대화 시작 전 종료 시에는 시간이 차감되지 않아요.
+          </p>
+
+          {balance && (
+            <div className="rounded-2xl bg-[#121C30]/90 border border-[#DFBC68]/25 px-4 py-3 flex items-center justify-between">
+              <div className="flex items-center gap-2 text-xs text-[#C9C1B0]">
+                <Clock className="w-4 h-4 text-[#DFBC68]" />
+                <span>현재 보유 통화 시간</span>
+              </div>
+              <span className="text-sm font-bold text-[#EDD18B] tabular-nums">
+                {Math.floor(balance.availableSeconds / 60)}분{" "}
+                {balance.availableSeconds % 60}초
+                {balance.availableCalls > 0 ? ` · ${balance.availableCalls}회` : ""}
+              </span>
+            </div>
+          )}
+        </section>
+
+        {/* 3종 상품 유형 탭 */}
+        <div className="grid grid-cols-3 gap-1.5 p-1 rounded-2xl bg-[#121C30]/90 border border-[#F6E8C6]/10">
+          {(
+            [
+              { id: "one_time", label: "일회성 이용권" },
+              { id: "subscription", label: "정기 구독" },
+              { id: "season_pass", label: "시즌 패스" },
+            ] as const
+          ).map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setActiveTab(tab.id)}
+              className={`h-9 rounded-xl text-xs font-semibold transition cursor-pointer ${
+                activeTab === tab.id
+                  ? "bg-[#DFBC68] text-[#0E1628]"
+                  : "text-[#C9C1B0] hover:text-[#F7F2E7]"
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+
+        {/* 상품 목록 */}
+        {loading ? (
+          <div className="space-y-3">
+            {[1, 2].map((n) => (
+              <div
+                key={n}
+                className="h-36 rounded-[20px] bg-[#121C30]/60 border border-white/5 animate-pulse"
+              />
+            ))}
+          </div>
+        ) : (
+          <div className="space-y-3">
+            {filteredProducts.map((product) => (
+              <article
+                key={product.id}
+                className="rounded-[22px] bg-[#121C30]/95 border border-[#F6E8C6]/12 p-4 space-y-3 shadow-lg"
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="space-y-1 min-w-0">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      {product.premiumContent && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#DFBC68]/18 border border-[#DFBC68]/45 text-[10px] font-bold text-[#EDD18B]">
+                          <Crown className="w-3 h-3" />
+                          <span>프리미엄 포함</span>
+                        </span>
+                      )}
+                      {product.billingCycle !== "none" && (
+                        <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-400/35 text-[10px] font-semibold text-emerald-300">
+                          {product.billingCycle === "yearly" ? "연간 자동갱신" : "월간 자동갱신"}
+                        </span>
+                      )}
+                      {product.productType === "season_pass" && (
+                        <span className="px-2 py-0.5 rounded-full bg-[#9E1B20]/30 border border-[#DFBC68]/40 text-[10px] font-semibold text-[#F2DA9A]">
+                          시즌 기간제
+                        </span>
+                      )}
+                    </div>
+                    <h2 className="font-story text-base font-bold text-[#F7F2E7]">
+                      {product.name}
+                    </h2>
+                    <p className="text-xs text-[#C9C1B0]">{product.subtitle}</p>
+                  </div>
+
+                  <div className="text-right shrink-0">
+                    <div className="text-base font-extrabold text-[#EDD18B] tabular-nums">
+                      {formatPrice(product.priceAmount, product.currency)}
+                    </div>
+                    <div className="text-[10px] text-[#C9C1B0]/80">
+                      {product.priceStatus === "tentative" ? "테스트 기준가(미확정)" : "확정가"}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2 text-[11px] text-[#F2DA9A] bg-[#0A1120]/70 rounded-xl px-3 py-2 border border-white/5">
+                  <Sparkles className="w-3.5 h-3.5 text-[#DFBC68] shrink-0" />
+                  <span>제공 통화: {formatGrantLabel(product)}</span>
+                  {product.validityDays && (
+                    <span className="text-[#C9C1B0] ml-auto">
+                      유효 {product.validityDays}일
+                    </span>
+                  )}
+                  {product.seasonEndAt && (
+                    <span className="text-[#C9C1B0] ml-auto">
+                      ~{product.seasonEndAt.slice(0, 10)}
+                    </span>
+                  )}
+                </div>
+
+                <ul className="space-y-1">
+                  {product.features.slice(0, 3).map((feat) => (
+                    <li
+                      key={feat}
+                      className="flex items-start gap-1.5 text-[11px] text-[#F7F2E7]/85"
+                    >
+                      <Check className="w-3.5 h-3.5 text-[#DFBC68] shrink-0 mt-0.5" />
+                      <span>{feat}</span>
+                    </li>
+                  ))}
+                </ul>
+
+                <p className="text-[10px] text-[#C9C1B0]/75 leading-relaxed border-t border-white/[0.06] pt-2">
+                  {product.termsSummary}
+                </p>
+
+                <div className="grid grid-cols-2 gap-2 pt-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedProduct(product)}
+                    className="h-10 rounded-full bg-[#0A1120] hover:bg-[#192640] border border-[#F6E8C6]/15 text-xs font-semibold text-[#C9C1B0] hover:text-[#F7F2E7] transition cursor-pointer"
+                  >
+                    상세 혜택 보기
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleStartCheckout(product.id)}
+                    className="h-10 rounded-full btn-velvet-crimson text-xs font-bold text-[#F7F2E7] transition cursor-pointer active:scale-95"
+                  >
+                    선택하고 진행
+                  </button>
+                </div>
+              </article>
+            ))}
+          </div>
+        )}
+
+        {/* 혜택 비교 열기 & 정책 안내 */}
+        <div className="space-y-2.5 pt-1">
+          <button
+            type="button"
+            onClick={() => setShowCompare(true)}
+            className="w-full h-11 rounded-2xl bg-[#121C30]/85 hover:bg-[#192640] border border-[#F6E8C6]/12 text-xs font-semibold text-[#EDD18B] flex items-center justify-center gap-1.5 cursor-pointer"
+          >
+            <Info className="w-4 h-4 text-[#DFBC68]" />
+            <span>일회성 · 정기 구독 · 시즌 패스 한눈에 비교</span>
+          </button>
+
+          <div className="flex items-center justify-center gap-3 text-[11px] text-[#C9C1B0]/80 pt-1">
+            <Link href="/legal?tab=terms" className="hover:text-[#EDD18B] inline-flex items-center gap-1">
+              <FileText className="w-3 h-3" />
+              <span>이용약관</span>
+            </Link>
+            <span>·</span>
+            <Link href="/legal?tab=privacy" className="hover:text-[#EDD18B]">
+              개인정보처리방침
+            </Link>
+            <span>·</span>
+            <Link href="/legal?tab=refund" className="hover:text-[#EDD18B]">
+              환불 및 해지 정책
+            </Link>
+          </div>
+        </div>
+      </div>
+
+      {/* 상품 상세 모달 */}
+      {selectedProduct && (
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/80 backdrop-blur-sm p-3"
+          onClick={() => setSelectedProduct(null)}
+        >
+          <div
+            className="w-full max-w-[392px] rounded-[24px] bg-[#121C30] border border-[#DFBC68]/40 p-5 space-y-4 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h3 className="font-story text-lg font-bold text-[#F7F2E7]">
+                  {selectedProduct.name}
+                </h3>
+                <p className="text-xs text-[#C9C1B0] mt-0.5">
+                  {selectedProduct.subtitle}
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="닫기"
+                onClick={() => setSelectedProduct(null)}
+                className="w-8 h-8 rounded-full bg-white/[0.06] flex items-center justify-center text-[#C9C1B0] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <p className="text-xs text-[#F7F2E7]/85 leading-relaxed">
+              {selectedProduct.description}
+            </p>
+
+            <div className="rounded-xl bg-[#0A1120] border border-white/10 p-3.5 space-y-2 text-xs">
+              <div className="flex justify-between">
+                <span className="text-[#C9C1B0]">결제 금액</span>
+                <span className="font-bold text-[#EDD18B]">
+                  {formatPrice(selectedProduct.priceAmount, selectedProduct.currency)}
+                  {selectedProduct.priceStatus === "tentative" ? " (미확정 테스트가)" : ""}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-[#C9C1B0]">제공 통화량</span>
+                <span className="font-semibold text-[#F7F2E7]">
+                  {formatGrantLabel(selectedProduct)}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-[#C9C1B0]">자동 갱신 여부</span>
+                <span className="font-semibold text-[#F7F2E7]">
+                  {selectedProduct.billingCycle === "none"
+                    ? "자동 갱신 없음 (단건)"
+                    : selectedProduct.billingCycle === "yearly"
+                    ? "매년 자동 갱신"
+                    : "매월 자동 갱신"}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-[#C9C1B0]">프리미엄 콘텐츠</span>
+                <span className="font-semibold text-[#F7F2E7]">
+                  {selectedProduct.premiumContent ? "포함 (황금 편지지·시즌 혜택)" : "기본 이용"}
+                </span>
+              </div>
+            </div>
+
+            <div className="text-[11px] text-[#C9C1B0] bg-[#0A1120]/60 rounded-xl p-3 border border-white/5 leading-relaxed">
+              <strong className="text-[#EDD18B] block mb-1">해지 및 환불 조건</strong>
+              {selectedProduct.termsSummary}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                const pid = selectedProduct.id;
+                setSelectedProduct(null);
+                handleStartCheckout(pid);
+              }}
+              className="w-full h-12 rounded-full btn-velvet-crimson text-sm font-bold text-[#F7F2E7] cursor-pointer"
+            >
+              주문 확인으로 이동
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* 혜택 비교 모달 */}
+      {showCompare && (
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/80 backdrop-blur-sm p-3"
+          onClick={() => setShowCompare(false)}
+        >
+          <div
+            className="w-full max-w-[392px] rounded-[24px] bg-[#121C30] border border-[#F6E8C6]/15 p-5 space-y-4 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="font-story text-lg font-bold text-[#F7F2E7]">
+                이용권 유형별 혜택 비교
+              </h3>
+              <button
+                type="button"
+                aria-label="닫기"
+                onClick={() => setShowCompare(false)}
+                className="w-8 h-8 rounded-full bg-white/[0.06] flex items-center justify-center text-[#C9C1B0] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-[11px] text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-white/10 text-[#EDD18B]">
+                    <th className="py-2 pr-2">구분</th>
+                    <th className="py-2 px-2">일회성</th>
+                    <th className="py-2 px-2">정기 구독</th>
+                    <th className="py-2 pl-2">시즌 패스</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-white/[0.06] text-[#F7F2E7]/85">
+                  <tr>
+                    <td className="py-2 pr-2 text-[#C9C1B0]">결제 방식</td>
+                    <td className="py-2 px-2">단건</td>
+                    <td className="py-2 px-2">월간/연간</td>
+                    <td className="py-2 pl-2">시즌 1회</td>
+                  </tr>
+                  <tr>
+                    <td className="py-2 pr-2 text-[#C9C1B0]">자동 갱신</td>
+                    <td className="py-2 px-2">없음</td>
+                    <td className="py-2 px-2">있음(언제든 해지)</td>
+                    <td className="py-2 pl-2">없음</td>
+                  </tr>
+                  <tr>
+                    <td className="py-2 pr-2 text-[#C9C1B0]">프리미엄 편지</td>
+                    <td className="py-2 px-2">기본</td>
+                    <td className="py-2 px-2 text-[#EDD18B]">포함</td>
+                    <td className="py-2 pl-2 text-[#EDD18B]">시즌 한정 포함</td>
+                  </tr>
+                  <tr>
+                    <td className="py-2 pr-2 text-[#C9C1B0]">미연결 미차감</td>
+                    <td className="py-2 px-2">보장</td>
+                    <td className="py-2 px-2">보장</td>
+                    <td className="py-2 pl-2">보장</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setShowCompare(false)}
+              className="w-full h-10 rounded-full bg-[#DFBC68] text-[#0E1628] text-xs font-bold cursor-pointer"
+            >
+              확인
+            </button>
+          </div>
+        </div>
+      )}
+
+      <ParentGateModal
+        open={showGate}
+        onClose={() => {
+          setShowGate(false);
+          setPendingProductId(null);
+        }}
+        onVerified={() => {
+          unlockParentGate();
+          setShowGate(false);
+          if (pendingProductId) {
+            const target = pendingProductId;
+            setPendingProductId(null);
+            router.push(`/store/checkout?productId=${encodeURIComponent(target)}`);
+          }
+        }}
+      />
+    </div>
+  );
+}
+
+export default function StorePage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="flex-1 flex items-center justify-center bg-[#0A1120] text-[#C9C1B0] text-xs">
+          스토어를 불러오는 중...
+        </div>
+      }
+    >
+      <StoreContent />
+    </Suspense>
+  );
+}

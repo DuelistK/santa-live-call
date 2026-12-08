@@ -23,9 +23,18 @@ import {
   Square,
   SlidersHorizontal,
   BookOpen,
+  Clock,
+  Crown,
+  Settings,
+  Newspaper,
+  CalendarDays,
+  ShieldCheck,
+  CreditCard,
+  FileText,
 } from "lucide-react";
 import { useSantaSession } from "@/context/SantaSessionContext";
 import { SantaAvatarMode, SecretSantaNote } from "@/types/santa";
+import { UsageBalance } from "@/types/commerce";
 import {
   NorthPoleBackdrop,
   SantaSnowglobePortal,
@@ -33,6 +42,7 @@ import {
 import { ParentGateModal } from "@/components/ParentGateModal";
 import { HabitStampModal } from "@/components/HabitStampModal";
 import { SantaStoryIntro } from "@/components/SantaStoryIntro";
+import { BottomTabNav } from "@/components/BottomTabNav";
 
 const STORY_SEEN_STORAGE_KEY = "santa_story_intro_seen_v1";
 
@@ -134,6 +144,61 @@ const AVATAR_MODE_OPTIONS: Array<{
   },
 ];
 
+const NORTH_POLE_NEWS = [
+  {
+    tag: "루돌프 마구간",
+    title: "루돌프 코가 오늘 유난히 반짝여요",
+    body: "북극 눈보라 속에서도 길을 찾을 수 있게 당근 간식을 두 개나 먹었대요.",
+  },
+  {
+    tag: "요정 선물 공방",
+    title: "착한 어린이 명단 리본 포장 시작",
+    body: "초록 모자 요정들이 황금 리본으로 올해의 소원 선물을 정성껏 묶고 있어요.",
+  },
+  {
+    tag: "산타 우체국",
+    title: "눈송이 우체통에 편지가 가득 쌓였어요",
+    body: "오늘 밤 산타할아버지가 따뜻한 코코아를 마시며 하나씩 답장을 쓰고 계세요.",
+  },
+];
+
+const ADVENT_SURPRISES: Record<number, { title: string; message: string }> = {
+  1: { title: "북극 첫눈 인사", message: "12월이 시작됐어요! 오늘 하루 친구에게 다정하게 인사해 볼까요?" },
+  2: { title: "요정의 코코아 레시피", message: "따뜻한 우유 한 잔처럼 마음도 포근한 하루를 보내요." },
+  3: { title: "루돌프의 당근 비밀", message: "루돌프는 아삭아삭한 채소를 잘 먹는 친구를 제일 좋아한대요!" },
+  4: { title: "반짝이는 방울 소리", message: "썰매 방울 점검 완료! 착한 약속을 지킬 때마다 방울이 울려요." },
+  5: { title: "산타의 마법 수첩", message: "오늘 스스로 정리정돈을 하면 마법 수첩에 금빛 별이 찍혀요." },
+  6: { title: "북극 오로라 밤하늘", message: "초록빛 오로라 아래에서 요정들이 크리스마스 노래를 연습해요." },
+  7: { title: "산타 수염 빗질의 날", message: "할아버지가 영상통화 전에 하얀 수염을 곱게 빗으셨대요." },
+  8: { title: "쿠키 굽는 공방", message: "계피 향기 솔솔 나는 진저브레드 쿠키가 오븐에서 구워지고 있어요." },
+  9: { title: "양치질 요정의 응원", message: "치카치카 깨끗이 닦으면 꿈속에서 북극 기차를 탈 수 있대요!" },
+  10: { title: "눈사람 친구 만들기", message: "마음속으로 동글동글 귀여운 눈사람 이름을 지어볼까요?" },
+  11: { title: "선물 지도 점검", message: "우리 집 굴뚝과 창문 위치를 산타 지도에 반짝 표시해 두었어요." },
+  12: { title: "반짝이 리본 창고", message: "빨간 리본, 황금 리본 중에 어떤 색 선물이 가장 기대되나요?" },
+  13: { title: "순록 달리기 연습", message: "대셔와 댄서가 밤하늘 비행 속도를 높이는 연습을 했어요." },
+  14: { title: "착한 말 씨앗", message: "'고마워요', '사랑해요' 한마디가 북극에 따뜻한 눈을 내려줘요." },
+  15: { title: "산타 우체통 특급", message: "산타 편지 탭에서 할아버지께 비밀 소원 편지를 보내볼까요?" },
+  16: { title: "일찍 자는 마법", message: "밤에 일찍 잠들수록 산타 썰매가 더 가까이 날아온대요." },
+  17: { title: "요정 합창단 연습", message: "징글벨과 고요한 밤 캐럴이 북극 마을 가득 울려 퍼져요." },
+  18: { title: "황금 종소리 체크", message: "동심을 간직한 어린이에게만 들리는 특별한 은방울 소리예요." },
+  19: { title: "장난감 최종 점검", message: "요정들이 선물이 고장 나지 않았는지 마지막으로 확인 중이에요." },
+  20: { title: "썰매 짐 싣기 시작", message: "산타 썰매에 커다란 빨간 자루가 차곡차곡 실리고 있어요!" },
+  21: { title: "동짓날 따뜻한 밤", message: "일 년 중 밤이 가장 긴 날, 가족과 따뜻한 이야기를 나눠요." },
+  22: { title: "루돌프 코 반짝 100%", message: "출발 준비 완료! 루돌프가 코를 찡긋하며 인사해요." },
+  23: { title: "이브 전야 두근두근", message: "내일 밤이면 산타할아버지가 드디어 북극에서 출발하세요!" },
+  24: { title: "크리스마스 이브", message: "산타 추적 탭에서 썰매 위치를 확인하고 일찍 잠자리에 들어요." },
+  25: { title: "메리 크리스마스!", message: "호호호! 올 한 해 정말 멋졌단다. 행복 가득한 성탄절 보내렴!" },
+};
+
+function formatBalanceTime(seconds: number): string {
+  const safe = Math.max(0, Math.floor(seconds));
+  const m = Math.floor(safe / 60);
+  const s = safe % 60;
+  if (m === 0) return `${s}초`;
+  if (s === 0) return `${m}분`;
+  return `${m}분 ${s}초`;
+}
+
 // 오늘(로컬 날짜)부터 다가오는 크리스마스(12/25)까지 남은 일수. 당일은 0
 function getDaysUntilChristmas(now: Date): number {
   const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
@@ -224,12 +289,17 @@ export default function HomePage() {
   const [isSheetOpen, setIsSheetOpen] = useState(false);
   const [showParentGate, setShowParentGate] = useState(false);
   const [pendingParentAction, setPendingParentAction] = useState<
-    "sheet" | "incoming" | null
+    "sheet" | "incoming" | "guardian_menu" | "store" | "subscription" | "account" | null
   >(null);
+  const [showGuardianMenu, setShowGuardianMenu] = useState(false);
   const [showStampModal, setShowStampModal] = useState(false);
   const [showIncomingPicker, setShowIncomingPicker] = useState(false);
   const [showLabSheet, setShowLabSheet] = useState(false);
   const [daysToChristmas, setDaysToChristmas] = useState<number | null>(null);
+  const [balance, setBalance] = useState<UsageBalance | null>(null);
+  const [claimedAdventDays, setClaimedAdventDays] = useState<number[]>([]);
+  const [selectedAdventDay, setSelectedAdventDay] = useState<number | null>(null);
+  const [todayDayOfMonth, setTodayDayOfMonth] = useState<number>(8);
   const [draft, setDraft] = useState<SecretSantaNote>(note);
   const [playingTuningSample, setPlayingTuningSample] =
     useState<VoiceTuningSampleKey | null>(null);
@@ -265,10 +335,44 @@ export default function HomePage() {
     };
   }, []);
 
-  // 서버 렌더와 날짜가 어긋나지 않도록 마운트 후 브라우저 시간으로 계산
+  // 서버 렌더와 날짜가 어긋나지 않도록 마운트 후 브라우저 시간으로 계산 + 서버 잔액 & 어드벤트 동기화
   useEffect(() => {
-    setDaysToChristmas(getDaysUntilChristmas(new Date()));
+    const now = new Date();
+    setDaysToChristmas(getDaysUntilChristmas(now));
+    setTodayDayOfMonth(now.getDate());
+
+    fetch("/api/commerce/me")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (data?.balance) setBalance(data.balance as UsageBalance);
+      })
+      .catch(() => {});
+
+    fetch("/api/advent")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (Array.isArray(data?.claimedDays)) {
+          setClaimedAdventDays(data.claimedDays);
+        }
+      })
+      .catch(() => {});
   }, []);
+
+  const handleOpenAdventDay = async (day: number) => {
+    setSelectedAdventDay(day);
+    if (!claimedAdventDays.includes(day)) {
+      setClaimedAdventDays((prev) => [...prev, day]);
+      try {
+        await fetch("/api/advent", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ day }),
+        });
+      } catch {
+        // ignore network error
+      }
+    }
+  };
 
   const isCustomPraise = Boolean(
     draft.praise.trim() &&
@@ -346,14 +450,30 @@ export default function HomePage() {
     router.push("/call");
   };
 
-  const requestOpenParentFeature = (target: "sheet" | "incoming") => {
+  const executeParentAction = (
+    target: "sheet" | "incoming" | "guardian_menu" | "store" | "subscription" | "account"
+  ) => {
+    if (target === "sheet") {
+      setDraft(note);
+      setIsSheetOpen(true);
+    } else if (target === "incoming") {
+      setShowIncomingPicker(true);
+    } else if (target === "guardian_menu") {
+      setShowGuardianMenu(true);
+    } else if (target === "store") {
+      router.push("/store");
+    } else if (target === "subscription") {
+      router.push("/store?tab=subscription");
+    } else if (target === "account") {
+      router.push("/store/account");
+    }
+  };
+
+  const requestOpenParentFeature = (
+    target: "sheet" | "incoming" | "guardian_menu" | "store" | "subscription" | "account"
+  ) => {
     if (parentUnlocked) {
-      if (target === "sheet") {
-        setDraft(note);
-        setIsSheetOpen(true);
-      } else {
-        setShowIncomingPicker(true);
-      }
+      executeParentAction(target);
       return;
     }
     setPendingParentAction(target);
@@ -363,13 +483,9 @@ export default function HomePage() {
   const handleParentVerified = () => {
     unlockParentGate();
     setShowParentGate(false);
-    if (pendingParentAction === "incoming") {
-      setShowIncomingPicker(true);
-    } else {
-      setDraft(note);
-      setIsSheetOpen(true);
-    }
+    const target = pendingParentAction || "sheet";
     setPendingParentAction(null);
+    executeParentAction(target);
   };
 
   const handleSaveAndClose = (startCallAfterSave: boolean) => {
@@ -424,195 +540,486 @@ export default function HomePage() {
     );
   }
 
+  const todaysNews =
+    NORTH_POLE_NEWS[todayDayOfMonth % NORTH_POLE_NEWS.length] || NORTH_POLE_NEWS[0];
+
   return (
-    <div className="relative flex-1 flex flex-col justify-between bg-[#0A1120] text-[#F7F2E7] px-6 pt-7 pb-8 select-none overflow-hidden">
+    <div className="relative flex-1 flex flex-col bg-[#0A1120] text-[#F7F2E7] select-none overflow-hidden">
       {/* 북극 밤하늘 배경 */}
       <NorthPoleBackdrop intensity="normal" />
 
-      {/* 상단 헤더: 차분한 연결 상태 & 부모님 수첩 */}
-      <header className="relative z-10 flex items-center justify-between gap-2">
-        <div className="inline-flex items-center gap-2 px-3.5 py-2 rounded-full glass-pill">
-          <span className="w-2 h-2 rounded-full bg-emerald-400" />
-          <span className="text-xs font-medium text-[#F7F2E7]/90">
-            북극 공방 연결됨
-          </span>
-        </div>
-
-        <button
-          type="button"
-          onClick={() => requestOpenParentFeature("sheet")}
-          aria-label="부모님 비밀 산타 수첩 열기"
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full glass-pill hover:border-[#DFBC68]/45 text-xs font-medium text-[#F7F2E7]/90 transition cursor-pointer active:scale-95"
-        >
-          <Lock className="w-3.5 h-3.5 text-[#DFBC68]" />
-          <span>부모님 수첩</span>
-        </button>
-      </header>
-
-      {/* 중앙 히어로: 산타 초상화 포털 & 고운바탕 세리프 헤드라인 */}
-      <section className="relative z-10 flex flex-col items-center text-center my-auto py-4">
-        <div className="mb-7">
-          <SantaSnowglobePortal mode="home" size="lg" />
-        </div>
-
-        <h1 className="font-story text-[27px] sm:text-[29px] font-bold tracking-[-0.02em] text-[#F7F2E7] leading-[1.36]">
-          {hasCustomName ? (
-            <>
-              <span className="text-[#EDD18B]">{note.childName}</span>의 전화를
-              <br />
-              산타가 기다리고 있어요
-            </>
-          ) : (
-            <>
-              산타할아버지가 전화를
-              <br />
-              기다리고 있어요
-            </>
-          )}
-        </h1>
-
-        <p className="mt-2.5 text-[13px] text-[#C9C1B0] leading-relaxed max-w-[300px]">
-          {hasCustomName
-            ? `${note.childAge || "6"}세 맞춤 비밀 수첩이 준비되어 있어요`
-            : "아이 이름을 적어두면 산타가 직접 불러줘요"}
-        </p>
-
-        {/* 크리스마스 카운트다운 */}
-        {daysToChristmas !== null && (
-          <div
-            className="mt-4 inline-flex items-center gap-2.5 pl-3.5 pr-4 py-2 rounded-2xl bg-[#121C30]/70 border border-[#DFBC68]/25 shadow-[0_6px_18px_rgba(223,188,104,0.12)]"
-            aria-live="polite"
-          >
-            <Sparkles className="w-3.5 h-3.5 text-[#DFBC68] shrink-0" />
-            {daysToChristmas === 0 ? (
-              <span className="font-story text-[15px] font-bold text-[#EDD18B]">
-                오늘은 크리스마스예요
+      {/* 스크롤 가능한 메인 홈 본문 */}
+      <div className="relative z-10 flex-1 overflow-y-auto px-5 pt-5 pb-6 space-y-5">
+        {/* 상단 헤더: 보유 영상통화 시간 + 충전 진입 + 보호자 설정 메뉴 */}
+        <header className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <button
+              type="button"
+              onClick={() => requestOpenParentFeature("account")}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full glass-pill hover:border-[#DFBC68]/45 text-xs font-medium text-[#F7F2E7] transition cursor-pointer active:scale-95"
+            >
+              <Clock className="w-3.5 h-3.5 text-[#DFBC68] shrink-0" />
+              <span className="tabular-nums font-semibold">
+                {balance ? formatBalanceTime(balance.availableSeconds) : "불러오는 중"}
               </span>
+              {balance && balance.availableCalls > 0 && (
+                <span className="text-[10px] text-[#EDD18B] pl-1 border-l border-white/15">
+                  {balance.availableCalls}회
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => requestOpenParentFeature("store")}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-[#DFBC68]/18 hover:bg-[#DFBC68]/28 border border-[#DFBC68]/45 text-[11px] font-semibold text-[#F2DA9A] transition cursor-pointer active:scale-95 shrink-0"
+            >
+              <Plus className="w-3 h-3" />
+              <span>충전</span>
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => requestOpenParentFeature("guardian_menu")}
+            aria-label="보호자 설정 메뉴 열기"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full glass-pill hover:border-[#DFBC68]/45 text-xs font-medium text-[#F7F2E7]/90 transition cursor-pointer active:scale-95 shrink-0"
+          >
+            <Settings className="w-3.5 h-3.5 text-[#DFBC68]" />
+            <span>보호자</span>
+          </button>
+        </header>
+
+        {/* 중앙 히어로: 크리스마스 카운트다운 + 산타 캐릭터 + 환영 메시지 + 메인 영상통화 CTA */}
+        <section className="flex flex-col items-center text-center pt-1">
+          {daysToChristmas !== null && (
+            <div
+              className="mb-4 inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#121C30]/80 border border-[#DFBC68]/28 shadow-[0_6px_18px_rgba(223,188,104,0.12)]"
+              aria-live="polite"
+            >
+              <Sparkles className="w-3.5 h-3.5 text-[#DFBC68] shrink-0" />
+              {daysToChristmas === 0 ? (
+                <span className="font-story text-xs font-bold text-[#EDD18B]">
+                  오늘은 크리스마스예요
+                </span>
+              ) : (
+                <>
+                  <span className="text-[11px] font-medium text-[#C9C1B0]">
+                    크리스마스까지
+                  </span>
+                  <span className="font-story text-sm font-bold leading-none text-[#EDD18B] tabular-nums">
+                    D-{daysToChristmas}
+                  </span>
+                </>
+              )}
+            </div>
+          )}
+
+          <div className="mb-4">
+            <SantaSnowglobePortal mode="home" size="md" />
+          </div>
+
+          <h1 className="font-story text-[24px] font-bold tracking-[-0.02em] text-[#F7F2E7] leading-[1.35]">
+            {hasCustomName ? (
+              <>
+                <span className="text-[#EDD18B]">{note.childName}</span>의 전화를
+                <br />
+                산타할아버지가 기다려요
+              </>
             ) : (
               <>
-                <span className="text-xs font-medium text-[#C9C1B0]">
-                  크리스마스까지
-                </span>
-                <span className="font-story text-[20px] font-bold leading-none text-[#EDD18B] tabular-nums">
-                  D-{daysToChristmas}
-                </span>
+                산타할아버지가 전화를
+                <br />
+                기다리고 있어요
               </>
             )}
+          </h1>
+
+          <p className="mt-1.5 text-xs text-[#C9C1B0] leading-relaxed max-w-[290px]">
+            {hasCustomName
+              ? `${note.childAge || "6"}세 맞춤 비밀 수첩이 준비되어 있어요`
+              : "아이 이름을 적어두면 산타가 직접 불러줘요"}
+          </p>
+
+          {/* 다자녀 프로필이 2명 이상일 때 빠른 전환 */}
+          {profiles.length > 1 && (
+            <div className="mt-3 flex items-center justify-center gap-1.5 flex-wrap">
+              {profiles.map((prof, idx) => {
+                const active = prof.id === activeProfileId;
+                const label =
+                  prof.note.childName && prof.note.childName !== "우리 아이"
+                    ? prof.note.childName
+                    : `아이 ${idx + 1}`;
+                return (
+                  <button
+                    key={prof.id}
+                    type="button"
+                    onClick={() => switchProfile(prof.id)}
+                    className={`px-3 py-1 rounded-full text-[11px] font-semibold transition cursor-pointer ${
+                      active
+                        ? "bg-[#DFBC68] text-[#0E1628]"
+                        : "bg-[#121C30]/75 text-[#C9C1B0] hover:text-[#F7F2E7] border border-[#F6E8C6]/10"
+                    }`}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {/* 가장 중요한 메인 CTA: 산타와 영상통화하기 */}
+          <div className="w-full mt-5 space-y-2.5">
+            <button
+              type="button"
+              onClick={handleImmediateCall}
+              className="w-full py-4 rounded-full btn-velvet-crimson active:scale-[0.98] text-[#F7F2E7] font-bold text-[16px] tracking-[-0.01em] flex items-center justify-center gap-2.5 transition cursor-pointer"
+            >
+              <Video className="w-5 h-5 fill-current" />
+              <span>산타와 영상통화하기</span>
+            </button>
+
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => requestOpenParentFeature("incoming")}
+                className="h-10 rounded-full glass-pill hover:border-[#DFBC68]/40 text-[11px] font-medium text-[#F2DA9A] flex items-center justify-center gap-1.5 transition cursor-pointer active:scale-[0.98]"
+              >
+                <PhoneIncoming className="w-3.5 h-3.5 text-[#DFBC68]" />
+                <span>먼저 전화 걸려오기</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => requestOpenParentFeature("sheet")}
+                className="h-10 rounded-full glass-pill hover:border-[#DFBC68]/40 text-[11px] font-medium text-[#F7F2E7]/90 flex items-center justify-center gap-1.5 transition cursor-pointer active:scale-[0.98]"
+              >
+                <PencilLine className="w-3.5 h-3.5 text-[#DFBC68]" />
+                <span>{hasCustomName ? "비밀 수첩 수정" : "아이 정보 적기"}</span>
+              </button>
+            </div>
           </div>
-        )}
+        </section>
 
-        {/* 맞춤 상태 & 칭찬 도장판 */}
-        <div className="mt-5 flex items-center justify-center gap-2 flex-wrap">
+        {/* 보호자 전용 프리미엄 구독 & 이용권 진입 카드 (아동에게 부담 없는 절제된 톤) */}
+        <section className="rounded-[20px] bg-gradient-to-r from-[#172540] via-[#131E34] to-[#1A1A2E] border border-[#DFBC68]/30 p-4 flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <div className="inline-flex items-center gap-1 text-[10px] font-bold text-[#EDD18B] tracking-wide">
+              <Crown className="w-3.5 h-3.5 text-[#DFBC68]" />
+              <span>
+                {balance?.hasPremiumContent
+                  ? "북극 패밀리 프리미엄 이용 중"
+                  : "보호자 전용 · 북극 패밀리 멤버십"}
+              </span>
+            </div>
+            <p className="text-xs text-[#F7F2E7]/90 font-medium mt-1 leading-snug">
+              {balance?.hasPremiumContent
+                ? "프리미엄 편지 테마와 시즌 혜택이 활성화되어 있어요"
+                : "정기 구독 · 크리스마스 시즌 패스 혜택 보기"}
+            </p>
+          </div>
           <button
             type="button"
-            onClick={() => requestOpenParentFeature("sheet")}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[#121C30]/85 hover:bg-[#192640] border border-[#F6E8C6]/15 text-xs font-medium text-[#F2DA9A] transition cursor-pointer active:scale-95"
+            onClick={() =>
+              requestOpenParentFeature(
+                balance?.hasPremiumContent ? "account" : "subscription"
+              )
+            }
+            className="px-3.5 py-2 rounded-full bg-[#DFBC68] hover:bg-[#e8ca7e] text-[#0E1628] text-[11px] font-bold shrink-0 transition cursor-pointer active:scale-95"
           >
-            <PencilLine className="w-3.5 h-3.5 text-[#DFBC68] shrink-0" />
-            <span>
-              {hasCustomName ? "비밀 수첩 수정" : "아이 이름·칭찬 적기"}
+            {balance?.hasPremiumContent ? "관리" : "살펴보기"}
+          </button>
+        </section>
+
+        {/* 오늘의 북극 소식 */}
+        <section className="rounded-[20px] bg-[#121C30]/90 border border-[#F6E8C6]/10 p-4 space-y-1.5">
+          <div className="flex items-center justify-between">
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#EDD18B]">
+              <Newspaper className="w-3.5 h-3.5 text-[#DFBC68]" />
+              <span>오늘의 북극 소식</span>
             </span>
-          </button>
+            <span className="text-[10px] px-2 py-0.5 rounded-full bg-white/[0.06] text-[#C9C1B0]">
+              {todaysNews.tag}
+            </span>
+          </div>
+          <h2 className="font-story text-sm font-bold text-[#F7F2E7]">
+            {todaysNews.title}
+          </h2>
+          <p className="text-xs text-[#C9C1B0] leading-relaxed">
+            {todaysNews.body}
+          </p>
+        </section>
 
-          <button
-            type="button"
-            onClick={() => setShowStampModal(true)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[#121C30]/85 hover:bg-[#192640] border border-[#F6E8C6]/15 text-xs font-medium text-[#F7F2E7]/90 transition cursor-pointer active:scale-95"
-          >
-            <Star className="w-3.5 h-3.5 text-[#DFBC68] fill-[#DFBC68]" />
-            <span className="tabular-nums">칭찬 도장 {habitStamps.length}/5</span>
-          </button>
-        </div>
+        {/* 크리스마스 미션 (습관 도장판 연동) */}
+        <section className="rounded-[20px] bg-[#121C30]/90 border border-[#F6E8C6]/10 p-4 space-y-3">
+          <div className="flex items-center justify-between">
+            <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#F7F2E7]">
+              <Star className="w-3.5 h-3.5 text-[#DFBC68] fill-[#DFBC68]" />
+              <span>크리스마스 미션</span>
+            </span>
+            <span className="text-[11px] font-semibold text-[#EDD18B] tabular-nums">
+              별 도장 {habitStamps.length} / 5
+            </span>
+          </div>
 
-        {/* 다자녀 프로필이 2명 이상일 때 빠른 전환 */}
-        {profiles.length > 1 && (
-          <div className="mt-3 flex items-center justify-center gap-1.5 flex-wrap">
-            {profiles.map((prof, idx) => {
-              const active = prof.id === activeProfileId;
-              const label =
-                prof.note.childName && prof.note.childName !== "우리 아이"
-                  ? prof.note.childName
-                  : `아이 ${idx + 1}`;
+          <p className="text-xs text-[#C9C1B0] leading-relaxed">
+            오늘의 약속: <span className="text-[#F7F2E7] font-medium">{note.mission}</span>
+          </p>
+
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5">
+              {[1, 2, 3, 4, 5].map((n) => {
+                const filled = habitStamps.length >= n;
+                return (
+                  <span
+                    key={n}
+                    className={`w-7 h-7 rounded-full flex items-center justify-center border text-xs ${
+                      filled
+                        ? "bg-[#DFBC68]/20 border-[#DFBC68] text-[#EDD18B]"
+                        : "bg-[#0A1120] border-white/10 text-white/25"
+                    }`}
+                  >
+                    ★
+                  </span>
+                );
+              })}
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowStampModal(true)}
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-white/[0.06] hover:bg-white/[0.12] border border-[#F6E8C6]/15 text-[11px] font-semibold text-[#F2DA9A] transition cursor-pointer"
+            >
+              <span>도장 찍기</span>
+              <ChevronRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </section>
+
+        {/* 어드벤트 캘린더 (12월 1일 ~ 25일) */}
+        <section className="rounded-[20px] bg-[#121C30]/90 border border-[#F6E8C6]/10 p-4 space-y-3">
+          <div className="flex items-center justify-between">
+            <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#F7F2E7]">
+              <CalendarDays className="w-3.5 h-3.5 text-[#DFBC68]" />
+              <span>어드벤트 캘린더</span>
+            </span>
+            <span className="text-[11px] text-[#C9C1B0] tabular-nums">
+              {claimedAdventDays.length}/25 열림
+            </span>
+          </div>
+
+          <div className="grid grid-cols-5 gap-1.5">
+            {Array.from({ length: 25 }, (_, i) => i + 1).map((day) => {
+              const opened = claimedAdventDays.includes(day);
+              const isToday = day === Math.min(25, todayDayOfMonth);
               return (
                 <button
-                  key={prof.id}
+                  key={day}
                   type="button"
-                  onClick={() => switchProfile(prof.id)}
-                  className={`px-3 py-1 rounded-full text-[11px] font-semibold transition cursor-pointer ${
-                    active
-                      ? "bg-[#DFBC68] text-[#0E1628]"
-                      : "bg-[#121C30]/75 text-[#C9C1B0] hover:text-[#F7F2E7] border border-[#F6E8C6]/10"
+                  onClick={() => handleOpenAdventDay(day)}
+                  className={`h-10 rounded-xl border text-xs font-bold tabular-nums flex flex-col items-center justify-center transition cursor-pointer active:scale-95 ${
+                    opened
+                      ? "bg-[#DFBC68]/20 border-[#DFBC68]/60 text-[#EDD18B]"
+                      : isToday
+                      ? "bg-[#9E1B20]/30 border-[#DFBC68] text-[#F7F2E7]"
+                      : "bg-[#0A1120]/85 border-white/10 text-[#C9C1B0] hover:border-[#DFBC68]/40"
                   }`}
                 >
-                  {label}
+                  <span>{day}</span>
+                  {opened && <span className="text-[8px] leading-none">★</span>}
                 </button>
               );
             })}
           </div>
-        )}
-      </section>
+        </section>
+      </div>
 
-      {/* 하단 액션 독: 1차 메인 통화 + 2차 수신 예약 + 절제된 3종 유틸리티 */}
-      <footer className="relative z-10 flex flex-col items-center gap-3">
-        <button
-          type="button"
-          onClick={handleImmediateCall}
-          className="w-full h-15 py-4 rounded-full btn-velvet-crimson active:scale-[0.98] text-[#F7F2E7] font-semibold text-[16px] tracking-[-0.01em] flex items-center justify-center gap-2.5 transition cursor-pointer"
+      {/* 하단 4개 탭 내비게이션 */}
+      <BottomTabNav />
+
+      {/* 어드벤트 날짜 열기 팝업 */}
+      {selectedAdventDay !== null && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm px-6"
+          onClick={() => setSelectedAdventDay(null)}
         >
-          <Video className="w-4 h-4 fill-current" />
-          <span>산타와 영상통화 시작하기</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => requestOpenParentFeature("incoming")}
-          className="w-full h-12 rounded-full glass-pill hover:border-[#DFBC68]/40 text-xs font-medium text-[#F2DA9A] flex items-center justify-center gap-2 transition cursor-pointer active:scale-[0.99]"
-        >
-          <PhoneIncoming className="w-3.5 h-3.5 text-[#DFBC68]" />
-          <span>산타에게서 먼저 전화 걸려오기</span>
-        </button>
-
-        <div className="flex items-center justify-between w-full px-1 pt-1 text-xs font-medium text-[#C9C1B0]">
-          <button
-            type="button"
-            onClick={() => {
-              previewAudioRef.current?.pause();
-              setPlayingTuningSample(null);
-              // 사용자 클릭 제스처 안에서 동기적으로 캐롤 Audio를 미리 시작해 즉시 재생 보장
-              if (typeof window !== "undefined") {
-                const carol = new window.Audio("/audio/christmas-carol-bgm.mp3");
-                carol.loop = true;
-                carol.volume = 0.34;
-                carol.play().catch(() => {});
-                storyCarolAudioRef.current = carol;
-              }
-              setEntryView("story");
-            }}
-            className="inline-flex items-center gap-1 hover:text-[#F2DA9A] transition py-1 cursor-pointer"
+          <div
+            className="w-full max-w-[340px] rounded-[24px] bg-[#121C30] border border-[#DFBC68]/45 p-5 text-center space-y-3 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
           >
-            <BookOpen className="w-3.5 h-3.5 text-[#DFBC68]/85" />
-            <span>스토리 보기</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setShowLabSheet(true)}
-            className="inline-flex items-center gap-1 hover:text-[#F2DA9A] transition py-1 cursor-pointer"
-          >
-            <SlidersHorizontal className="w-3.5 h-3.5 text-[#DFBC68]/85" />
-            <span>영상·음성 설정</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => router.push("/report")}
-            className="inline-flex items-center gap-0.5 hover:text-[#F2DA9A] transition py-1 cursor-pointer"
-          >
-            <span>통화 기록</span>
-            <ChevronRight className="w-3.5 h-3.5" />
-          </button>
+            <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-[#DFBC68]/15 border border-[#DFBC68]/40 text-[11px] font-bold text-[#EDD18B]">
+              12월 {selectedAdventDay}일 북극 선물 문
+            </span>
+            <h3 className="font-story text-lg font-bold text-[#F7F2E7]">
+              {ADVENT_SURPRISES[selectedAdventDay]?.title || "북극의 작은 선물"}
+            </h3>
+            <p className="text-xs text-[#C9C1B0] leading-relaxed">
+              {ADVENT_SURPRISES[selectedAdventDay]?.message}
+            </p>
+            <button
+              type="button"
+              onClick={() => setSelectedAdventDay(null)}
+              className="w-full h-10 rounded-full bg-[#DFBC68] hover:bg-[#e8ca7e] text-[#0E1628] text-xs font-bold transition cursor-pointer"
+            >
+              닫기
+            </button>
+          </div>
         </div>
-      </footer>
+      )}
+
+      {/* 보호자 설정 메뉴 시트 (이용권·구독·비밀수첩·관리자·약관 통합 진입) */}
+      {showGuardianMenu && (
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[#050912]/80 backdrop-blur-sm p-3"
+          onClick={() => setShowGuardianMenu(false)}
+        >
+          <div
+            className="w-full max-w-[392px] rounded-[24px] bg-[#121C30] border border-[#F6E8C6]/15 p-5 space-y-3 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between pb-1">
+              <div>
+                <h2 className="font-story text-lg font-bold text-[#F7F2E7]">
+                  보호자 설정 메뉴
+                </h2>
+                <p className="text-[11px] text-[#C9C1B0]">
+                  결제·구독·아이 맞춤 설정은 보호자만 관리할 수 있어요
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="닫기"
+                onClick={() => setShowGuardianMenu(false)}
+                className="w-8 h-8 rounded-full bg-white/[0.06] hover:bg-white/[0.12] flex items-center justify-center text-[#C9C1B0] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowGuardianMenu(false);
+                  setDraft(note);
+                  setIsSheetOpen(true);
+                }}
+                className="w-full p-3 rounded-xl bg-[#0A1120] hover:bg-[#17233B] border border-[#F6E8C6]/10 flex items-center justify-between text-left transition cursor-pointer"
+              >
+                <span className="flex items-center gap-2.5 text-xs font-semibold text-[#F7F2E7]">
+                  <PencilLine className="w-4 h-4 text-[#DFBC68]" />
+                  <span>부모님 비밀 산타 수첩 (다자녀·칭찬·약속)</span>
+                </span>
+                <ChevronRight className="w-4 h-4 text-[#C9C1B0]" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setShowGuardianMenu(false);
+                  router.push("/store");
+                }}
+                className="w-full p-3 rounded-xl bg-[#0A1120] hover:bg-[#17233B] border border-[#DFBC68]/30 flex items-center justify-between text-left transition cursor-pointer"
+              >
+                <span className="flex items-center gap-2.5 text-xs font-semibold text-[#EDD18B]">
+                  <CreditCard className="w-4 h-4 text-[#DFBC68]" />
+                  <span>이용권 충전 · 정기 구독 · 시즌 패스 구매</span>
+                </span>
+                <ChevronRight className="w-4 h-4 text-[#DFBC68]" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setShowGuardianMenu(false);
+                  router.push("/store/account");
+                }}
+                className="w-full p-3 rounded-xl bg-[#0A1120] hover:bg-[#17233B] border border-[#F6E8C6]/10 flex items-center justify-between text-left transition cursor-pointer"
+              >
+                <span className="flex items-center gap-2.5 text-xs font-semibold text-[#F7F2E7]">
+                  <Crown className="w-4 h-4 text-[#DFBC68]" />
+                  <span>보유 이용권 · 구독 관리 · 구매 내역 / 복원</span>
+                </span>
+                <ChevronRight className="w-4 h-4 text-[#C9C1B0]" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setShowGuardianMenu(false);
+                  setShowLabSheet(true);
+                }}
+                className="w-full p-3 rounded-xl bg-[#0A1120] hover:bg-[#17233B] border border-[#F6E8C6]/10 flex items-center justify-between text-left transition cursor-pointer"
+              >
+                <span className="flex items-center gap-2.5 text-xs font-semibold text-[#F7F2E7]">
+                  <SlidersHorizontal className="w-4 h-4 text-[#DFBC68]" />
+                  <span>영상 모드 · 산타 목소리 설정</span>
+                </span>
+                <ChevronRight className="w-4 h-4 text-[#C9C1B0]" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setShowGuardianMenu(false);
+                  previewAudioRef.current?.pause();
+                  setPlayingTuningSample(null);
+                  if (typeof window !== "undefined") {
+                    const carol = new window.Audio("/audio/christmas-carol-bgm.mp3");
+                    carol.loop = true;
+                    carol.volume = 0.34;
+                    carol.play().catch(() => {});
+                    storyCarolAudioRef.current = carol;
+                  }
+                  setEntryView("story");
+                }}
+                className="w-full p-3 rounded-xl bg-[#0A1120] hover:bg-[#17233B] border border-[#F6E8C6]/10 flex items-center justify-between text-left transition cursor-pointer"
+              >
+                <span className="flex items-center gap-2.5 text-xs font-semibold text-[#F7F2E7]">
+                  <BookOpen className="w-4 h-4 text-[#DFBC68]" />
+                  <span>동화 오프닝 스토리 다시 보기</span>
+                </span>
+                <ChevronRight className="w-4 h-4 text-[#C9C1B0]" />
+              </button>
+
+              <div className="grid grid-cols-2 gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowGuardianMenu(false);
+                    router.push("/legal");
+                  }}
+                  className="p-2.5 rounded-xl bg-[#0A1120] hover:bg-[#17233B] border border-white/10 text-[11px] font-medium text-[#C9C1B0] flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <FileText className="w-3.5 h-3.5 text-[#DFBC68]" />
+                  <span>약관·개인정보·환불</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowGuardianMenu(false);
+                    router.push("/admin");
+                  }}
+                  className="p-2.5 rounded-xl bg-[#0A1120] hover:bg-[#17233B] border border-white/10 text-[11px] font-medium text-[#C9C1B0] flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <ShieldCheck className="w-3.5 h-3.5 text-[#DFBC68]" />
+                  <span>관리자 콘솔</span>
+                </button>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                lockParentGate();
+                setShowGuardianMenu(false);
+              }}
+              className="w-full h-10 rounded-full bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 text-xs font-medium text-[#C9C1B0] flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              <Lock className="w-3.5 h-3.5" />
+              <span>보호자 잠금 다시 걸기</span>
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* 모달 0: 영상 모드 4종 & 목소리 튜닝 비교 시트 (점진적 공개) */}
       {showLabSheet && (

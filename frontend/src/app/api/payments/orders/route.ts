@@ -1,0 +1,50 @@
+// 주문 생성 API (상품 가격·혜택은 클라이언트 입력을 무시하고 서버 DB에서만 검증·계산)
+import { NextRequest, NextResponse } from "next/server";
+import { attachSessionCookie, getOrCreateSessionUser } from "@/lib/auth";
+import { createOrder } from "@/lib/payments/service";
+import { PaymentProviderId } from "@/types/commerce";
+
+export async function POST(req: NextRequest) {
+  try {
+    const user = getOrCreateSessionUser(req);
+    const body = (await req.json()) as {
+      productId?: string;
+      provider?: PaymentProviderId;
+      guardianVerified?: boolean;
+      idempotencyKey?: string;
+    };
+
+    if (!body.productId) {
+      return attachSessionCookie(
+        NextResponse.json({ error: "productId가 필요합니다." }, { status: 400 }),
+        user
+      );
+    }
+
+    const provider: PaymentProviderId = body.provider || "mock";
+
+    const result = await createOrder({
+      userId: user.id,
+      productId: body.productId,
+      provider,
+      platform: user.platform,
+      country: user.country,
+      guardianVerified: Boolean(body.guardianVerified),
+      idempotencyKey: body.idempotencyKey,
+    });
+
+    return attachSessionCookie(NextResponse.json(result, { status: 201 }), user);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "ORDER_CREATE_FAILED";
+    const status = msg.startsWith("MOCK_BLOCKED")
+      ? 403
+      : msg.startsWith("GUARDIAN_")
+      ? 403
+      : msg.startsWith("PROVIDER_")
+      ? 400
+      : msg.startsWith("PRODUCT_")
+      ? 404
+      : 500;
+    return NextResponse.json({ error: msg }, { status });
+  }
+}

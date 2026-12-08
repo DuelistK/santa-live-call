@@ -1,0 +1,487 @@
+"use client";
+// 보유 이용권 · 구독 관리 · 구독 해지 · 구매 내역 · 환불 · 구매 복원 및 동기화 화면
+
+import React, { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import {
+  ArrowLeft,
+  Clock,
+  Crown,
+  RefreshCw,
+  Receipt,
+  AlertCircle,
+  ExternalLink,
+  X,
+} from "lucide-react";
+import { NorthPoleBackdrop } from "@/components/NorthPoleBackdrop";
+import { SubscriptionRecord, UserCommerceSummary } from "@/types/commerce";
+
+function formatDate(iso: string | null | undefined): string {
+  if (!iso) return "-";
+  return iso.slice(0, 10);
+}
+
+export default function StoreAccountPage() {
+  const router = useRouter();
+  const [summary, setSummary] = useState<UserCommerceSummary | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [busyMsg, setBusyMsg] = useState<string | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+  const [cancelTargetSub, setCancelTargetSub] = useState<SubscriptionRecord | null>(
+    null
+  );
+  const [cancelReason, setCancelReason] = useState("당분간 이용 계획이 없어서");
+
+  const loadSummary = useCallback(async () => {
+    try {
+      const res = await fetch("/api/commerce/me");
+      if (res.ok) {
+        setSummary((await res.json()) as UserCommerceSummary);
+      }
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadSummary();
+  }, [loadSummary]);
+
+  const showToast = (msg: string) => {
+    setToast(msg);
+    setTimeout(() => setToast(null), 4000);
+  };
+
+  const handleRestore = async () => {
+    setBusyMsg("구매 복원 및 잔액 동기화 중...");
+    try {
+      const res = await fetch("/api/payments/restore", { method: "POST" });
+      const data = await res.json();
+      showToast(data?.message || "동기화를 완료했습니다.");
+      await loadSummary();
+    } finally {
+      setBusyMsg(null);
+    }
+  };
+
+  const handleSubAction = async (
+    subId: string,
+    action: "cancel" | "renew" | "fail_renewal" | "expire",
+    reason?: string
+  ) => {
+    setBusyMsg("구독 상태 업데이트 중...");
+    try {
+      const res = await fetch(`/api/payments/subscriptions/${subId}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action, reason }),
+      });
+      const data = await res.json();
+      if (data?.managementUrl) {
+        showToast(data.message || "플랫폼 구독 관리 페이지에서 해지해 주세요.");
+      } else {
+        showToast(data?.message || data?.error || "구독 상태를 반영했습니다.");
+      }
+      setCancelTargetSub(null);
+      await loadSummary();
+    } finally {
+      setBusyMsg(null);
+    }
+  };
+
+  const handleRefundOrder = async (orderId: string) => {
+    setBusyMsg("환불 및 미사용 이용권 회수 처리 중...");
+    try {
+      const res = await fetch("/api/payments/refund", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ orderId, reason: "보호자 환불 요청" }),
+      });
+      const data = await res.json();
+      if (res.ok && data.ok) {
+        showToast(
+          `환불 완료 · 미사용 ${data.revokedSeconds || 0}초가 안전하게 회수되었습니다.`
+        );
+      } else {
+        showToast(data?.error || "환불을 처리하지 못했습니다.");
+      }
+      await loadSummary();
+    } finally {
+      setBusyMsg(null);
+    }
+  };
+
+  return (
+    <div className="relative flex-1 flex flex-col bg-[#0A1120] text-[#F7F2E7] overflow-hidden select-none">
+      <NorthPoleBackdrop intensity="normal" />
+
+      <div className="relative z-10 flex-1 overflow-y-auto px-5 pt-6 pb-8 space-y-5">
+        <header className="flex items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={() => router.push("/")}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full glass-pill text-xs font-medium text-[#F7F2E7]/90 cursor-pointer"
+          >
+            <ArrowLeft className="w-3.5 h-3.5 text-[#DFBC68]" />
+            <span>홈으로</span>
+          </button>
+
+          <Link
+            href="/store"
+            className="px-3.5 py-1.5 rounded-full bg-[#DFBC68] text-[#0E1628] text-xs font-bold"
+          >
+            이용권 충전
+          </Link>
+        </header>
+
+        <section className="space-y-1">
+          <h1 className="font-story text-2xl font-bold text-[#F7F2E7]">
+            보유 이용권 · 구독 관리
+          </h1>
+          <p className="text-xs text-[#C9C1B0]">
+            서버 원장 기준으로 남은 통화 시간, 구독 상태, 결제·환불 내역을 관리합니다.
+          </p>
+        </section>
+
+        {toast && (
+          <div className="rounded-2xl bg-[#DFBC68]/20 border border-[#DFBC68]/50 px-4 py-3 text-xs text-[#F7F2E7]">
+            {toast}
+          </div>
+        )}
+
+        {busyMsg && (
+          <div className="rounded-2xl bg-[#121C30] border border-white/10 px-4 py-2.5 text-xs text-[#EDD18B]">
+            {busyMsg}
+          </div>
+        )}
+
+        {loading || !summary ? (
+          <div className="h-40 rounded-2xl bg-[#121C30]/60 animate-pulse" />
+        ) : (
+          <>
+            {/* 1. 보유 이용권 요약 + 구매 복원/동기화 */}
+            <section className="rounded-[22px] bg-[#121C30]/95 border border-[#DFBC68]/30 p-4 space-y-3">
+              <div className="flex items-center justify-between">
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#EDD18B]">
+                  <Clock className="w-4 h-4 text-[#DFBC68]" />
+                  <span>보유 영상통화 시간</span>
+                </span>
+                {summary.balance.hasPremiumContent && (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#DFBC68]/20 text-[10px] font-bold text-[#EDD18B]">
+                    <Crown className="w-3 h-3" />
+                    <span>프리미엄 활성</span>
+                  </span>
+                )}
+              </div>
+
+              <div className="text-2xl font-extrabold text-[#F7F2E7] tabular-nums">
+                {Math.floor(summary.balance.availableSeconds / 60)}분{" "}
+                {summary.balance.availableSeconds % 60}초
+                {summary.balance.availableCalls > 0 && (
+                  <span className="text-sm font-semibold text-[#EDD18B] ml-2">
+                    ({summary.balance.availableCalls}회)
+                  </span>
+                )}
+              </div>
+
+              {summary.balance.activeSeasonPassUntil && (
+                <p className="text-[11px] text-[#F2DA9A]">
+                  크리스마스 시즌 패스 유효기간: ~
+                  {formatDate(summary.balance.activeSeasonPassUntil)}
+                </p>
+              )}
+
+              <button
+                type="button"
+                onClick={handleRestore}
+                className="w-full h-10 rounded-xl bg-[#0A1120] hover:bg-[#17233B] border border-[#F6E8C6]/15 text-xs font-semibold text-[#EDD18B] flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>구매 복원 및 결제 내역 동기화</span>
+              </button>
+            </section>
+
+            {/* 2. 구독 관리 */}
+            <section className="rounded-[22px] bg-[#121C30]/95 border border-[#F6E8C6]/10 p-4 space-y-3">
+              <div className="flex items-center justify-between">
+                <h2 className="text-xs font-bold text-[#F7F2E7] flex items-center gap-1.5">
+                  <Crown className="w-4 h-4 text-[#DFBC68]" />
+                  <span>정기 구독 관리</span>
+                </h2>
+                <Link
+                  href="/store?tab=subscription"
+                  className="text-[11px] text-[#DFBC68] hover:underline"
+                >
+                  구독 상품 보기
+                </Link>
+              </div>
+
+              {summary.subscriptions.length === 0 ? (
+                <p className="text-xs text-[#C9C1B0] py-2">
+                  현재 등록된 정기 구독이 없습니다.
+                </p>
+              ) : (
+                <div className="space-y-2.5">
+                  {summary.subscriptions.map((sub) => (
+                    <div
+                      key={sub.id}
+                      className="rounded-xl bg-[#0A1120] border border-white/10 p-3.5 space-y-2 text-xs"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold text-[#F7F2E7]">
+                          {sub.productName || "북극 패밀리 구독"}
+                        </span>
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                            sub.status === "active"
+                              ? "bg-emerald-500/20 text-emerald-300"
+                              : sub.status === "cancel_at_period_end"
+                              ? "bg-amber-500/20 text-amber-200"
+                              : sub.status === "past_due"
+                              ? "bg-red-500/20 text-red-300"
+                              : "bg-white/10 text-[#C9C1B0]"
+                          }`}
+                        >
+                          {sub.status === "active"
+                            ? "구독 중"
+                            : sub.status === "cancel_at_period_end"
+                            ? "해지 예약 (만료일까지 이용)"
+                            : sub.status === "past_due"
+                            ? "결제 실패 (재결제 필요)"
+                            : sub.status === "expired"
+                            ? "만료됨"
+                            : "해지됨"}
+                        </span>
+                      </div>
+
+                      <div className="text-[11px] text-[#C9C1B0] space-y-0.5">
+                        <div>
+                          결제 주기: {sub.billingCycle === "yearly" ? "연간" : "월간"} · 자동 갱신:{" "}
+                          {sub.autoRenew ? "켜짐" : "꺼짐"}
+                        </div>
+                        <div>이용 기간: ~{formatDate(sub.currentPeriodEnd)}</div>
+                        {sub.nextBillingAt && (
+                          <div>다음 결제 예정일: {formatDate(sub.nextBillingAt)}</div>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap gap-1.5 pt-1">
+                        {(sub.status === "active" || sub.status === "past_due") && (
+                          <button
+                            type="button"
+                            onClick={() => setCancelTargetSub(sub)}
+                            className="px-3 py-1.5 rounded-lg bg-white/[0.06] hover:bg-red-500/20 border border-white/10 text-[11px] text-[#F7F2E7] cursor-pointer"
+                          >
+                            구독 해지
+                          </button>
+                        )}
+                        {(sub.provider === "apple_iap" ||
+                          sub.provider === "google_play") && (
+                          <a
+                            href={
+                              sub.provider === "apple_iap"
+                                ? "https://apps.apple.com/account/subscriptions"
+                                : "https://play.google.com/store/account/subscriptions"
+                            }
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-white/[0.06] text-[11px] text-[#EDD18B]"
+                          >
+                            <span>스토어 구독 관리</span>
+                            <ExternalLink className="w-3 h-3" />
+                          </a>
+                        )}
+                        {summary.mockPaymentAllowed && sub.isTest && sub.status !== "expired" && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => handleSubAction(sub.id, "renew")}
+                              className="px-2.5 py-1.5 rounded-lg bg-emerald-500/15 border border-emerald-400/30 text-[10px] text-emerald-300 cursor-pointer"
+                            >
+                              [테스트] 갱신
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleSubAction(sub.id, "fail_renewal")}
+                              className="px-2.5 py-1.5 rounded-lg bg-amber-500/15 border border-amber-400/30 text-[10px] text-amber-200 cursor-pointer"
+                            >
+                              [테스트] 결제실패
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleSubAction(sub.id, "expire")}
+                              className="px-2.5 py-1.5 rounded-lg bg-red-500/15 border border-red-400/30 text-[10px] text-red-300 cursor-pointer"
+                            >
+                              [테스트] 만료
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+
+            {/* 3. 구매 내역 및 환불 */}
+            <section className="rounded-[22px] bg-[#121C30]/95 border border-[#F6E8C6]/10 p-4 space-y-3">
+              <h2 className="text-xs font-bold text-[#F7F2E7] flex items-center gap-1.5">
+                <Receipt className="w-4 h-4 text-[#DFBC68]" />
+                <span>구매 내역</span>
+              </h2>
+
+              {summary.orders.length === 0 ? (
+                <p className="text-xs text-[#C9C1B0] py-2">구매 내역이 없습니다.</p>
+              ) : (
+                <div className="space-y-2">
+                  {summary.orders.map((ord) => (
+                    <div
+                      key={ord.id}
+                      className="rounded-xl bg-[#0A1120] border border-white/10 p-3 space-y-1.5 text-xs"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-[#F7F2E7] truncate">
+                          {ord.productSnapshot?.name || ord.productId}
+                        </span>
+                        <span className="text-[11px] font-bold text-[#EDD18B] shrink-0">
+                          {ord.amount.toLocaleString("ko-KR")}원
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between text-[10px] text-[#C9C1B0]">
+                        <span>
+                          {ord.orderNo} · {formatDate(ord.createdAt)}
+                          {ord.isTest ? " · 테스트" : ""}
+                        </span>
+                        <span className="font-semibold text-[#F2DA9A]">
+                          {ord.status}
+                        </span>
+                      </div>
+                      {ord.status === "paid" &&
+                        (summary.mockPaymentAllowed || !ord.isTest) && (
+                          <div className="pt-1">
+                            <button
+                              type="button"
+                              onClick={() => handleRefundOrder(ord.id)}
+                              className="px-2.5 py-1 rounded-lg bg-white/[0.06] hover:bg-red-500/20 border border-white/10 text-[10px] text-red-200 cursor-pointer"
+                            >
+                              환불 요청 및 미사용 이용권 회수
+                            </button>
+                          </div>
+                        )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+
+            {/* 4. 최근 충전·차감 원장 */}
+            <section className="rounded-[22px] bg-[#121C30]/95 border border-[#F6E8C6]/10 p-4 space-y-2.5">
+              <h2 className="text-xs font-bold text-[#F7F2E7]">
+                시간 충전 · 차감 내역 (원장)
+              </h2>
+              {summary.ledger.length === 0 ? (
+                <p className="text-xs text-[#C9C1B0]">기록이 없습니다.</p>
+              ) : (
+                <div className="space-y-1.5 max-h-56 overflow-y-auto pr-1">
+                  {summary.ledger.map((row) => (
+                    <div
+                      key={row.id}
+                      className="flex items-center justify-between gap-2 py-2 px-3 rounded-xl bg-[#0A1120] border border-white/[0.06] text-[11px]"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-[#F7F2E7] truncate">{row.note || row.reason}</div>
+                        <div className="text-[10px] text-[#C9C1B0]/70">
+                          {formatDate(row.createdAt)} · 잔액{" "}
+                          {Math.floor(row.balanceAfterSeconds / 60)}분{" "}
+                          {row.balanceAfterSeconds % 60}초
+                        </div>
+                      </div>
+                      <span
+                        className={`font-mono font-bold shrink-0 ${
+                          row.deltaSeconds >= 0 ? "text-emerald-300" : "text-rose-300"
+                        }`}
+                      >
+                        {row.deltaSeconds >= 0 ? "+" : ""}
+                        {row.deltaSeconds}초
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          </>
+        )}
+      </div>
+
+      {/* 구독 해지 확인 모달 */}
+      {cancelTargetSub && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm px-5"
+          onClick={() => setCancelTargetSub(null)}
+        >
+          <div
+            className="w-full max-w-[350px] rounded-[24px] bg-[#121C30] border border-[#F6E8C6]/15 p-5 space-y-4 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="font-story text-lg font-bold text-[#F7F2E7]">
+                구독 해지 확인
+              </h3>
+              <button
+                type="button"
+                aria-label="닫기"
+                onClick={() => setCancelTargetSub(null)}
+                className="w-8 h-8 rounded-full bg-white/[0.06] flex items-center justify-center text-[#C9C1B0] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="rounded-xl bg-[#0A1120] border border-amber-400/25 p-3 text-xs text-[#C9C1B0] flex items-start gap-2 leading-relaxed">
+              <AlertCircle className="w-4 h-4 text-[#DFBC68] shrink-0 mt-0.5" />
+              <span>
+                자동 갱신만 해지되며, 현재 결제 기간 만료일(
+                <strong className="text-[#F7F2E7]">
+                  {formatDate(cancelTargetSub.currentPeriodEnd)}
+                </strong>
+                )까지는 남은 통화 시간과 프리미엄 혜택을 계속 이용할 수 있습니다.
+              </span>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-xs font-semibold text-[#C9C1B0]">
+                해지 사유 (선택)
+              </label>
+              <input
+                type="text"
+                value={cancelReason}
+                onChange={(e) => setCancelReason(e.target.value)}
+                className="w-full h-10 px-3 rounded-xl bg-[#0A1120] border border-white/15 text-xs text-[#F7F2E7]"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setCancelTargetSub(null)}
+                className="h-10 rounded-full bg-white/[0.06] text-xs font-semibold text-[#C9C1B0] cursor-pointer"
+              >
+                유지하기
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  handleSubAction(cancelTargetSub.id, "cancel", cancelReason)
+                }
+                className="h-10 rounded-full bg-[#9E1B20] hover:bg-[#B22026] text-xs font-bold text-[#F7F2E7] cursor-pointer"
+              >
+                해지 확정
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

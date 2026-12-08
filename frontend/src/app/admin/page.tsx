@@ -1,0 +1,781 @@
+"use client";
+// 보호된 관리자 콘솔: 상품/가격/판매상태 관리, 사용자 이용권, 구독, 결제/환불, 통화 원가 추적, 감사 로그
+
+import React, { useCallback, useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+import {
+  ArrowLeft,
+  ShieldCheck,
+  Lock,
+  Plus,
+  RefreshCw,
+  LogOut,
+  Check,
+  X,
+} from "lucide-react";
+import {
+  AdminAuditLog,
+  CallSessionRecord,
+  Order,
+  Product,
+  ProductType,
+  RefundRecord,
+  SubscriptionRecord,
+} from "@/types/commerce";
+
+interface AdminOverviewData {
+  filter: "all" | "live" | "test";
+  mockPaymentAllowed: boolean;
+  metrics: {
+    totalUsers: number;
+    activeSubscriptions: number;
+    totalRevenueKrw: number;
+    totalRefundedKrw: number;
+    totalCallSeconds: number;
+    totalApiCostKrw: number;
+  };
+  products: Product[];
+  users: Array<{
+    id: string;
+    displayName: string;
+    platform: string;
+    country: string;
+    availableSeconds: number;
+    availableCalls: number;
+    hasPremiumContent: boolean;
+    createdAt: string;
+  }>;
+  orders: Order[];
+  refunds: RefundRecord[];
+  subscriptions: SubscriptionRecord[];
+  callSessions: CallSessionRecord[];
+  auditLogs: AdminAuditLog[];
+}
+
+type AdminSection = "products" | "orders" | "users" | "calls" | "audit";
+
+export default function AdminPage() {
+  const router = useRouter();
+  const [authenticated, setAuthenticated] = useState(false);
+  const [devHint, setDevHint] = useState(false);
+  const [accessKey, setAccessKey] = useState("");
+  const [authError, setAuthError] = useState<string | null>(null);
+
+  const [dataFilter, setDataFilter] = useState<"all" | "live" | "test">("all");
+  const [section, setSection] = useState<AdminSection>("products");
+  const [overview, setOverview] = useState<AdminOverviewData | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+
+  // 상품 편집 모달 상태
+  const [editing, setEditing] = useState<{
+    id?: string;
+    code: string;
+    name: string;
+    subtitle: string;
+    productType: ProductType;
+    priceAmount: number;
+    priceStatus: "tentative" | "confirmed";
+    grantSeconds: number;
+    grantCallCount: number;
+    validityDays: string;
+    billingCycle: "none" | "monthly" | "yearly";
+    seasonEndAt: string;
+    premiumContent: boolean;
+    termsSummary: string;
+    isActive: boolean;
+  } | null>(null);
+
+  const showToast = (msg: string) => {
+    setToast(msg);
+    setTimeout(() => setToast(null), 3500);
+  };
+
+  const loadOverview = useCallback(async (filter: "all" | "live" | "test") => {
+    const res = await fetch(`/api/admin/overview?filter=${filter}`);
+    if (res.status === 401) {
+      setAuthenticated(false);
+      return;
+    }
+    if (res.ok) {
+      setOverview((await res.json()) as AdminOverviewData);
+    }
+  }, []);
+
+  useEffect(() => {
+    fetch("/api/admin/auth")
+      .then((r) => r.json())
+      .then((d) => {
+        setDevHint(Boolean(d?.devHintAvailable));
+        if (d?.authenticated) {
+          setAuthenticated(true);
+          loadOverview("all");
+        }
+      });
+  }, [loadOverview]);
+
+  const handleLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAuthError(null);
+    const res = await fetch("/api/admin/auth", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ accessKey }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      setAuthError(data?.error || "인증에 실패했습니다.");
+      return;
+    }
+    setAuthenticated(true);
+    setAccessKey("");
+    await loadOverview(dataFilter);
+  };
+
+  const handleLogout = async () => {
+    await fetch("/api/admin/auth", { method: "DELETE" });
+    setAuthenticated(false);
+    setOverview(null);
+  };
+
+  const handleSaveProduct = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editing) return;
+    const res = await fetch("/api/admin/products", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        id: editing.id,
+        code: editing.code,
+        name: editing.name,
+        subtitle: editing.subtitle,
+        productType: editing.productType,
+        priceAmount: Number(editing.priceAmount),
+        priceStatus: editing.priceStatus,
+        grantSeconds: Number(editing.grantSeconds),
+        grantCallCount: Number(editing.grantCallCount),
+        validityDays: editing.validityDays.trim()
+          ? Number(editing.validityDays)
+          : null,
+        billingCycle: editing.billingCycle,
+        seasonEndAt: editing.seasonEndAt.trim() || null,
+        premiumContent: editing.premiumContent,
+        termsSummary: editing.termsSummary,
+        isActive: editing.isActive,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      showToast(data?.error || "상품 저장 실패");
+      return;
+    }
+    setEditing(null);
+    showToast("상품 설정이 저장되었고 감사 로그에 기록되었습니다.");
+    await loadOverview(dataFilter);
+  };
+
+  const toggleProductActive = async (p: Product) => {
+    await fetch("/api/admin/products", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        id: p.id,
+        code: p.code,
+        name: p.name,
+        productType: p.productType,
+        priceAmount: p.priceAmount,
+        grantSeconds: p.grantSeconds,
+        isActive: !p.isActive,
+      }),
+    });
+    showToast(`${p.name} 판매 상태가 변경되었습니다.`);
+    await loadOverview(dataFilter);
+  };
+
+  if (!authenticated) {
+    return (
+      <div className="flex-1 flex flex-col justify-center bg-[#0A1120] text-[#F7F2E7] px-6 py-10">
+        <div className="rounded-[24px] bg-[#121C30] border border-[#DFBC68]/30 p-6 space-y-5 shadow-2xl">
+          <div className="flex items-center justify-between">
+            <button
+              type="button"
+              onClick={() => router.push("/")}
+              className="inline-flex items-center gap-1 text-xs text-[#C9C1B0] hover:text-[#F7F2E7] cursor-pointer"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>홈으로</span>
+            </button>
+            <ShieldCheck className="w-5 h-5 text-[#DFBC68]" />
+          </div>
+
+          <div className="space-y-1">
+            <h1 className="font-story text-xl font-bold">관리자 콘솔 인증</h1>
+            <p className="text-xs text-[#C9C1B0] leading-relaxed">
+              상품 가격, 판매 상태, 결제·환불 내역 및 통화 API 원가를 관리합니다.
+            </p>
+          </div>
+
+          <form onSubmit={handleLogin} className="space-y-3">
+            <div className="space-y-1.5">
+              <label className="text-xs font-semibold text-[#C9C1B0] flex items-center gap-1.5">
+                <Lock className="w-3.5 h-3.5 text-[#DFBC68]" />
+                <span>관리자 액세스 키</span>
+              </label>
+              <input
+                type="password"
+                value={accessKey}
+                onChange={(e) => setAccessKey(e.target.value)}
+                placeholder="ADMIN_ACCESS_KEY 입력"
+                className="w-full h-11 px-3.5 rounded-xl bg-[#0A1120] border border-white/15 text-xs text-[#F7F2E7] focus:outline-none focus:border-[#DFBC68]"
+              />
+            </div>
+
+            {devHint && (
+              <p className="text-[11px] text-[#EDD18B]/85 bg-[#DFBC68]/10 border border-[#DFBC68]/25 rounded-xl px-3 py-2">
+                로컬 개발 환경 기본 키: <code className="font-mono">santa-admin-dev-2026</code>
+                <br />
+                (프로덕션에서는 반드시 <code>ADMIN_ACCESS_KEY</code> 환경변수 필요)
+              </p>
+            )}
+
+            {authError && (
+              <p className="text-xs text-red-300 font-medium">{authError}</p>
+            )}
+
+            <button
+              type="submit"
+              className="w-full h-11 rounded-full bg-[#DFBC68] hover:bg-[#e8ca7e] text-[#0E1628] text-xs font-bold cursor-pointer"
+            >
+              관리자 로그인
+            </button>
+          </form>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex-1 flex flex-col bg-[#0A1120] text-[#F7F2E7] overflow-hidden select-none">
+      <div className="flex-1 overflow-y-auto px-4 pt-5 pb-8 space-y-4">
+        {/* 상단 바 */}
+        <header className="flex items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={() => router.push("/")}
+            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full glass-pill text-xs text-[#F7F2E7] cursor-pointer"
+          >
+            <ArrowLeft className="w-3.5 h-3.5 text-[#DFBC68]" />
+            <span>앱</span>
+          </button>
+
+          <h1 className="font-story text-base font-bold text-[#EDD18B]">
+            관리자 콘솔
+          </h1>
+
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => loadOverview(dataFilter)}
+              aria-label="새로고침"
+              className="w-8 h-8 rounded-full glass-pill flex items-center justify-center text-[#DFBC68] cursor-pointer"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={handleLogout}
+              aria-label="로그아웃"
+              className="w-8 h-8 rounded-full glass-pill flex items-center justify-center text-[#C9C1B0] cursor-pointer"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </header>
+
+        {/* 테스트 / 실제 데이터 구분 필터 */}
+        <div className="flex items-center justify-between gap-2 bg-[#121C30] border border-white/10 rounded-2xl p-2">
+          <span className="text-[11px] text-[#C9C1B0] pl-2">데이터 구분</span>
+          <div className="flex gap-1">
+            {(
+              [
+                { id: "all", label: "전체" },
+                { id: "live", label: "실제 결제" },
+                { id: "test", label: "테스트 데이터" },
+              ] as const
+            ).map((f) => (
+              <button
+                key={f.id}
+                type="button"
+                onClick={() => {
+                  setDataFilter(f.id);
+                  loadOverview(f.id);
+                }}
+                className={`px-2.5 py-1 rounded-xl text-[11px] font-semibold cursor-pointer ${
+                  dataFilter === f.id
+                    ? "bg-[#DFBC68] text-[#0E1628]"
+                    : "text-[#C9C1B0] hover:text-[#F7F2E7]"
+                }`}
+              >
+                {f.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {toast && (
+          <div className="rounded-xl bg-emerald-500/15 border border-emerald-400/35 px-3.5 py-2.5 text-xs text-emerald-200">
+            {toast}
+          </div>
+        )}
+
+        {/* 핵심 지표 */}
+        {overview && (
+          <section className="grid grid-cols-2 gap-2">
+            <div className="rounded-2xl bg-[#121C30] border border-white/10 p-3">
+              <div className="text-[10px] text-[#C9C1B0]">승인 매출 / 환불</div>
+              <div className="text-sm font-bold text-[#EDD18B] tabular-nums mt-0.5">
+                {overview.metrics.totalRevenueKrw.toLocaleString()}원
+              </div>
+              <div className="text-[10px] text-rose-300 mt-0.5">
+                환불 {overview.metrics.totalRefundedKrw.toLocaleString()}원
+              </div>
+            </div>
+
+            <div className="rounded-2xl bg-[#121C30] border border-white/10 p-3">
+              <div className="text-[10px] text-[#C9C1B0]">통화 사용량 / 추정 API 원가</div>
+              <div className="text-sm font-bold text-[#F7F2E7] tabular-nums mt-0.5">
+                {Math.floor(overview.metrics.totalCallSeconds / 60)}분{" "}
+                {overview.metrics.totalCallSeconds % 60}초
+              </div>
+              <div className="text-[10px] text-amber-300 mt-0.5">
+                추정 원가 약 {overview.metrics.totalApiCostKrw.toLocaleString()}원
+              </div>
+            </div>
+          </section>
+        )}
+
+        {/* 섹션 탭 */}
+        <div className="flex items-center gap-1 overflow-x-auto pb-0.5">
+          {(
+            [
+              { id: "products", label: "상품·가격" },
+              { id: "orders", label: "결제·환불·구독" },
+              { id: "users", label: "사용자 이용권" },
+              { id: "calls", label: "통화·API원가" },
+              { id: "audit", label: "감사 로그" },
+            ] as const
+          ).map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setSection(t.id)}
+              className={`px-3 py-1.5 rounded-full text-xs font-semibold shrink-0 cursor-pointer ${
+                section === t.id
+                  ? "bg-[#DFBC68] text-[#0E1628]"
+                  : "bg-[#121C30] border border-white/10 text-[#C9C1B0]"
+              }`}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+
+        {/* 1. 상품 관리 */}
+        {overview && section === "products" && (
+          <section className="space-y-2.5">
+            <button
+              type="button"
+              onClick={() =>
+                setEditing({
+                  code: `CUSTOM_${Date.now().toString().slice(-4)}`,
+                  name: "",
+                  subtitle: "",
+                  productType: "one_time_time",
+                  priceAmount: 4900,
+                  priceStatus: "tentative",
+                  grantSeconds: 300,
+                  grantCallCount: 0,
+                  validityDays: "90",
+                  billingCycle: "none",
+                  seasonEndAt: "",
+                  premiumContent: false,
+                  termsSummary: "일회성 결제 · 미사용 시 7일 내 환불 가능",
+                  isActive: true,
+                })
+              }
+              className="w-full h-10 rounded-xl bg-[#DFBC68]/20 border border-[#DFBC68]/50 text-xs font-bold text-[#EDD18B] flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              <span>새 상품 등록</span>
+            </button>
+
+            {overview.products.map((p) => (
+              <div
+                key={p.id}
+                className="rounded-2xl bg-[#121C30] border border-white/10 p-3.5 space-y-2 text-xs"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <div className="font-bold text-[#F7F2E7]">{p.name}</div>
+                    <div className="text-[10px] text-[#C9C1B0]">
+                      {p.code} · {p.productType} · {Math.floor(p.grantSeconds / 60)}분
+                    </div>
+                  </div>
+                  <div className="text-right">
+                    <div className="font-bold text-[#EDD18B]">
+                      {p.priceAmount.toLocaleString()}원
+                    </div>
+                    <span
+                      className={`text-[10px] ${
+                        p.isActive ? "text-emerald-300" : "text-rose-300"
+                      }`}
+                    >
+                      {p.isActive ? "판매 중" : "비활성"}
+                    </span>
+                  </div>
+                </div>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setEditing({
+                        id: p.id,
+                        code: p.code,
+                        name: p.name,
+                        subtitle: p.subtitle,
+                        productType: p.productType,
+                        priceAmount: p.priceAmount,
+                        priceStatus: p.priceStatus,
+                        grantSeconds: p.grantSeconds,
+                        grantCallCount: p.grantCallCount,
+                        validityDays: p.validityDays ? String(p.validityDays) : "",
+                        billingCycle: p.billingCycle,
+                        seasonEndAt: p.seasonEndAt || "",
+                        premiumContent: p.premiumContent,
+                        termsSummary: p.termsSummary,
+                        isActive: p.isActive,
+                      })
+                    }
+                    className="flex-1 h-8 rounded-lg bg-[#0A1120] border border-white/15 text-[11px] text-[#F7F2E7] cursor-pointer"
+                  >
+                    가격 · 시간 수정
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => toggleProductActive(p)}
+                    className="px-3 h-8 rounded-lg bg-[#0A1120] border border-white/15 text-[11px] text-[#EDD18B] cursor-pointer"
+                  >
+                    {p.isActive ? "판매 중지" : "판매 활성화"}
+                  </button>
+                </div>
+              </div>
+            ))}
+          </section>
+        )}
+
+        {/* 2. 결제·환불·구독 */}
+        {overview && section === "orders" && (
+          <section className="space-y-3">
+            <div className="space-y-1.5">
+              <h2 className="text-xs font-bold text-[#EDD18B]">
+                구독 현황 ({overview.subscriptions.length})
+              </h2>
+              {overview.subscriptions.map((s) => (
+                <div
+                  key={s.id}
+                  className="rounded-xl bg-[#121C30] border border-white/10 p-3 text-[11px] space-y-0.5"
+                >
+                  <div className="flex justify-between">
+                    <span className="font-semibold text-[#F7F2E7]">
+                      {s.productName || s.productId}
+                    </span>
+                    <span className="text-[#EDD18B]">
+                      {s.status} {s.isTest ? "[TEST]" : "[LIVE]"}
+                    </span>
+                  </div>
+                  <div className="text-[10px] text-[#C9C1B0]">
+                    user={s.userId} · 주기={s.billingCycle} · 만료={s.currentPeriodEnd.slice(0, 10)}
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div className="space-y-1.5">
+              <h2 className="text-xs font-bold text-[#EDD18B]">
+                주문 / 결제 내역 ({overview.orders.length})
+              </h2>
+              {overview.orders.map((o) => (
+                <div
+                  key={o.id}
+                  className="rounded-xl bg-[#121C30] border border-white/10 p-3 text-[11px] space-y-0.5"
+                >
+                  <div className="flex justify-between">
+                    <span className="font-semibold text-[#F7F2E7]">{o.orderNo}</span>
+                    <span className="text-[#EDD18B]">
+                      {o.amount.toLocaleString()}원 · {o.status}
+                    </span>
+                  </div>
+                  <div className="text-[10px] text-[#C9C1B0]">
+                    provider={o.provider} · {o.isTest ? "테스트" : "실제"} · user={o.userId}
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div className="space-y-1.5">
+              <h2 className="text-xs font-bold text-rose-300">
+                환불 내역 ({overview.refunds.length})
+              </h2>
+              {overview.refunds.map((r) => (
+                <div
+                  key={r.id}
+                  className="rounded-xl bg-[#121C30] border border-rose-400/20 p-3 text-[11px]"
+                >
+                  <div className="flex justify-between">
+                    <span>{r.reason}</span>
+                    <span className="text-rose-300 font-bold">
+                      -{r.amount.toLocaleString()}원 ({r.revokedSeconds}초 회수)
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+
+        {/* 3. 사용자별 이용권 */}
+        {overview && section === "users" && (
+          <section className="space-y-2">
+            {overview.users.map((u) => (
+              <div
+                key={u.id}
+                className="rounded-xl bg-[#121C30] border border-white/10 p-3 text-xs space-y-1"
+              >
+                <div className="flex justify-between">
+                  <span className="font-mono text-[11px] text-[#EDD18B]">{u.id}</span>
+                  <span className="text-[10px] text-[#C9C1B0]">
+                    {u.platform}/{u.country}
+                  </span>
+                </div>
+                <div className="flex justify-between text-[11px]">
+                  <span>
+                    잔여 {Math.floor(u.availableSeconds / 60)}분 {u.availableSeconds % 60}초
+                    {u.availableCalls > 0 ? ` / ${u.availableCalls}회` : ""}
+                  </span>
+                  <span className={u.hasPremiumContent ? "text-emerald-300" : "text-[#C9C1B0]"}>
+                    {u.hasPremiumContent ? "프리미엄" : "일반"}
+                  </span>
+                </div>
+              </div>
+            ))}
+          </section>
+        )}
+
+        {/* 4. 통화 사용량 & API 원가 추적 */}
+        {overview && section === "calls" && (
+          <section className="space-y-2">
+            {overview.callSessions.map((c) => (
+              <div
+                key={c.id}
+                className="rounded-xl bg-[#121C30] border border-white/10 p-3 text-[11px] space-y-1"
+              >
+                <div className="flex justify-between">
+                  <span className="font-semibold text-[#F7F2E7]">
+                    {c.avatarProvider.toUpperCase()} · {c.status}
+                  </span>
+                  <span className="text-[#EDD18B] font-mono">
+                    과금 {c.billedSeconds}초 · 추정원가 {c.estimatedApiCostKrw}원
+                  </span>
+                </div>
+                <div className="text-[10px] text-[#C9C1B0]">
+                  user={c.userId} · {c.endReason || "진행/발급"} · {c.isTest ? "TEST" : "LIVE"}
+                </div>
+              </div>
+            ))}
+          </section>
+        )}
+
+        {/* 5. 감사 로그 */}
+        {overview && section === "audit" && (
+          <section className="space-y-2">
+            {overview.auditLogs.map((log) => (
+              <div
+                key={log.id}
+                className="rounded-xl bg-[#121C30] border border-white/10 p-3 text-[11px] space-y-1"
+              >
+                <div className="flex justify-between">
+                  <span className="font-semibold text-[#EDD18B]">{log.action}</span>
+                  <span className="text-[10px] text-[#C9C1B0]">
+                    {log.createdAt.slice(0, 19).replace("T", " ")}
+                  </span>
+                </div>
+                <div className="text-[10px] text-[#C9C1B0]">
+                  actor={log.actorId} · target={log.targetType}:{log.targetId}
+                </div>
+              </div>
+            ))}
+          </section>
+        )}
+      </div>
+
+      {/* 상품 등록/수정 모달 */}
+      {editing && (
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/80 p-3"
+          onClick={() => setEditing(null)}
+        >
+          <form
+            onSubmit={handleSaveProduct}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-[392px] max-h-[88dvh] overflow-y-auto rounded-[24px] bg-[#121C30] border border-[#DFBC68]/40 p-5 space-y-3 text-xs"
+          >
+            <div className="flex items-center justify-between">
+              <h2 className="font-story text-base font-bold text-[#F7F2E7]">
+                {editing.id ? "상품 수정" : "새 상품 등록"}
+              </h2>
+              <button
+                type="button"
+                onClick={() => setEditing(null)}
+                className="w-7 h-7 rounded-full bg-white/10 flex items-center justify-center"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <label className="space-y-1">
+                <span className="text-[11px] text-[#C9C1B0]">상품 코드</span>
+                <input
+                  required
+                  value={editing.code}
+                  onChange={(e) => setEditing({ ...editing, code: e.target.value })}
+                  className="w-full h-9 px-2.5 rounded-lg bg-[#0A1120] border border-white/15"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="text-[11px] text-[#C9C1B0]">상품 유형</span>
+                <select
+                  value={editing.productType}
+                  onChange={(e) =>
+                    setEditing({
+                      ...editing,
+                      productType: e.target.value as ProductType,
+                    })
+                  }
+                  className="w-full h-9 px-2 rounded-lg bg-[#0A1120] border border-white/15"
+                >
+                  <option value="one_time_time">일회성 시간 충전</option>
+                  <option value="one_time_count">일회성 횟수권</option>
+                  <option value="one_time_split">일회성 분할 시간제</option>
+                  <option value="subscription">정기 구독</option>
+                  <option value="season_pass">시즌 패스</option>
+                </select>
+              </label>
+            </div>
+
+            <label className="block space-y-1">
+              <span className="text-[11px] text-[#C9C1B0]">상품명</span>
+              <input
+                required
+                value={editing.name}
+                onChange={(e) => setEditing({ ...editing, name: e.target.value })}
+                className="w-full h-9 px-2.5 rounded-lg bg-[#0A1120] border border-white/15"
+              />
+            </label>
+
+            <div className="grid grid-cols-2 gap-2">
+              <label className="space-y-1">
+                <span className="text-[11px] text-[#C9C1B0]">가격 (원)</span>
+                <input
+                  type="number"
+                  min={0}
+                  value={editing.priceAmount}
+                  onChange={(e) =>
+                    setEditing({ ...editing, priceAmount: Number(e.target.value) })
+                  }
+                  className="w-full h-9 px-2.5 rounded-lg bg-[#0A1120] border border-white/15"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="text-[11px] text-[#C9C1B0]">제공 통화 (초)</span>
+                <input
+                  type="number"
+                  min={0}
+                  value={editing.grantSeconds}
+                  onChange={(e) =>
+                    setEditing({ ...editing, grantSeconds: Number(e.target.value) })
+                  }
+                  className="w-full h-9 px-2.5 rounded-lg bg-[#0A1120] border border-white/15"
+                />
+              </label>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <label className="space-y-1">
+                <span className="text-[11px] text-[#C9C1B0]">제공 횟수 (선택)</span>
+                <input
+                  type="number"
+                  min={0}
+                  value={editing.grantCallCount}
+                  onChange={(e) =>
+                    setEditing({ ...editing, grantCallCount: Number(e.target.value) })
+                  }
+                  className="w-full h-9 px-2.5 rounded-lg bg-[#0A1120] border border-white/15"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="text-[11px] text-[#C9C1B0]">결제 주기</span>
+                <select
+                  value={editing.billingCycle}
+                  onChange={(e) =>
+                    setEditing({
+                      ...editing,
+                      billingCycle: e.target.value as "none" | "monthly" | "yearly",
+                    })
+                  }
+                  className="w-full h-9 px-2 rounded-lg bg-[#0A1120] border border-white/15"
+                >
+                  <option value="none">단건</option>
+                  <option value="monthly">월간</option>
+                  <option value="yearly">연간</option>
+                </select>
+              </label>
+            </div>
+
+            <div className="flex items-center gap-4 pt-1">
+              <label className="inline-flex items-center gap-1.5">
+                <input
+                  type="checkbox"
+                  checked={editing.premiumContent}
+                  onChange={(e) =>
+                    setEditing({ ...editing, premiumContent: e.target.checked })
+                  }
+                  className="accent-[#DFBC68]"
+                />
+                <span>프리미엄 콘텐츠 포함</span>
+              </label>
+              <label className="inline-flex items-center gap-1.5">
+                <input
+                  type="checkbox"
+                  checked={editing.isActive}
+                  onChange={(e) =>
+                    setEditing({ ...editing, isActive: e.target.checked })
+                  }
+                  className="accent-[#DFBC68]"
+                />
+                <span>판매 활성화</span>
+              </label>
+            </div>
+
+            <button
+              type="submit"
+              className="w-full h-11 rounded-full bg-[#DFBC68] text-[#0E1628] font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              <Check className="w-4 h-4" />
+              <span>저장 및 감사 로그 기록</span>
+            </button>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+}

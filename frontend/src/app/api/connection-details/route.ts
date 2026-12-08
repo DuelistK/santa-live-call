@@ -1,10 +1,13 @@
-// LiveKit Room 접속용 AccessToken 및 산타 메타데이터(SecretSantaNote + 에피소드 기억) 발급 API 라우트
+// LiveKit Room 접속용 AccessToken 발급 + 서버 이용권·잔여 시간·동시 통화 검증 API 라우트
 import { NextRequest, NextResponse } from "next/server";
 import { AccessToken } from "livekit-server-sdk";
 import { ConnectionDetailsResponse, SecretSantaNote } from "@/types/santa";
+import { attachSessionCookie, getOrCreateSessionUser } from "@/lib/auth";
+import { authorizeCallSession } from "@/lib/payments/service";
 
 export async function POST(req: NextRequest) {
   try {
+    const user = getOrCreateSessionUser(req);
     const body = (await req.json()) as Partial<SecretSantaNote>;
 
     const metadata: SecretSantaNote = {
@@ -19,6 +22,29 @@ export async function POST(req: NextRequest) {
       previousMemory: body.previousMemory,
     };
 
+    const roomName = `santa-room-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+
+    // 1~4. 사용자 인증, 이용권/구독 권한, 잔여 통화 시간, 동시 통화 방지 서버 검증
+    const auth = authorizeCallSession({
+      userId: user.id,
+      roomName,
+      avatarProvider: metadata.avatarProvider || "anam",
+    });
+
+    if (!auth.ok) {
+      const status = auth.code === "CONCURRENT_CALL_ACTIVE" ? 409 : 402;
+      const errRes = NextResponse.json(
+        {
+          error: auth.message,
+          code: auth.code,
+          balance: auth.balance,
+          activeSessionId: auth.activeSessionId,
+        },
+        { status }
+      );
+      return attachSessionCookie(errRes, user);
+    }
+
     const livekitUrl =
       process.env.LIVEKIT_URL || process.env.NEXT_PUBLIC_LIVEKIT_URL || "";
     const apiKey = process.env.LIVEKIT_API_KEY || "";
@@ -29,7 +55,6 @@ export async function POST(req: NextRequest) {
       !livekitUrl.includes("your-project") &&
       !apiKey.startsWith("APxxxx");
 
-    const roomName = `santa-room-${Date.now()}`;
     const participantName = metadata.childName || "child-user";
 
     if (!isConfigured) {
@@ -40,8 +65,10 @@ export async function POST(req: NextRequest) {
         participantToken: "demo-preview-token",
         demoMode: true,
         metadata,
+        callSessionId: auth.session.id,
+        remainingSeconds: auth.balance.availableSeconds,
       };
-      return NextResponse.json(demoResponse);
+      return attachSessionCookie(NextResponse.json(demoResponse), user);
     }
 
     const attributes: Record<string, string> = {
@@ -51,6 +78,8 @@ export async function POST(req: NextRequest) {
       mission: metadata.mission,
       giftHint: metadata.giftHint,
       avatarProvider: metadata.avatarProvider || "anam",
+      callSessionId: auth.session.id,
+      maxDurationSec: String(auth.balance.availableSeconds),
     };
 
     if (metadata.previousMemory) {
@@ -67,7 +96,7 @@ export async function POST(req: NextRequest) {
     }
 
     const at = new AccessToken(apiKey, apiSecret, {
-      identity: `child-${Date.now()}`,
+      identity: `child-${user.id.slice(-8)}-${Date.now()}`,
       name: participantName,
       ttl: "15m",
       metadata: JSON.stringify(metadata),
@@ -91,9 +120,11 @@ export async function POST(req: NextRequest) {
       participantToken,
       demoMode: false,
       metadata,
+      callSessionId: auth.session.id,
+      remainingSeconds: auth.balance.availableSeconds,
     };
 
-    return NextResponse.json(response);
+    return attachSessionCookie(NextResponse.json(response), user);
   } catch (error) {
     console.error("Failed to generate LiveKit connection details:", error);
     return NextResponse.json(
