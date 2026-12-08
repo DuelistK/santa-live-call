@@ -121,7 +121,7 @@ santa/
         │       ├── service.ts                  # 주문·결제 승인·웹훅·환불·구독·통화 권한/정산·관리자 기능 (커머스 로직 대부분)
         │       ├── policy.ts                   # 플랫폼·국가별 결제 정책, 운영 환경 Mock 결제 차단
         │       ├── types.ts                    # 결제 프로바이더 인터페이스
-        │       └── providers/                  # mock(구현됨), pg / appleIap / googlePlay(미구현 스텁)
+        │       └── providers/                  # mock(개발용), pg(토스페이먼츠 결제창형), appleIap / googlePlay(미구현 스텁)
         ├── types/
         │   ├── santa.ts                        # SecretSantaNote, SantaAvatarMode, SantaReportData 등
         │   └── commerce.ts                     # 상품·결제·구독·권한·사용량 원장·통화 세션·감사 로그 타입
@@ -202,7 +202,7 @@ santa/
   - 통화·AI: `LIVEKIT_URL`(또는 `NEXT_PUBLIC_LIVEKIT_URL`), `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, `GOOGLE_API_KEY`(또는 `GEMINI_API_KEY`), `GEMINI_MODEL`
   - DB: `DATABASE_URL`(Transaction Pooler `:6543`), `DIRECT_URL`(마이그레이션용 `:5432`), `PG_POOL_MAX`, `PG_CONNECT_TIMEOUT_SEC`, `PGSSLMODE`, `SANTA_AUTO_MIGRATE`(운영은 `false`), `SANTA_LOCAL_TEST_PGLITE`, `SANTA_PGLITE_DIR`
   - 인증·체험: `SANTA_SESSION_SECRET`(32바이트 이상), `ADMIN_ACCESS_KEY`, `WELCOME_TRIAL_SECONDS`, `SUPABASE_URL`, `SUPABASE_ANON_KEY`(로그인용, `NEXT_PUBLIC_` 없이 서버 전용), `SUPABASE_SECRET_KEY`(운영 권장, `sb_secret_` 키가 있으면 anon 키 대신 쓰고 사용자 IP를 `sb-forwarded-for`로 전달), `REVIEW_LOGIN_EMAIL`·`REVIEW_LOGIN_PASSWORD`(PG 심사 기간에만)
-  - 결제: `DISABLE_MOCK_PAYMENT`, `MOCK_WEBHOOK_SECRET`, `PG_ENABLED`, `PG_API_BASE_URL`, `PG_MERCHANT_ID`, `PG_SECRET_KEY`, `PG_WEBHOOK_SECRET`, `APPLE_IAP_*`, `GOOGLE_PLAY_*`
+  - 결제: `DISABLE_MOCK_PAYMENT`, `MOCK_WEBHOOK_SECRET`, `PG_ENABLED`, `PG_CLIENT_KEY`(토스 `*_gck_`), `PG_SECRET_KEY`(토스 `*_gsk_`), `PG_API_BASE_URL`(기본 토스 API), `APPLE_IAP_*`, `GOOGLE_PLAY_*`
 - 값이 `your_`로 시작하면 미설정으로 간주하고 폴백합니다.
 
 ## 5. 실행 (Run)
@@ -238,5 +238,5 @@ cd frontend && npm run dev
 - `report-summary`, `vision-comment` API는 구현돼 있지만 호출하는 곳이 없습니다.
 - `agent.py`의 `record_child_gift_wish`, `trigger_santa_magic`에는 `@function_tool`이 없어 LLM이 호출할 수 없습니다 (도구 호출 금지 규칙과 일치하지만 사실상 쓰이지 않는 코드).
 - `requirements.txt`·`pyproject.toml`에 `agent.py`가 쓰는 `psutil`, `certifi`가 빠져 있고, `pyproject.toml`에는 `livekit-plugins-simli`도 없습니다.
-- 실제 결제 프로바이더(`pgProvider`, `appleIapProvider`, `googlePlayProvider`)는 스텁이라 호출하면 에러를 던집니다. 지금 동작하는 결제는 개발용 Mock뿐입니다.
+- 웹 결제(`pgProvider`)는 토스페이먼츠 결제창형으로 구현돼 있고 키를 넣으면 동작합니다 (단건 상품만, 정기 구독은 자동결제 계약 필요). `appleIapProvider`, `googlePlayProvider`는 스텁이라 호출하면 에러를 던집니다.
 - 서버의 남은 출시 작업(Vercel 환경변수, PG 계약, 에이전트 배포 등)은 [PRODUCTION_READINESS.md](./PRODUCTION_READINESS.md)에서 관리합니다.

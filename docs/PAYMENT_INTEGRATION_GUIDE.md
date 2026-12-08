@@ -54,12 +54,19 @@
 - `WELCOME_TRIAL_SECONDS`: 신규 가입 무료 체험 시간(초, 기본 `180`)
 - `DISABLE_MOCK_PAYMENT`: 개발/스테이징에서도 Mock을 끄고 싶을 때 `true` *(참고: `NODE_ENV=production`에서는 무조건 Mock 차단)*
 
-### 웹 PG 연동 시
+### 웹 PG 연동 시 (토스페이먼츠 결제창형, 구현 완료)
 - `PG_ENABLED=true`
-- `PG_MERCHANT_ID`: 가맹점 ID / MID
-- `PG_API_BASE_URL`: PG사 공식 API 엔드포인트
-- `PG_SECRET_KEY`: PG사 서버 전용 시크릿 키
-- `PG_WEBHOOK_SECRET`: PG사 웹훅 HMAC 검증 시크릿
+- `PG_CLIENT_KEY`: 결제창형 클라이언트 키 (`test_gck_…` / `live_gck_…`). 주문 생성 응답으로 브라우저에 전달되므로 `NEXT_PUBLIC_`을 붙이지 않는다.
+- `PG_SECRET_KEY`: 결제창형 시크릿 키 (`test_gsk_…` / `live_gsk_…`). 클라이언트 키와 같은 모드여야 활성화된다. `test_`면 주문이 테스트 주문(`is_test`)으로 기록된다.
+- `PG_API_BASE_URL`: 비우면 `https://api.tosspayments.com`
+- `PG_MERCHANT_ID`, `PG_WEBHOOK_SECRET`: 토스 연동에서는 쓰지 않는다. 웹훅은 서명 대신 결제 조회 API로 다시 확인한다 (`context-notes.md` 참고).
+
+토스 개발자센터 설정
+1. API 키 메뉴에서 결제창형(결제위젯) 키를 확인한다. 라이브 키는 전자결제 계약 후 일반결제 MID를 선택하면 보인다. API 개별 연동 키(`test_ck`/`test_sk`)와 섞어 쓰면 `INVALID_API_KEY`가 난다.
+2. 웹훅 메뉴(`https://developers.tosspayments.com/my/webhooks`)에서 `https://<도메인>/api/payments/webhook/pg`를 등록하고 `PAYMENT_STATUS_CHANGED`를 고른다. localhost는 등록할 수 없다 (로컬 확인은 ngrok 등).
+3. 결제 흐름: 체크아웃 → 서버 주문 생성 → 토스 결제창 → `/store/checkout?…&pg=success&paymentKey=…&orderId=…&amount=…`로 복귀 → 서버가 `POST /v1/payments/confirm` 호출(10분 안) → 이용권 지급.
+4. 정기 구독 상품은 토스 자동결제(빌링) 계약이 따로 필요해 `pg`로는 주문할 수 없다.
+5. 앱 WebView로 감쌀 때는 카드·은행 앱스킴 등록이 필요하다 (토스 문서 `/guides/v2/webview`).
 
 ### Apple IAP 연동 시
 - `APPLE_IAP_ENABLED=true`

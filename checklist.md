@@ -38,3 +38,27 @@
 - [x] Supabase Auth 요청 제한을 사용자 IP별로: `SUPABASE_SECRET_KEY`(sb_secret_) 있으면 `sb-forwarded-for` 헤더로 사용자 IP 전달
 - [ ] 운영: secret 키를 Vercel 환경변수에 넣고 배포한 뒤 Supabase에서 IP Address Forwarding 켜기 (가이드 2-6)
 - [ ] `.env.local.example`에 `SUPABASE_SECRET_KEY=` 추가 (권한 설정상 에이전트가 열 수 없어 사용자가 직접)
+
+---
+
+# checklist — 토스페이먼츠 결제창형 연동 (2026-12-08)
+
+목표: 웹 결제 모듈(`pg`)을 토스페이먼츠 결제창형(gck/gsk 키)으로 실제 동작하게 한다. 서버가 승인 API를 불러야만 이용권을 지급한다.
+
+## 서버
+- [x] `pgProvider.ts`: 환경변수 확인(`PG_CLIENT_KEY`·`PG_SECRET_KEY` 같은 세트·같은 모드), 테스트 키면 테스트 주문으로 기록
+- [x] `requestPayment`: SDK에 넘길 값(clientKey, customerKey, orderId, orderName, amount) 반환. 구독 상품은 거절
+- [x] `verifyAndApprovePayment`: 금액 확인 → `POST /v1/payments/confirm` (멱등키) → 상태 매핑
+- [x] `fetchPaymentStatus`, `cancelOrRefundPayment`(`POST /v1/payments/{paymentKey}/cancel`)
+- [x] `verifyAndParseWebhook`: `PAYMENT_STATUS_CHANGED` 본문을 믿지 않고 `GET /v1/payments/{paymentKey}`로 다시 조회해 매핑
+- [x] `service.ts` 웹훅 승인 처리: 결제 행(payments) 기록, 이미 끝난 주문은 건드리지 않음
+
+## 화면
+- [x] 체크아웃: `client_sdk` 응답이면 토스 SDK 로드 → setAmount → renderPaymentWindow → requestPayment
+- [x] 성공 URL로 돌아오면 서버 승인 호출, 실패 URL이면 취소/실패 화면
+
+## 문서·검증
+- [x] `PAYMENT_INTEGRATION_GUIDE.md`, AGENTS.md 환경변수 갱신
+- [ ] `.env.local.example`에 `PG_CLIENT_KEY` 추가 (권한 설정상 에이전트가 열 수 없어 사용자가 직접)
+- [x] `npm run build`, `test-commerce.mjs` (12개 통과), 실패 URL 복귀 화면 브라우저 확인
+- [ ] 토스 테스트 키로 실제 결제창 → 승인까지 확인 (키 필요)
