@@ -48,7 +48,8 @@ santa/
 ├── docs/
 │   ├── PAYMENT_INTEGRATION_GUIDE.md  # PG / Apple IAP / Google Play 결제 연동 가이드
 │   ├── SUPABASE_INTEGRATION_GUIDE.md # Supabase 연결·마이그레이션·RLS 운영 가이드
-│   └── AUTH_SETUP_GUIDE.md         # 보호자 로그인(이메일·구글·카카오) Supabase Auth 설정 가이드
+│   ├── AUTH_SETUP_GUIDE.md         # 보호자 로그인(이메일·구글·카카오) Supabase Auth 설정 가이드
+│   └── PG_LAUNCH_GUIDE.md          # 토스 PG 신청부터 실결제 오픈까지 순서, 운영 환경변수(사업자 정보·라이브 스위치)
 ├── .agents/skills/                 # 설치된 UI 스킬 (impeccable, ui-ux-pro-max)
 ├── backend/                        # Python 3.11+ LiveKit Agent 서버 (단일 파일)
 │   ├── agent.py                    # 산타 에이전트, 프롬프트 생성기, 아바타 팩토리, 통화 수명 관리
@@ -91,7 +92,7 @@ santa/
         │   │   ├── checkout/page.tsx           # 주문 생성 → 결제 승인
         │   │   └── account/page.tsx            # 잔여 시간·구매 내역·환불·구독 해지·구매 복원
         │   ├── admin/page.tsx                  # 관리자 콘솔 (상품·가격, 이용권, 결제·환불, 통화 원가, 감사 로그)
-        │   ├── legal/page.tsx                  # 이용약관·개인정보처리방침·환불 정책
+        │   ├── legal/page.tsx                  # 이용약관·개인정보처리방침(처리위탁·국외 이전 표 PROCESSORS)·환불 정책
         │   └── api/
         │       ├── auth/{email,session,logout,test-login}/ # 이메일 로그인·가입, 로그인 상태, 로그아웃, 비운영 전용 테스트 로그인
         │       ├── connection-details/route.ts # 통화 권한 확인(authorizeCallSession) 후 LiveKit Token & 메타데이터 발급
@@ -106,17 +107,20 @@ santa/
         │       └── vision-comment/route.ts     # 카메라 스냅샷 → 산타 칭찬 멘트 (현재 호출하는 곳 없음)
         ├── components/
         │   ├── BottomTabNav.tsx                # 하단 4탭 내비게이션: 홈 · 산타 편지 · 산타 추적 · 추억
+        │   ├── BusinessFooter.tsx              # 사업자 정보·정책 링크·AI 고지 (모바일은 각 화면 맨 아래, PC는 앱 프레임 바깥 아래, /call·/admin 제외)
         │   ├── SantaStoryIntro.tsx             # 첫 진입 3막 동화 온보딩 + 노트 입력 위저드
         │   ├── ParentGateModal.tsx             # 부모 확인 게이트 (sessionStorage로 잠금 해제 유지)
         │   ├── HabitStampModal.tsx             # 칭찬 별 도장판 (5개 목표)
         │   └── NorthPoleBackdrop.tsx           # 북극 배경 연출
         ├── context/
-        │   └── SantaSessionContext.tsx         # 다자녀 프로필, 노트, 도장, 통화 기록(최근 10개), 녹화 URL
+        │   ├── SantaSessionContext.tsx         # 다자녀 프로필, 노트, 도장, 통화 기록(최근 10개), 녹화 URL
+        │   └── BusinessInfoContext.tsx         # 레이아웃이 내려 준 사업자 정보를 클라이언트 화면에 전달
         ├── lib/
         │   ├── db/index.ts                     # postgres.js(Supavisor, prepare:false) / 개발·테스트용 PGlite DB 계층, 트랜잭션·행 잠금 헬퍼
         │   ├── auth.ts                         # HMAC 서명 HttpOnly 세션 쿠키(santa_uid_session), 회원 계정 연결·결제 회원 확인, 관리자 인증, 로그 마스킹
         │   ├── supabaseAuth.ts                 # 서버 전용 Supabase Auth 클라이언트, 로그인 완료 처리
-        │   ├── features.ts                     # 화면 노출 스위치 (SHOW_SUBSCRIPTIONS=false: 정기 구독 상품·안내를 화면에서만 숨김)
+        │   ├── features.ts                     # 노출 스위치 (SHOW_SUBSCRIPTIONS=false: 정기 구독 상품·안내를 숨기고 서버도 구독 주문을 거절)
+        │   ├── businessInfo.ts                 # 사업자 정보를 BUSINESS_* 환경변수에서 읽음 (실제 값은 저장소에 두지 않음)
         │   └── payments/
         │       ├── service.ts                  # 주문·결제 승인·웹훅·환불·구독·통화 권한/정산·관리자 기능 (커머스 로직 대부분)
         │       ├── policy.ts                   # 플랫폼·국가별 결제 정책, 운영 환경 Mock 결제 차단
@@ -173,6 +177,11 @@ santa/
    - 통화 시간은 서버가 잽니다. 프론트가 `call-sessions/[id]/event`로 `connected` → `conversation_started` → `heartbeat` → `end`(또는 `failed`)를 보내고, 남은 시간이 60초·30초일 때와 소진됐을 때 `warning`을 돌려줍니다.
    - 차감은 `conversation_started` 이후 시간만 합니다. 대화 시작 전에 끝나거나 연결에 실패하면 0초 차감입니다. 하트비트가 45초 넘게 끊긴 세션은 다음 통화 권한 확인 때 자동 정산됩니다.
    - 결제 승인·웹훅은 멱등 처리하고, 환불하면 지급했던 이용권을 회수합니다. 잔액은 `usage_ledger` 원장으로 다시 계산합니다 (`recomputeUserBalanceTx`).
+   - 환불은 남은 이용분 비례입니다. 환불액은 결제 금액 × 남은 비율(시간·횟수 중 작은 쪽)이고 1원 미만은 버립니다. 미사용이면 전액, 통화 중이면 거절(`REFUND_BLOCKED_CALL_IN_PROGRESS`). 관리자만 `fullRefund`로 전액 환불할 수 있습니다.
+   - 토스 상점관리자에서 직접 취소한 결제는 웹훅(`payment.cancelled`)으로 받아 취소 비율만큼 이용권을 회수합니다 (`syncExternalCancelTx`).
+   - 토스 승인 전에 paymentKey를 payments 행(pending)으로 먼저 기록하고, 승인 응답을 놓친 주문은 구매 복원 때 `reconcilePendingPgOrders()`가 토스에 다시 조회해 맞춥니다.
+   - 한 사용자의 하루(KST) 결제 합계는 5만원 미만입니다 (`DAILY_PURCHASE_LIMIT_KRW`, 초과 시 `PRODUCT_DAILY_LIMIT_EXCEEDED`).
+   - 사업자 정보는 `BUSINESS_*` 환경변수로만 넣습니다. 정책·스토어 화면은 정적 페이지라 값을 바꾸면 다시 배포해야 합니다.
 
 7. **DB·보안 가드레일 (Database & Security)**
    - DB는 Next.js 서버 API 라우트에서만 접근합니다. 브라우저에서 Supabase로 직접 붙지 않으며, 전 테이블 RLS와 anon/authenticated 권한 회수로 Data API 경로를 막아 둡니다.
@@ -202,7 +211,8 @@ santa/
   - 통화·AI: `LIVEKIT_URL`(또는 `NEXT_PUBLIC_LIVEKIT_URL`), `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, `GOOGLE_API_KEY`(또는 `GEMINI_API_KEY`), `GEMINI_MODEL`
   - DB: `DATABASE_URL`(Transaction Pooler `:6543`), `DIRECT_URL`(마이그레이션용 `:5432`), `PG_POOL_MAX`, `PG_CONNECT_TIMEOUT_SEC`, `PGSSLMODE`, `SANTA_AUTO_MIGRATE`(운영은 `false`), `SANTA_LOCAL_TEST_PGLITE`, `SANTA_PGLITE_DIR`
   - 인증·체험: `SANTA_SESSION_SECRET`(32바이트 이상), `ADMIN_ACCESS_KEY`, `WELCOME_TRIAL_SECONDS`, `SUPABASE_URL`, `SUPABASE_ANON_KEY`(로그인용, `NEXT_PUBLIC_` 없이 서버 전용), `SUPABASE_SECRET_KEY`(운영 권장, `sb_secret_` 키가 있으면 anon 키 대신 쓰고 사용자 IP를 `sb-forwarded-for`로 전달), `REVIEW_LOGIN_EMAIL`·`REVIEW_LOGIN_PASSWORD`(PG 심사 기간에만)
-  - 결제: `DISABLE_MOCK_PAYMENT`, `MOCK_WEBHOOK_SECRET`, `PG_ENABLED`, `PG_CLIENT_KEY`(토스 `*_gck_`), `PG_SECRET_KEY`(토스 `*_gsk_`), `PG_API_BASE_URL`(기본 토스 API), `APPLE_IAP_*`, `GOOGLE_PLAY_*`
+  - 사업자 정보: `BUSINESS_NAME`, `BUSINESS_REPRESENTATIVE`, `BUSINESS_REGISTRATION_NUMBER`, `BUSINESS_ADDRESS`, `BUSINESS_MAIL_ORDER_REPORT`, `BUSINESS_PHONE`, `BUSINESS_EMAIL`, `BUSINESS_HOSTING_PROVIDER`, `BUSINESS_PRIVACY_OFFICER`, `BUSINESS_PRIVACY_OFFICER_EMAIL`, `BUSINESS_INFO_CHECK_URL`, `BUSINESS_SITE_URL` (값이 없는 줄은 화면에 표시하지 않음)
+  - 결제: `DISABLE_MOCK_PAYMENT`, `MOCK_WEBHOOK_SECRET`, `PG_ENABLED`, `PG_CLIENT_KEY`(토스 `*_gck_`), `PG_SECRET_KEY`(토스 `*_gsk_`), `PG_LIVE_ENABLED`(라이브 키를 쓰려면 `true` 필수), `PG_API_BASE_URL`(기본 토스 API), `APPLE_IAP_*`, `GOOGLE_PLAY_*`
 - 값이 `your_`로 시작하면 미설정으로 간주하고 폴백합니다.
 
 ## 5. 실행 (Run)

@@ -58,6 +58,7 @@
 - `PG_ENABLED=true`
 - `PG_CLIENT_KEY`: 결제창형 클라이언트 키 (`test_gck_…` / `live_gck_…`). 주문 생성 응답으로 브라우저에 전달되므로 `NEXT_PUBLIC_`을 붙이지 않는다.
 - `PG_SECRET_KEY`: 결제창형 시크릿 키 (`test_gsk_…` / `live_gsk_…`). 클라이언트 키와 같은 모드여야 활성화된다. `test_`면 주문이 테스트 주문(`is_test`)으로 기록된다.
+- `PG_LIVE_ENABLED`: 라이브 키(`live_gck`/`live_gsk`)는 이 값이 `true`일 때만 활성화된다. 테스트 키에는 필요 없다. 오픈 절차는 [PG_LAUNCH_GUIDE.md](./PG_LAUNCH_GUIDE.md) 참고.
 - `PG_API_BASE_URL`: 비우면 `https://api.tosspayments.com`
 - `PG_MERCHANT_ID`, `PG_WEBHOOK_SECRET`: 토스 연동에서는 쓰지 않는다. 웹훅은 서명 대신 결제 조회 API로 다시 확인한다 (`context-notes.md` 참고).
 
