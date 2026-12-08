@@ -19,6 +19,7 @@ import {
 import { NorthPoleBackdrop } from "@/components/NorthPoleBackdrop";
 import { ParentGateModal } from "@/components/ParentGateModal";
 import { useSantaSession } from "@/context/SantaSessionContext";
+import { SHOW_SUBSCRIPTIONS } from "@/lib/features";
 import { Order, PaymentProviderId, Product, UsageBalance } from "@/types/commerce";
 
 type CheckoutStage =
@@ -68,7 +69,14 @@ function CheckoutContent() {
       .then((r) => r.json())
       .then((data) => {
         const list = (data?.products || []) as Product[];
-        const found = list.find((p) => p.id === productId) || list[0] || null;
+        // 숨긴 구독 상품을 주소로 직접 열면 다른 상품으로 바꾸지 않고 '찾을 수 없음'으로 처리
+        const visible = SHOW_SUBSCRIPTIONS
+          ? list
+          : list.filter((p) => p.productType !== "subscription");
+        const hiddenRequested = list.some((p) => p.id === productId) && !visible.some((p) => p.id === productId);
+        const found = hiddenRequested
+          ? null
+          : visible.find((p) => p.id === productId) || visible[0] || null;
         setProduct(found);
         const provs = (data?.availableProviders || []) as ProviderOption[];
         setProviders(provs);
@@ -263,7 +271,7 @@ function CheckoutContent() {
                   </span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-[#C9C1B0]">결제 주기 / 갱신</span>
+                  <span className="text-[#C9C1B0]">{SHOW_SUBSCRIPTIONS ? "결제 주기 / 갱신" : "결제 방식"}</span>
                   <span className="font-semibold text-[#F7F2E7]">
                     {product.billingCycle === "monthly"
                       ? "매월 자동 갱신"
@@ -273,7 +281,7 @@ function CheckoutContent() {
                   </span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-[#C9C1B0]">해지 · 환불 조건</span>
+                  <span className="text-[#C9C1B0]">{SHOW_SUBSCRIPTIONS ? "해지 · 환불 조건" : "환불 조건"}</span>
                   <span className="font-medium text-[#F2DA9A] text-right max-w-[190px]">
                     {product.billingCycle !== "none"
                       ? "언제든 다음 결제일 전 해지 가능"

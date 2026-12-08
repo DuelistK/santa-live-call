@@ -43,6 +43,7 @@ import { ParentGateModal } from "@/components/ParentGateModal";
 import { HabitStampModal } from "@/components/HabitStampModal";
 import { SantaStoryIntro } from "@/components/SantaStoryIntro";
 import { BottomTabNav } from "@/components/BottomTabNav";
+import { SHOW_SUBSCRIPTIONS } from "@/lib/features";
 
 const STORY_SEEN_STORAGE_KEY = "santa_story_intro_seen_v1";
 
@@ -463,7 +464,7 @@ export default function HomePage() {
     } else if (target === "store") {
       router.push("/store");
     } else if (target === "subscription") {
-      router.push("/store?tab=subscription");
+      router.push(SHOW_SUBSCRIPTIONS ? "/store?tab=subscription" : "/store?tab=season_pass");
     } else if (target === "account") {
       router.push("/store/account");
     }
@@ -708,13 +709,17 @@ export default function HomePage() {
               <span>
                 {balance?.hasPremiumContent
                   ? "북극 패밀리 프리미엄 이용 중"
-                  : "보호자 전용 · 북극 패밀리 멤버십"}
+                  : SHOW_SUBSCRIPTIONS
+                  ? "보호자 전용 · 북극 패밀리 멤버십"
+                  : "보호자 전용 · 크리스마스 시즌 패스"}
               </span>
             </div>
             <p className="text-xs text-[#F7F2E7]/90 font-medium mt-1 leading-snug">
               {balance?.hasPremiumContent
                 ? "프리미엄 편지 테마와 시즌 혜택이 활성화되어 있어요"
-                : "정기 구독 · 크리스마스 시즌 패스 혜택 보기"}
+                : SHOW_SUBSCRIPTIONS
+                ? "정기 구독 · 크리스마스 시즌 패스 혜택 보기"
+                : "크리스마스 시즌 패스 혜택 보기"}
             </p>
           </div>
           <button
@@ -881,7 +886,7 @@ export default function HomePage() {
                   보호자 설정 메뉴
                 </h2>
                 <p className="text-[11px] text-[#C9C1B0]">
-                  결제·구독·아이 맞춤 설정은 보호자만 관리할 수 있어요
+                  {SHOW_SUBSCRIPTIONS ? "결제·구독·아이 맞춤 설정은" : "결제·아이 맞춤 설정은"} 보호자만 관리할 수 있어요
                 </p>
               </div>
               <button
@@ -921,7 +926,9 @@ export default function HomePage() {
               >
                 <span className="flex items-center gap-2.5 text-xs font-semibold text-[#EDD18B]">
                   <CreditCard className="w-4 h-4 text-[#DFBC68]" />
-                  <span>이용권 충전 · 정기 구독 · 시즌 패스 구매</span>
+                  <span>
+                    {SHOW_SUBSCRIPTIONS ? "이용권 충전 · 정기 구독 · 시즌 패스 구매" : "이용권 충전 · 시즌 패스 구매"}
+                  </span>
                 </span>
                 <ChevronRight className="w-4 h-4 text-[#DFBC68]" />
               </button>
@@ -936,7 +943,9 @@ export default function HomePage() {
               >
                 <span className="flex items-center gap-2.5 text-xs font-semibold text-[#F7F2E7]">
                   <Crown className="w-4 h-4 text-[#DFBC68]" />
-                  <span>보유 이용권 · 구독 관리 · 구매 내역 / 복원</span>
+                  <span>
+                    {SHOW_SUBSCRIPTIONS ? "보유 이용권 · 구독 관리 · 구매 내역 / 복원" : "보유 이용권 · 구매 내역 / 복원"}
+                  </span>
                 </span>
                 <ChevronRight className="w-4 h-4 text-[#C9C1B0]" />
               </button>

@@ -4,6 +4,7 @@
 import React, { useEffect, useState } from "react";
 import { Mail, Send, Sparkles, Crown, Lock } from "lucide-react";
 import { NorthPoleBackdrop } from "@/components/NorthPoleBackdrop";
+import { SHOW_SUBSCRIPTIONS } from "@/lib/features";
 import { BottomTabNav } from "@/components/BottomTabNav";
 import { useSantaSession } from "@/context/SantaSessionContext";
 import { SantaLetterRecord } from "@/types/commerce";
@@ -109,7 +110,9 @@ export default function LettersPage() {
                   onClick={() => {
                     if (locked) {
                       setFeedback(
-                        "황금/오로라 편지지는 보호자 구독 또는 시즌 패스 이용 시 열려요."
+                        SHOW_SUBSCRIPTIONS
+                          ? "황금/오로라 편지지는 보호자 구독 또는 시즌 패스 이용 시 열려요."
+                          : "황금/오로라 편지지는 시즌 패스 이용 시 열려요."
                       );
                       return;
                     }

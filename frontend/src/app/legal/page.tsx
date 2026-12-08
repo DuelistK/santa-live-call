@@ -5,6 +5,7 @@ import React, { Suspense, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ArrowLeft, ShieldCheck } from "lucide-react";
 import { NorthPoleBackdrop } from "@/components/NorthPoleBackdrop";
+import { SHOW_SUBSCRIPTIONS } from "@/lib/features";
 
 type LegalTab = "terms" | "privacy" | "refund";
 
@@ -41,7 +42,7 @@ function LegalContent() {
             [
               { id: "terms", label: "이용약관" },
               { id: "privacy", label: "개인정보" },
-              { id: "refund", label: "환불·해지" },
+              { id: "refund", label: SHOW_SUBSCRIPTIONS ? "환불·해지" : "환불" },
             ] as const
           ).map((item) => (
             <button
@@ -69,7 +70,9 @@ function LegalContent() {
                 본 서비스(Santa Live Call)는 보호자의 동의 및 감독하에 아동이 AI 산타 캐릭터와 실시간 음성·영상 통화, 편지, 산타 추적, 추억 기록 기능을 체험할 수 있도록 제공합니다.
               </p>
               <p>
-                모든 유료 이용권(일회성 이용권, 정기 구독, 시즌 패스) 구매 및 구독 관리는 보호자 확인 절차를 거쳐야 하며, 상품 가격 및 제공 시간은 서버에 게시된 최신 정책을 따릅니다.
+                {SHOW_SUBSCRIPTIONS
+                  ? "모든 유료 이용권(일회성 이용권, 정기 구독, 시즌 패스) 구매 및 구독 관리는 보호자 확인 절차를 거쳐야 하며, 상품 가격 및 제공 시간은 서버에 게시된 최신 정책을 따릅니다."
+                  : "모든 유료 이용권(일회성 이용권, 시즌 패스) 구매는 보호자 확인 절차를 거쳐야 하며, 상품 가격 및 제공 시간은 서버에 게시된 최신 정책을 따릅니다."}
               </p>
               <p>
                 영상통화 이용 시간은 실제 산타와 대화가 시작된 시점부터 서버 기준으로 측정되며, 네트워크 장애나 연결 실패로 대화가 시작되지 않은 경우에는 차감되지 않습니다.
@@ -98,18 +101,20 @@ function LegalContent() {
           {tab === "refund" && (
             <>
               <h1 className="font-story text-lg font-bold text-[#F7F2E7]">
-                환불 및 구독 해지 정책
+                {SHOW_SUBSCRIPTIONS ? "환불 및 구독 해지 정책" : "환불 정책"}
               </h1>
               <p>
                 <strong className="text-[#F7F2E7]">1. 일회성 이용권 및 시즌 패스:</strong>{" "}
                 결제일로부터 7일 이내 미사용 상태인 경우 전액 환불이 가능하며, 환불 승인 시 지급된 미사용 통화 시간 및 횟수는 즉시 회수됩니다.
               </p>
+              {SHOW_SUBSCRIPTIONS && (
               <p>
                 <strong className="text-[#F7F2E7]">2. 정기 구독 해지:</strong>{" "}
                 보호자는 다음 결제 예정일 이전 언제든지 구독 관리 화면(또는 iOS/Android 스토어 구독 관리)에서 자동 갱신을 해지할 수 있으며, 해지 후에도 현재 결제 기간 만료일까지 남은 혜택을 이용할 수 있습니다.
               </p>
+              )}
               <p>
-                <strong className="text-[#F7F2E7]">3. 연결 오류 보상:</strong>{" "}
+                <strong className="text-[#F7F2E7]">{SHOW_SUBSCRIPTIONS ? "3" : "2"}. 연결 오류 보상:</strong>{" "}
                 서버 또는 통신 오류로 산타와 실제 대화가 시작되지 않은 통화 세션은 자동으로 0초 정산되어 잔여 시간이 차감되지 않습니다.
               </p>
             </>

@@ -15,6 +15,7 @@ import {
   X,
 } from "lucide-react";
 import { NorthPoleBackdrop } from "@/components/NorthPoleBackdrop";
+import { SHOW_SUBSCRIPTIONS } from "@/lib/features";
 import { SubscriptionRecord, UserCommerceSummary } from "@/types/commerce";
 
 function formatDate(iso: string | null | undefined): string {
@@ -159,10 +160,12 @@ export default function StoreAccountPage() {
 
         <section className="space-y-1">
           <h1 className="font-story text-2xl font-bold text-[#F7F2E7]">
-            보유 이용권 · 구독 관리
+            {SHOW_SUBSCRIPTIONS ? "보유 이용권 · 구독 관리" : "보유 이용권 · 구매 내역"}
           </h1>
           <p className="text-xs text-[#C9C1B0]">
-            서버 원장 기준으로 남은 통화 시간, 구독 상태, 결제·환불 내역을 관리합니다.
+            {SHOW_SUBSCRIPTIONS
+              ? "서버 원장 기준으로 남은 통화 시간, 구독 상태, 결제·환불 내역을 관리합니다."
+              : "서버 원장 기준으로 남은 통화 시간과 결제·환불 내역을 관리합니다."}
           </p>
         </section>
 
@@ -255,7 +258,8 @@ export default function StoreAccountPage() {
               </button>
             </section>
 
-            {/* 2. 구독 관리 */}
+            {/* 2. 구독 관리 (SHOW_SUBSCRIPTIONS가 false면 숨김) */}
+            {SHOW_SUBSCRIPTIONS && (
             <section className="rounded-[22px] bg-[#121C30]/95 border border-[#F6E8C6]/10 p-4 space-y-3">
               <div className="flex items-center justify-between">
                 <h2 className="text-xs font-bold text-[#F7F2E7] flex items-center gap-1.5">
@@ -376,6 +380,7 @@ export default function StoreAccountPage() {
                 </div>
               )}
             </section>
+            )}
 
             {/* 3. 구매 내역 및 환불 */}
             <section className="rounded-[22px] bg-[#121C30]/95 border border-[#F6E8C6]/10 p-4 space-y-3">

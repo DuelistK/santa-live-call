@@ -116,6 +116,7 @@ santa/
         │   ├── db/index.ts                     # postgres.js(Supavisor, prepare:false) / 개발·테스트용 PGlite DB 계층, 트랜잭션·행 잠금 헬퍼
         │   ├── auth.ts                         # HMAC 서명 HttpOnly 세션 쿠키(santa_uid_session), 회원 계정 연결·결제 회원 확인, 관리자 인증, 로그 마스킹
         │   ├── supabaseAuth.ts                 # 서버 전용 Supabase Auth 클라이언트, 로그인 완료 처리
+        │   ├── features.ts                     # 화면 노출 스위치 (SHOW_SUBSCRIPTIONS=false: 정기 구독 상품·안내를 화면에서만 숨김)
         │   └── payments/
         │       ├── service.ts                  # 주문·결제 승인·웹훅·환불·구독·통화 권한/정산·관리자 기능 (커머스 로직 대부분)
         │       ├── policy.ts                   # 플랫폼·국가별 결제 정책, 운영 환경 Mock 결제 차단
@@ -168,6 +169,7 @@ santa/
    - **결제는 로그인한 회원만 합니다.** 구매한 시간을 기기가 아니라 계정에 보관하기 위해서입니다. 주문·결제 승인·환불·구매 복원·구독 해지 API는 비회원이면 401(`LOGIN_REQUIRED`)을 돌려줍니다 (`requireMember`).
    - 로그인은 Supabase Auth(이메일·구글·카카오)를 서버에서만 호출해 신원을 확인하고, `linkAuthIdentity()`로 `users.auth_user_id`에 연결합니다. 세션의 기준은 계속 HMAC 쿠키입니다. 처음 로그인하면 현재 비로그인 사용자를 그대로 회원으로 바꾸고, 다른 기기에서 기존 계정으로 로그인하면 그 계정으로 전환합니다 (그 기기의 비로그인 체험 시간은 버림). 설정 방법은 `docs/AUTH_SETUP_GUIDE.md`, 결정 이유는 `context-notes.md`를 참고하세요.
    - PG 심사용 예외 로그인: `REVIEW_LOGIN_EMAIL`·`REVIEW_LOGIN_PASSWORD`가 둘 다 있으면 그 이메일은 Supabase를 거치지 않고 서버가 직접 확인해 `review:<email>` 계정으로 연결합니다. 운영에서도 켜지므로 심사가 끝나면 환경변수를 지웁니다.
+   - 정기 구독(`subscription` 상품)은 지금 화면에서 숨겨 둡니다 (`lib/features.ts`의 `SHOW_SUBSCRIPTIONS`). 서버 API·DB 상품·관리자 콘솔은 그대로이며, 스위치를 `true`로 바꾸면 스토어 탭·비교 표·구독 관리·환불 정책 문구가 다시 보입니다.
    - 통화 시간은 서버가 잽니다. 프론트가 `call-sessions/[id]/event`로 `connected` → `conversation_started` → `heartbeat` → `end`(또는 `failed`)를 보내고, 남은 시간이 60초·30초일 때와 소진됐을 때 `warning`을 돌려줍니다.
    - 차감은 `conversation_started` 이후 시간만 합니다. 대화 시작 전에 끝나거나 연결에 실패하면 0초 차감입니다. 하트비트가 45초 넘게 끊긴 세션은 다음 통화 권한 확인 때 자동 정산됩니다.
    - 결제 승인·웹훅은 멱등 처리하고, 환불하면 지급했던 이용권을 회수합니다. 잔액은 `usage_ledger` 원장으로 다시 계산합니다 (`recomputeUserBalanceTx`).
