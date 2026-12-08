@@ -22,7 +22,7 @@ const notoSansKr = Noto_Sans_KR({
 });
 
 export const metadata: Metadata = {
-  title: "산타와 영상통화 | Santa Live Call",
+  title: "산타링(SantaRing) | 산타와 영상통화",
   description: "북극 산타할아버지와 실시간으로 연결되는 AI 음성·영상 통화",
 };
 

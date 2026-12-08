@@ -173,7 +173,7 @@ function LegalContent() {
 
               <Section title="제2조 (서비스 내용)">
                 <p>
-                  본 서비스(Santa Live Call)는 보호자의 동의 및 감독하에 아동이 AI 산타 캐릭터와 실시간 음성·영상 통화, 편지, 산타 추적, 추억 기록 기능을 체험할 수 있도록 제공합니다.
+                  본 서비스 산타링(SantaRing)은 보호자의 동의 및 감독하에 아동이 AI 산타 캐릭터와 실시간 음성·영상 통화, 편지, 산타 추적, 추억 기록 기능을 체험할 수 있도록 제공합니다.
                 </p>
                 <p>
                   <strong className="text-[#EDD18B]">산타는 AI 기술로 만든 가상 캐릭터입니다.</strong>{" "}
