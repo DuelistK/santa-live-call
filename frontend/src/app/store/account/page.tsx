@@ -32,6 +32,9 @@ export default function StoreAccountPage() {
     null
   );
   const [cancelReason, setCancelReason] = useState("당분간 이용 계획이 없어서");
+  const [authState, setAuthState] = useState<{ isMember: boolean; email: string | null } | null>(
+    null
+  );
 
   const loadSummary = useCallback(async () => {
     try {
@@ -39,10 +42,29 @@ export default function StoreAccountPage() {
       if (res.ok) {
         setSummary((await res.json()) as UserCommerceSummary);
       }
+      // 첫 방문자의 세션 쿠키가 두 번 만들어지지 않도록 이용권 조회 뒤에 로그인 상태를 확인
+      const authRes = await fetch("/api/auth/session");
+      if (authRes.ok) {
+        setAuthState(await authRes.json());
+      }
     } finally {
       setLoading(false);
     }
   }, []);
+
+  const handleLogout = async () => {
+    setBusyMsg("로그아웃 중...");
+    try {
+      await fetch("/api/auth/logout", { method: "POST" });
+      setSummary(null);
+      setAuthState(null);
+      setLoading(true);
+      await loadSummary();
+      showToast("로그아웃했어요.");
+    } finally {
+      setBusyMsg(null);
+    }
+  };
 
   useEffect(() => {
     loadSummary();
@@ -143,6 +165,37 @@ export default function StoreAccountPage() {
             서버 원장 기준으로 남은 통화 시간, 구독 상태, 결제·환불 내역을 관리합니다.
           </p>
         </section>
+
+        {authState && (
+          <section className="rounded-[20px] bg-[#121C30]/95 border border-[#F6E8C6]/10 px-4 py-3 flex items-center justify-between gap-3">
+            <p className="text-xs text-[#C9C1B0] min-w-0">
+              {authState.isMember ? (
+                <>
+                  <span className="block text-[10px] font-semibold text-[#DFBC68]">로그인 계정</span>
+                  <span className="block truncate text-[#F7F2E7]">{authState.email || "회원"}</span>
+                </>
+              ) : (
+                "로그인하지 않았어요. 구매하려면 보호자 로그인이 필요해요."
+              )}
+            </p>
+            {authState.isMember ? (
+              <button
+                type="button"
+                onClick={handleLogout}
+                className="shrink-0 px-3 py-1.5 rounded-full glass-pill text-[11px] font-semibold text-[#F7F2E7]/90 cursor-pointer"
+              >
+                로그아웃
+              </button>
+            ) : (
+              <Link
+                href="/login?next=%2Fstore%2Faccount"
+                className="shrink-0 px-3 py-1.5 rounded-full bg-[#DFBC68] text-[#0E1628] text-[11px] font-bold"
+              >
+                로그인
+              </Link>
+            )}
+          </section>
+        )}
 
         {toast && (
           <div className="rounded-2xl bg-[#DFBC68]/20 border border-[#DFBC68]/50 px-4 py-3 text-xs text-[#F7F2E7]">

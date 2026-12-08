@@ -51,6 +51,7 @@ function CheckoutContent() {
   const [agreedAutoRenew, setAgreedAutoRenew] = useState(false);
   const [guardianConfirmed, setGuardianConfirmed] = useState(false);
   const [showGate, setShowGate] = useState(false);
+  const [isMember, setIsMember] = useState<boolean | null>(null);
 
   const [stage, setStage] = useState<CheckoutStage>("review");
   const [resultOrder, setResultOrder] = useState<Order | null>(null);
@@ -62,6 +63,7 @@ function CheckoutContent() {
   }, [parentUnlocked]);
 
   useEffect(() => {
+    // 첫 방문자의 세션 쿠키가 두 번 만들어지지 않도록 상품 조회 뒤에 로그인 상태를 확인
     fetch("/api/commerce/products")
       .then((r) => r.json())
       .then((data) => {
@@ -78,6 +80,10 @@ function CheckoutContent() {
           setSelectedProvider(provs[0].id);
         }
       })
+      .then(() => fetch("/api/auth/session"))
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => setIsMember(Boolean(data?.isMember)))
+      .catch(() => setIsMember(false))
       .finally(() => setLoading(false));
   }, [productId]);
 
@@ -85,6 +91,7 @@ function CheckoutContent() {
   const needsAutoRenewConsent = product ? product.billingCycle !== "none" : false;
   const canSubmit =
     Boolean(product) &&
+    isMember === true &&
     Boolean(activeProviderObj?.configured) &&
     guardianConfirmed &&
     agreedTerms &&
@@ -316,6 +323,22 @@ function CheckoutContent() {
                 ))}
               </div>
             </section>
+
+            {/* 회원 로그인 확인 (구매한 시간을 계정에 보관하기 위해 결제는 회원만 가능) */}
+            {isMember === false && (
+              <section className="rounded-[20px] bg-[#121C30]/95 border border-[#DFBC68]/45 p-4 space-y-3">
+                <p className="text-xs font-semibold text-[#F7F2E7]">결제하려면 보호자 로그인이 필요해요</p>
+                <p className="text-[11px] leading-relaxed text-[#C9C1B0]">
+                  구매한 통화 시간은 로그인한 계정에 보관돼서, 기기를 바꿔도 그대로 쓸 수 있어요.
+                </p>
+                <Link
+                  href={`/login?next=${encodeURIComponent(`/store/checkout?productId=${product.id}`)}`}
+                  className="block w-full py-2.5 rounded-full bg-[#DFBC68] text-[#0E1628] text-xs font-bold text-center"
+                >
+                  로그인하고 결제하기
+                </Link>
+              </section>
+            )}
 
             {/* 보호자 확인 단계 */}
             <section className="rounded-[20px] bg-[#121C30]/95 border border-[#F6E8C6]/10 p-4 space-y-3">

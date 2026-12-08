@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import {
   attachSessionCookie,
   getOrCreateSessionUser,
+  requireMember,
   verifyAdminRequest,
 } from "@/lib/auth";
 import { DatabaseError } from "@/lib/db";
@@ -12,6 +13,10 @@ export async function POST(req: NextRequest) {
   try {
     const user = await getOrCreateSessionUser(req);
     const adminCheck = verifyAdminRequest(req);
+    if (!adminCheck.ok) {
+      const loginRequired = requireMember(user);
+      if (loginRequired) return loginRequired;
+    }
     const body = (await req.json()) as {
       orderId?: string;
       reason?: string;

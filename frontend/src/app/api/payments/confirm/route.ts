@@ -1,12 +1,14 @@
 // 서버 측 결제 검증 및 승인 API (PostgreSQL 행 잠금 + 멱등 지급)
 import { NextRequest, NextResponse } from "next/server";
-import { attachSessionCookie, getOrCreateSessionUser } from "@/lib/auth";
+import { attachSessionCookie, getOrCreateSessionUser, requireMember } from "@/lib/auth";
 import { DatabaseError } from "@/lib/db";
 import { confirmOrderPayment } from "@/lib/payments/service";
 
 export async function POST(req: NextRequest) {
   try {
     const user = await getOrCreateSessionUser(req);
+    const loginRequired = requireMember(user);
+    if (loginRequired) return loginRequired;
     const body = (await req.json()) as {
       orderId?: string;
       providerTxId?: string;

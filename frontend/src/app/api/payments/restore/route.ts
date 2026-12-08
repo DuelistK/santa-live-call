@@ -1,12 +1,14 @@
 // 구매 복원 및 결제 내역·이용권 잔액 동기화 API (PostgreSQL 비동기)
 import { NextRequest, NextResponse } from "next/server";
-import { attachSessionCookie, getOrCreateSessionUser } from "@/lib/auth";
+import { attachSessionCookie, getOrCreateSessionUser, requireMember } from "@/lib/auth";
 import { DatabaseError } from "@/lib/db";
 import { restoreAndSyncUserPurchases } from "@/lib/payments/service";
 
 export async function POST(req: NextRequest) {
   try {
     const user = await getOrCreateSessionUser(req);
+    const loginRequired = requireMember(user);
+    if (loginRequired) return loginRequired;
     const result = await restoreAndSyncUserPurchases(user.id, user.platform);
     return attachSessionCookie(NextResponse.json(result), user);
   } catch (err) {

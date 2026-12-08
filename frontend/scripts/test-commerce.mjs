@@ -27,6 +27,18 @@ async function api(path, opts = {}) {
   return { status: res.status, ok: res.ok, json };
 }
 
+// 비운영 전용 테스트 로그인으로 기존 사용자를 회원 계정과 연결 (결제 API는 회원만 허용)
+async function loginAsMember(userId, authUserId = `auth_${userId}`) {
+  await api("/api/commerce/me", { userId });
+  const r = await api("/api/auth/test-login", {
+    method: "POST",
+    userId,
+    body: { authUserId, email: `${userId}@example.test` },
+  });
+  assert.equal(r.status, 200);
+  return r.json;
+}
+
 async function run() {
   const results = [];
   const check = async (name, fn) => {
@@ -57,6 +69,61 @@ async function run() {
     assert.ok(products.some((p) => p.productType === "one_time_split"));
     assert.ok(products.some((p) => p.productType === "subscription"));
     assert.ok(products.some((p) => p.productType === "season_pass"));
+  });
+
+  // 1-b. 회원 로그인 · 계정 연결 · 비회원 결제 차단
+  await check("1-b. 비회원 결제 차단(401) · 계정 연결 · 다른 기기 로그인 시 계정 전환", async () => {
+    const stamp = Date.now();
+    const anonA = `usr_anonA_${stamp}`;
+    const anonB = `usr_anonB_${stamp}`;
+    await api("/api/commerce/me", { userId: anonA });
+
+    const before = await api("/api/auth/session", { userId: anonA });
+    assert.equal(before.json.isMember, false);
+
+    const blocked = await api("/api/payments/orders", {
+      method: "POST",
+      userId: anonA,
+      body: { productId: "prod_time_5m", provider: "mock", guardianVerified: true },
+    });
+    assert.equal(blocked.status, 401);
+    assert.equal(blocked.json.code, "LOGIN_REQUIRED");
+
+    // 첫 로그인: 현재 비로그인 사용자를 그대로 회원으로 연결 (체험 잔액 유지)
+    const balBefore = (await api("/api/commerce/me", { userId: anonA })).json.balance.availableSeconds;
+    const first = await loginAsMember(anonA, `auth_shared_${stamp}`);
+    assert.equal(first.outcome, "linked_current");
+    assert.equal(first.userId, anonA);
+    const after = await api("/api/auth/session", { userId: anonA });
+    assert.equal(after.json.isMember, true);
+    assert.equal(after.json.email, `${anonA}@example.test`.toLowerCase());
+    assert.equal(
+      (await api("/api/commerce/me", { userId: anonA })).json.balance.availableSeconds,
+      balBefore
+    );
+
+    // 다른 기기에서 같은 계정으로 로그인: 기존 회원으로 전환
+    await api("/api/commerce/me", { userId: anonB });
+    const second = await api("/api/auth/test-login", {
+      method: "POST",
+      userId: anonB,
+      body: { authUserId: `auth_shared_${stamp}` },
+    });
+    assert.equal(second.json.outcome, "existing");
+    assert.equal(second.json.userId, anonA);
+
+    // 이미 회원인 상태에서 다른 계정으로 로그인: 새 회원 생성
+    const third = await api("/api/auth/test-login", {
+      method: "POST",
+      userId: anonA,
+      body: { authUserId: `auth_other_${stamp}` },
+    });
+    assert.equal(third.json.outcome, "created");
+    assert.notEqual(third.json.userId, anonA);
+
+    // 이후 회귀 테스트에서 결제 API를 쓰는 사용자들을 회원으로 연결
+    await loginAsMember(TEST_USER);
+    await loginAsMember(OTHER_USER);
   });
 
   // 2. 보호자 미확인 주문 차단
@@ -255,6 +322,7 @@ async function run() {
     const callUser = `usr_call_${Date.now()}`;
     const initBal = (await api("/api/commerce/me", { userId: callUser })).json.balance
       .availableSeconds;
+    await loginAsMember(callUser);
 
     // 8-a. 연결 실패 -> 0초 차감
     const connFail = await api("/api/connection-details", {

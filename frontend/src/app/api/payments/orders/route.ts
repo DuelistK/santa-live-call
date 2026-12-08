@@ -1,6 +1,6 @@
 // 주문 생성 API (상품 가격·혜택은 클라이언트 입력을 무시하고 PostgreSQL 서버 DB에서만 검증·계산)
 import { NextRequest, NextResponse } from "next/server";
-import { attachSessionCookie, getOrCreateSessionUser } from "@/lib/auth";
+import { attachSessionCookie, getOrCreateSessionUser, requireMember } from "@/lib/auth";
 import { DatabaseError } from "@/lib/db";
 import { createOrder } from "@/lib/payments/service";
 import { PaymentProviderId } from "@/types/commerce";
@@ -8,6 +8,8 @@ import { PaymentProviderId } from "@/types/commerce";
 export async function POST(req: NextRequest) {
   try {
     const user = await getOrCreateSessionUser(req);
+    const loginRequired = requireMember(user);
+    if (loginRequired) return loginRequired;
     const body = (await req.json()) as {
       productId?: string;
       provider?: PaymentProviderId;
