@@ -39,6 +39,56 @@ interface GlobalDbState {
   pgliteLock?: Promise<void>;
   migrationsPromise?: Promise<void>;
   migratedTargetKey?: string;
+  /** 진행 중인 PostgreSQL 쿼리·트랜잭션 수 (유휴 연결 재생성 판단용) */
+  pgInFlight?: number;
+  /** 마지막으로 PostgreSQL을 쓴 시각 (ms) */
+  pgLastUsedAt?: number;
+}
+
+/**
+ * 서버리스(Vercel) 인스턴스는 요청 사이에 일시정지될 수 있다. 그동안 DB 소켓이 조용히 끊기면
+ * 다음 쿼리가 응답 없이 영원히 기다리고, 연결이 1개뿐이라 그 인스턴스의 모든 요청이 멈춘다.
+ * 그래서 오래 쉰 연결은 쓰기 전에 새로 만들고, 응답이 없으면 시간 제한으로 끊는다.
+ */
+const PG_IDLE_RECYCLE_MS = Math.max(1000, parseInt(process.env.PG_IDLE_RECYCLE_MS || "15000", 10) || 15000);
+const PG_QUERY_TIMEOUT_MS = Math.max(1000, parseInt(process.env.PG_QUERY_TIMEOUT_MS || "10000", 10) || 10000);
+const PG_TX_TIMEOUT_MS = Math.max(PG_QUERY_TIMEOUT_MS, parseInt(process.env.PG_TX_TIMEOUT_MS || "20000", 10) || 20000);
+
+/** 현재 연결 풀을 버린다. 대기 중인 쿼리는 소켓이 닫히며 실패하고, 다음 요청이 새 풀을 만든다 */
+function discardPgPool(state: GlobalDbState) {
+  const old = state.pgSql;
+  state.pgSql = undefined;
+  state.pgInFlight = 0;
+  if (old) void old.end({ timeout: 0 }).catch(() => {});
+}
+
+/** PostgreSQL 작업을 시간 제한과 함께 실행한다. 시간을 넘기면 풀을 버리고 503용 연결 오류를 던진다 */
+async function trackPg<T>(work: () => Promise<T>, timeoutMs: number): Promise<T> {
+  const state = getState();
+  const pool = state.pgSql;
+  state.pgInFlight = (state.pgInFlight || 0) + 1;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      work(),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          if (state.pgSql === pool) discardPgPool(state);
+          reject(
+            new DatabaseError(
+              "데이터베이스 응답이 늦어 연결을 다시 만듭니다. 잠시 후 다시 시도해 주세요.",
+              "DB_TIMEOUT",
+              true
+            )
+          );
+        }, timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+    if (state.pgSql === pool) state.pgInFlight = Math.max(0, (state.pgInFlight || 1) - 1);
+    state.pgLastUsedAt = Date.now();
+  }
 }
 
 const globalForDb = globalThis as unknown as {
@@ -180,11 +230,13 @@ function loadPostgresMigrationFiles(): Array<{ version: string; sql: string }> {
   }));
 }
 
-function wrapPostgresSql(sqlClient: Sql): DbClient {
+function wrapPostgresSql(sqlClient: Sql, trackTimeout = false): DbClient {
+  const run = <T>(work: () => Promise<T>) =>
+    trackTimeout ? trackPg(work, PG_QUERY_TIMEOUT_MS) : work();
   return {
     async query<T = Record<string, unknown>>(sqlText: string, params: unknown[] = []): Promise<T[]> {
       try {
-        const rows = await sqlClient.unsafe(sqlText, params as never[]);
+        const rows = await run(() => sqlClient.unsafe(sqlText, params as never[]));
         return Array.from(rows) as unknown as T[];
       } catch (err) {
         throw wrapDbError(err);
@@ -199,7 +251,7 @@ function wrapPostgresSql(sqlClient: Sql): DbClient {
     },
     async execute(sqlText: string, params: unknown[] = []): Promise<{ rowCount: number }> {
       try {
-        const res = await sqlClient.unsafe(sqlText, params as never[]);
+        const res = await run(() => sqlClient.unsafe(sqlText, params as never[]));
         return { rowCount: typeof res.count === "number" ? res.count : res.length };
       } catch (err) {
         throw wrapDbError(err);
@@ -242,14 +294,21 @@ async function ensureBackendInitialized(): Promise<GlobalDbState> {
   const dbUrl = getConfiguredDatabaseUrl();
 
   if (dbUrl) {
+    const idleMs = Date.now() - (state.pgLastUsedAt || 0);
+    if (state.pgSql && state.migratedTargetKey === dbUrl && !state.pgInFlight && idleMs > PG_IDLE_RECYCLE_MS) {
+      discardPgPool(state);
+    }
     if (!state.pgSql || state.migratedTargetKey !== dbUrl) {
       if (state.pgSql) {
         await state.pgSql.end({ timeout: 2 }).catch(() => {});
       }
       state.driver = "supabase_postgres";
       state.pgSql = postgres(dbUrl, createPgOptions(dbUrl, false));
-      state.migrationsPromise = undefined;
+      // 유휴 연결 재생성일 때는 같은 DB이므로 마이그레이션 확인을 다시 하지 않는다
+      if (state.migratedTargetKey !== dbUrl) state.migrationsPromise = undefined;
       state.migratedTargetKey = dbUrl;
+      state.pgInFlight = 0;
+      state.pgLastUsedAt = Date.now();
     }
 
     if (process.env.SANTA_AUTO_MIGRATE !== "false") {
@@ -357,7 +416,7 @@ async function applyPgliteMigrations(pglite: any): Promise<void> {
 export async function getDb(): Promise<DbClient> {
   const state = await ensureBackendInitialized();
   if (state.driver === "supabase_postgres" && state.pgSql) {
-    return wrapPostgresSql(state.pgSql);
+    return wrapPostgresSql(state.pgSql, true);
   }
   return wrapPgliteClient(state.pglite);
 }
@@ -373,11 +432,16 @@ export async function runInTransaction<T>(
   const state = await ensureBackendInitialized();
 
   if (state.driver === "supabase_postgres" && state.pgSql) {
+    const pool = state.pgSql;
     try {
-      return (await state.pgSql.begin(async (txSql) => {
-        const txClient = wrapPostgresSql(txSql as unknown as Sql);
-        return await fn(txClient);
-      })) as T;
+      return (await trackPg(
+        () =>
+          pool.begin(async (txSql) => {
+            const txClient = wrapPostgresSql(txSql as unknown as Sql);
+            return await fn(txClient);
+          }),
+        PG_TX_TIMEOUT_MS
+      )) as T;
     } catch (err) {
       if (err instanceof DatabaseError) throw err;
       // 비즈니스 도메인 에러는 그대로 전파, 드라이버 에러만 정제
