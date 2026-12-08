@@ -2,6 +2,7 @@
 
 실시간 WebRTC(`LiveKit`) 및 AI 아바타 파이프라인 기반의 **AI 산타할아버지 실시간 영상 통화 앱 (Santa Live Call MVP)** 프로젝트 지침서입니다.
 서비스 기획·원가·BM은 [NOTION_SANTA_PLAN_AND_BM.md](./NOTION_SANTA_PLAN_AND_BM.md)를 참고하세요.
+DB 전환 기록은 [IMPLEMENTATION_PLAN.md](./IMPLEMENTATION_PLAN.md), 상용 출시 점검표는 [PRODUCTION_READINESS.md](./PRODUCTION_READINESS.md), 결제·Supabase 연동 방법은 `docs/`를 참고하세요.
 
 ---
 
@@ -13,17 +14,21 @@
        │ + 이전 통화 기억(previousMemory: 통화 횟수, 지난 약속/선물, 칭찬 도장 수)
        ▼
 [Next.js API Route (/api/connection-details)]
+       │ HMAC 세션 쿠키로 사용자 식별 → authorizeCallSession()
+       │   (잔여 통화 시간 10초 미만이면 402, 진행 중 통화가 있으면 409, 통과 시 call_sessions 행 생성)
        │ LiveKit AccessToken 발급 (Participant Metadata JSON + Attributes)
        │ LiveKit 키 미설정 시 demoMode 응답 → 프론트 단독 데모 대화로 동작
        ▼
 [LiveKit Cloud Room] ◄──── WebRTC (Video/Audio/DataChannel) ────► [프론트엔드 (/call)]
+       │                                                                │ 통화 중 하트비트·시간 정산 (/api/call-sessions/[id]/event)
        │                                                                │ 통화 종료 시 리포트 저장
        ▼                                                                ▼
 [Python LiveKit Agent (backend/agent.py)]                     [산타의 비밀 리포트 (/report)]
   ├─ VAD: Silero (prewarm 프로세스에서 미리 로드)               - 감지된 희망 선물 + 쿠팡 검색 링크
   ├─ STT: Deepgram nova-2 (ko, 아이 이름·선물 키워드 부스팅)     - 대화 요약, 약속, 산타 코멘트, 대화록
-  ├─ LLM: Google Gemini (기본 gemini-3.5-flash-lite)             - 하이라이트 녹화 영상 다운로드
-  ├─ TTS: ElevenLabs (기본 eleven_v3_conversational)
+  ├─ LLM: LLM_PROVIDER (deepseek | openai | gemini)              - 하이라이트 녹화 영상 다운로드
+  │       키가 없으면 Gemini(기본 gemini-3.5-flash-lite)로 폴백
+  ├─ TTS: ElevenLabs (기본 eleven_v4_turbo)
   └─ AvatarFactory (노트의 avatarProvider > AVATAR_PROVIDER 환경변수)
        ├─ anam (기본) / simli / hybrid / loop   ← 프론트 UI에서 선택 가능
        └─ lemonslice / heygen(LiveAvatar)       ← 백엔드에서만 지원 (UI 미노출)
@@ -38,6 +43,11 @@ santa/
 ├── AGENTS.md                       # 프로젝트 아키텍처 및 에이전트 개발 지침
 ├── CLAUDE.md                       # @AGENTS.md 참조 파일
 ├── NOTION_SANTA_PLAN_AND_BM.md     # 서비스 기획서, 원가 분석, BM 문서
+├── IMPLEMENTATION_PLAN.md          # SQLite → Supabase PostgreSQL 전환 계획 및 진행 기록
+├── PRODUCTION_READINESS.md         # 상용 출시 점검표 (완료 항목, 남은 P0~P2 작업)
+├── docs/
+│   ├── PAYMENT_INTEGRATION_GUIDE.md  # PG / Apple IAP / Google Play 결제 연동 가이드
+│   └── SUPABASE_INTEGRATION_GUIDE.md # Supabase 연결·마이그레이션·RLS 운영 가이드
 ├── .agents/skills/                 # 설치된 UI 스킬 (impeccable, ui-ux-pro-max)
 ├── backend/                        # Python 3.11+ LiveKit Agent 서버 (단일 파일)
 │   ├── agent.py                    # 산타 에이전트, 프롬프트 생성기, 아바타 팩토리, 통화 수명 관리
@@ -46,6 +56,18 @@ santa/
 │   └── combined_cacert.pem         # (자동 생성, 미추적) Windows 루트 인증서 + certifi 번들
 └── frontend/                       # Next.js 15 (App Router) + React 19 + TypeScript + Tailwind CSS 3
     ├── .env.local.example
+    ├── db/migrations/
+    │   ├── 001_commerce_schema.sql     # 이전 SQLite 스키마 (SQLite → PostgreSQL 이전 검증용으로만 사용)
+    │   └── postgres/
+    │       ├── 001_postgres_commerce_schema.sql  # 15개 테이블, CHECK(>=0)·UNIQUE 제약
+    │       ├── 002_supabase_rls_security.sql     # 전 테이블 RLS + anon/authenticated 권한 회수
+    │       └── 003_seed_default_products.sql     # 기본 상품 6종 시드
+    ├── scripts/                        # `node`로 직접 실행 (package.json scripts에 미등록)
+    │   ├── migrate-postgres.mjs              # 마이그레이션 적용 (DIRECT_URL, IPv4 환경은 Session Pooler 폴백)
+    │   ├── migrate-sqlite-to-postgres.mjs    # 기존 SQLite 데이터 → PostgreSQL 이전 + 체크섬 검증
+    │   ├── cleanup-test-data.mjs             # 합성 테스트 데이터 정리 (시드 상품은 보존)
+    │   ├── test-commerce.mjs                 # 결제·이용권·구독·통화 차감·동시성·격리 회귀 테스트 (실행 중인 서버 필요)
+    │   └── test-postgres-advanced.mjs        # DB 연결 실패·롤백·CHECK·RLS·SQLite 이전 심화 테스트
     ├── public/
     │   ├── audio/                  # 캐럴 BGM, 산타 음성 튜닝 전/후 샘플
     │   ├── images/                 # 산타 스테이지·포트레이트·리포트 엠블럼·스토리 일러스트
@@ -57,24 +79,52 @@ santa/
         │   ├── setup/page.tsx                  # `/?setup=1`로 리다이렉트만 수행 (입력 UI는 홈 시트에 있음)
         │   ├── call/page.tsx                   # 발신 대기(또는 ?incoming=초 예약 수신 전화) + 통화 + PIP + 모션 루프 + 마법 효과 + 하이라이트 녹화
         │   ├── report/page.tsx                 # 통화 종료 후 비밀 리포트 화면
+        │   ├── letters/page.tsx                # 하단 탭 2: 산타 편지 작성·답장·보관함 (프리미엄 편지지 권한 연동)
+        │   ├── tracker/page.tsx                # 하단 탭 3: 산타 썰매 추적 레이더·이브 준비 체크리스트
+        │   ├── memories/page.tsx               # 하단 탭 4: 통화 기록·리포트·하이라이트 영상·편지·착한 어린이 임명장
+        │   ├── store/                          # 보호자용 스토어
+        │   │   ├── page.tsx                    # 이용권·정기 구독·시즌 패스 상품 목록
+        │   │   ├── checkout/page.tsx           # 주문 생성 → 결제 승인
+        │   │   └── account/page.tsx            # 잔여 시간·구매 내역·환불·구독 해지·구매 복원
+        │   ├── admin/page.tsx                  # 관리자 콘솔 (상품·가격, 이용권, 결제·환불, 통화 원가, 감사 로그)
+        │   ├── legal/page.tsx                  # 이용약관·개인정보처리방침·환불 정책
         │   └── api/
-        │       ├── connection-details/route.ts # LiveKit Token & 메타데이터 발급
+        │       ├── connection-details/route.ts # 통화 권한 확인(authorizeCallSession) 후 LiveKit Token & 메타데이터 발급
+        │       ├── call-sessions/[id]/event/   # connected / conversation_started / heartbeat / failed / end 이벤트로 통화 시간 정산
+        │       ├── commerce/{me,products}/     # 내 잔여 시간·권한·구매 요약, 판매 상품 목록
+        │       ├── payments/                   # orders, confirm, refund, restore, subscriptions/[id], webhook/[provider]
+        │       ├── letters/route.ts            # 산타 편지 저장·조회 (사용자·아이 프로필별 격리)
+        │       ├── advent/route.ts             # 어드벤트 캘린더(12/1~12/25) 수령 기록
+        │       ├── admin/{auth,overview,products}/ # 관리자 인증(ADMIN_ACCESS_KEY)·현황·상품 관리
+        │       ├── health/db/route.ts          # DB 연결 헬스체크
         │       ├── report-summary/route.ts     # 대화록 → Gemini 구조화 요약 (현재 호출하는 곳 없음)
         │       └── vision-comment/route.ts     # 카메라 스냅샷 → 산타 칭찬 멘트 (현재 호출하는 곳 없음)
         ├── components/
+        │   ├── BottomTabNav.tsx                # 하단 4탭 내비게이션: 홈 · 산타 편지 · 산타 추적 · 추억
         │   ├── SantaStoryIntro.tsx             # 첫 진입 3막 동화 온보딩 + 노트 입력 위저드
         │   ├── ParentGateModal.tsx             # 부모 확인 게이트 (sessionStorage로 잠금 해제 유지)
         │   ├── HabitStampModal.tsx             # 칭찬 별 도장판 (5개 목표)
         │   └── NorthPoleBackdrop.tsx           # 북극 배경 연출
         ├── context/
         │   └── SantaSessionContext.tsx         # 다자녀 프로필, 노트, 도장, 통화 기록(최근 10개), 녹화 URL
+        ├── lib/
+        │   ├── db/index.ts                     # postgres.js(Supavisor, prepare:false) / 개발·테스트용 PGlite DB 계층, 트랜잭션·행 잠금 헬퍼
+        │   ├── auth.ts                         # HMAC 서명 HttpOnly 세션 쿠키(santa_uid_session), 관리자 인증, 로그 마스킹
+        │   └── payments/
+        │       ├── service.ts                  # 주문·결제 승인·웹훅·환불·구독·통화 권한/정산·관리자 기능 (커머스 로직 대부분)
+        │       ├── policy.ts                   # 플랫폼·국가별 결제 정책, 운영 환경 Mock 결제 차단
+        │       ├── types.ts                    # 결제 프로바이더 인터페이스
+        │       └── providers/                  # mock(구현됨), pg / appleIap / googlePlay(미구현 스텁)
         ├── types/
-        │   └── santa.ts                        # SecretSantaNote, SantaAvatarMode, SantaReportData 등
+        │   ├── santa.ts                        # SecretSantaNote, SantaAvatarMode, SantaReportData 등
+        │   └── commerce.ts                     # 상품·결제·구독·권한·사용량 원장·통화 세션·감사 로그 타입
         └── utils/
-            └── certificateGenerator.ts         # 착한 어린이 인증서 이미지 생성 (현재 import하는 곳 없음)
+            └── certificateGenerator.ts         # 착한 어린이 임명장 이미지 생성 (memories 화면에서 사용)
 ```
 
-상태는 서버 DB 없이 브라우저 `localStorage`(프로필·리포트)와 `sessionStorage`(부모 게이트)에만 저장됩니다.
+상태 저장 위치는 두 갈래입니다.
+- **브라우저:** `localStorage`(아이 프로필·노트·도장·통화 리포트)와 `sessionStorage`(부모 게이트).
+- **Supabase PostgreSQL (서버 API 경유만):** 사용자, 상품, 주문·결제·환불, 구독, 권한, 통화 시간 잔액·원장, 통화 세션, 산타 편지, 어드벤트 수령, 관리자 감사 로그 (`001_postgres_commerce_schema.sql`의 15개 테이블).
 
 ---
 
@@ -105,7 +155,20 @@ santa/
 5. **통화 수명 관리 (Call Lifecycle)**
    - 스피커폰 메아리 차단: 최근 14초간 산타 발화와 2글자 단위로 62% 이상 겹치는 아이 STT는 무시합니다 (`is_self_echo`).
    - 작별 인사 감지: 아이가 작별 키워드를 말하면 산타가 마무리 인사를 하고, 그 발화가 끝나면 1.4초 뒤 `santa-end-call`을 보냅니다. 응답이 없으면 15초 뒤 강제로 끊습니다.
-   - 아이가 한 번도 말하지 않은 채 18초가 지나면 1회 긴장을 풀어주는 말을 건넵니다. 통화 2분 이후 45초 이상 아무 말이 없으면 썰매 종 효과와 함께 작별 인사로 마무리합니다. 대화가 이어지는 동안에는 시간 제한이 없습니다.
+   - 아이가 한 번도 말하지 않은 채 18초가 지나면 1회 긴장을 풀어주는 말을 건넵니다. 통화 2분 이후 45초 이상 아무 말이 없으면 썰매 종 효과와 함께 작별 인사로 마무리합니다. 대화 자체에는 시간 제한이 없고, 길이는 잔여 통화 시간(6번)으로만 제한됩니다.
+
+6. **커머스·통화 과금 (Commerce & Call Metering)**
+   - 새 사용자는 첫 요청 때 세션 쿠키와 함께 생성되고 환영 체험 시간(`WELCOME_TRIAL_SECONDS`, 기본 180초)을 받습니다. 별도 회원가입이나 Supabase Auth는 쓰지 않습니다.
+   - 통화 시간은 서버가 잽니다. 프론트가 `call-sessions/[id]/event`로 `connected` → `conversation_started` → `heartbeat` → `end`(또는 `failed`)를 보내고, 남은 시간이 60초·30초일 때와 소진됐을 때 `warning`을 돌려줍니다.
+   - 차감은 `conversation_started` 이후 시간만 합니다. 대화 시작 전에 끝나거나 연결에 실패하면 0초 차감입니다. 하트비트가 45초 넘게 끊긴 세션은 다음 통화 권한 확인 때 자동 정산됩니다.
+   - 결제 승인·웹훅은 멱등 처리하고, 환불하면 지급했던 이용권을 회수합니다. 잔액은 `usage_ledger` 원장으로 다시 계산합니다 (`recomputeUserBalanceTx`).
+
+7. **DB·보안 가드레일 (Database & Security)**
+   - DB는 Next.js 서버 API 라우트에서만 접근합니다. 브라우저에서 Supabase로 직접 붙지 않으며, 전 테이블 RLS와 anon/authenticated 권한 회수로 Data API 경로를 막아 둡니다.
+   - 모든 API는 세션의 `user.id` 소유권과 `child_profile_id` 범위를 확인합니다. 다른 사용자 리소스는 404로 응답합니다.
+   - 잔액·주문·구독·통화 세션을 바꾸는 로직은 `runInTransaction()` 안에서 `lockUserForUpdate()` 등 `SELECT ... FOR UPDATE` 행 잠금으로 직렬화합니다 (서버리스 멀티 인스턴스 대비).
+   - `NODE_ENV=production`에서 `DATABASE_URL`이 없으면 503(`DATABASE_URL_REQUIRED_IN_PRODUCTION`)으로 막고, 운영 환경에서는 Mock 결제·테스트 웹훅을 차단합니다. 로그에는 카드번호·비밀키·DB URL을 마스킹해서 남깁니다 (`sanitizeForStorageOrLog`).
+   - 스키마를 바꿀 때는 `db/migrations/postgres/`에 새 번호의 마이그레이션 파일을 추가합니다. 기존 파일은 이미 원격 DB에 적용됐으므로 수정하지 않습니다.
 
 ### DataChannel 토픽
 
@@ -123,8 +186,12 @@ santa/
 
 ## 4. 환경변수 (Environment Variables)
 
-- **Backend (`backend/.env`):** `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET` (livekit-agents 기본), `DEEPGRAM_API_KEY`, `GOOGLE_API_KEY`, `GEMINI_MODEL`, `ELEVENLABS_API_KEY`(또는 `ELEVEN_API_KEY`), `ELEVENLABS_VOICE_ID`, `ELEVENLABS_MODEL`, `AVATAR_PROVIDER`, `ANAM_API_KEY`, `ANAM_AVATAR_ID`, `SIMLI_API_KEY`, `SIMLI_FACE_ID`, `LEMONSLICE_API_KEY`, `LEMONSLICE_AVATAR_ID`, `LEMONSLICE_AGENT_IMAGE_URL`, `LIVEAVATAR_API_KEY`(또는 `HEYGEN_API_KEY`), `LIVEAVATAR_AVATAR_ID`
-- **Frontend (`frontend/.env.local`):** `LIVEKIT_URL`(또는 `NEXT_PUBLIC_LIVEKIT_URL`), `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, `GOOGLE_API_KEY`(또는 `GEMINI_API_KEY`), `GEMINI_MODEL`
+- **Backend (`backend/.env`):** `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET` (livekit-agents 기본), `DEEPGRAM_API_KEY`, `LLM_PROVIDER`(`deepseek` | `openai` | `gemini`), `DEEPSEEK_API_KEY`, `DEEPSEEK_MODEL`, `DEEPSEEK_BASE_URL`, `OPENAI_API_KEY`, `OPENAI_MODEL`, `GOOGLE_API_KEY`, `GEMINI_MODEL`, `ELEVENLABS_API_KEY`(또는 `ELEVEN_API_KEY`), `ELEVENLABS_VOICE_ID`, `ELEVENLABS_MODEL`, `AVATAR_PROVIDER`, `ANAM_API_KEY`, `ANAM_AVATAR_ID`, `SIMLI_API_KEY`, `SIMLI_FACE_ID`, `LEMONSLICE_API_KEY`, `LEMONSLICE_AVATAR_ID`, `LEMONSLICE_AGENT_IMAGE_URL`, `LIVEAVATAR_API_KEY`(또는 `HEYGEN_API_KEY`), `LIVEAVATAR_AVATAR_ID`
+- **Frontend (`frontend/.env.local`):**
+  - 통화·AI: `LIVEKIT_URL`(또는 `NEXT_PUBLIC_LIVEKIT_URL`), `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, `GOOGLE_API_KEY`(또는 `GEMINI_API_KEY`), `GEMINI_MODEL`
+  - DB: `DATABASE_URL`(Transaction Pooler `:6543`), `DIRECT_URL`(마이그레이션용 `:5432`), `PG_POOL_MAX`, `PG_CONNECT_TIMEOUT_SEC`, `PGSSLMODE`, `SANTA_AUTO_MIGRATE`(운영은 `false`), `SANTA_LOCAL_TEST_PGLITE`, `SANTA_PGLITE_DIR`
+  - 인증·체험: `SANTA_SESSION_SECRET`(32바이트 이상), `ADMIN_ACCESS_KEY`, `WELCOME_TRIAL_SECONDS`
+  - 결제: `DISABLE_MOCK_PAYMENT`, `MOCK_WEBHOOK_SECRET`, `PG_ENABLED`, `PG_API_BASE_URL`, `PG_MERCHANT_ID`, `PG_SECRET_KEY`, `PG_WEBHOOK_SECRET`, `APPLE_IAP_*`, `GOOGLE_PLAY_*`
 - 값이 `your_`로 시작하면 미설정으로 간주하고 폴백합니다.
 
 ## 5. 실행 (Run)
@@ -138,7 +205,8 @@ cd frontend && npm run dev
 ```
 
 - `agent.py`는 import 시점에 Windows 루트 인증서를 모아 `combined_cacert.pem`을 만들고 `ssl.create_default_context`를 전역으로 교체합니다 (사내망 SSL 오류 우회). 배포 환경에서 수정할 때 유의하세요.
-- 테스트 코드는 아직 없습니다. 최소한 `npm run build`(프론트)와 `python -m py_compile agent.py`(백엔드)로 확인합니다.
+- `DATABASE_URL`이 없으면 개발 환경에서는 임베디드 PGlite로 동작합니다. 첫 DB 접근 때 미적용 마이그레이션을 자동 적용하며, Supabase 연결에서는 `SANTA_AUTO_MIGRATE=false`로 끌 수 있습니다 (운영 권장). 원격 Supabase에 직접 적용할 때는 `node --env-file=.env.local scripts/migrate-postgres.mjs`를 씁니다.
+- 기본 확인은 `npm run build`(프론트)와 `python -m py_compile agent.py`(백엔드)입니다. 커머스·DB를 건드렸다면 `frontend/scripts/test-commerce.mjs`(서버를 띄운 뒤 `TEST_BASE_URL` 지정, 기본 `http://127.0.0.1:3099`)와 `test-postgres-advanced.mjs`도 실행합니다.
 
 ---
 
@@ -155,7 +223,8 @@ cd frontend && npm run dev
 
 ## 7. 알려진 이슈 (Known Issues)
 
-- `report-summary`, `vision-comment` API와 `certificateGenerator.ts`는 구현돼 있지만 호출하는 곳이 없습니다.
+- `report-summary`, `vision-comment` API는 구현돼 있지만 호출하는 곳이 없습니다.
 - `agent.py`의 `record_child_gift_wish`, `trigger_santa_magic`에는 `@function_tool`이 없어 LLM이 호출할 수 없습니다 (도구 호출 금지 규칙과 일치하지만 사실상 쓰이지 않는 코드).
 - `requirements.txt`·`pyproject.toml`에 `agent.py`가 쓰는 `psutil`, `certifi`가 빠져 있고, `pyproject.toml`에는 `livekit-plugins-simli`도 없습니다.
-- `/api/connection-details`에 인증이 없어 누구나 토큰을 발급받을 수 있습니다.
+- 실제 결제 프로바이더(`pgProvider`, `appleIapProvider`, `googlePlayProvider`)는 스텁이라 호출하면 에러를 던집니다. 지금 동작하는 결제는 개발용 Mock뿐입니다.
+- 서버의 남은 출시 작업(Vercel 환경변수, PG 계약, 에이전트 배포 등)은 [PRODUCTION_READINESS.md](./PRODUCTION_READINESS.md)에서 관리합니다.
