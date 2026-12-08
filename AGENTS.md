@@ -85,7 +85,7 @@ santa/
         │   ├── call/page.tsx                   # 발신 대기(또는 ?incoming=초 예약 수신 전화) + 통화 + PIP + 모션 루프 + 마법 효과 + 하이라이트 녹화
         │   ├── report/page.tsx                 # 통화 종료 후 비밀 리포트 화면
         │   ├── letters/page.tsx                # 하단 탭 2: 산타 편지 작성·답장·보관함 (프리미엄 편지지 권한 연동)
-        │   ├── tracker/page.tsx                # 하단 탭 3: 산타 썰매 추적 레이더·이브 준비 체크리스트
+        │   ├── tracker/page.tsx                # 하단 탭 3: 산타 썰매 추적 레이더·이브 준비 체크리스트 (프리미엄은 이브에 EveSpecialTracker)
         │   ├── memories/page.tsx               # 하단 탭 4: 통화 기록·리포트·하이라이트 영상·편지·착한 어린이 임명장
         │   ├── store/                          # 보호자용 스토어
         │   │   ├── page.tsx                    # 이용권·정기 구독·시즌 패스 상품 목록
@@ -107,6 +107,7 @@ santa/
         │       └── vision-comment/route.ts     # 카메라 스냅샷 → 산타 칭찬 멘트 (현재 호출하는 곳 없음)
         ├── components/
         │   ├── BottomTabNav.tsx                # 하단 4탭 내비게이션: 홈 · 산타 편지 · 산타 추적 · 추억
+        │   ├── EveSpecialTracker.tsx           # 시즌 패스 혜택: 12/24~25 프리미엄 회원 전용 이브 실시간 썰매 추적 (개발 환경은 ?eveAt=로 미리보기)
         │   ├── BusinessFooter.tsx              # 사업자 정보·정책 링크·AI 고지 (모바일은 각 화면 맨 아래, PC는 앱 프레임 바깥 아래, /call·/admin 제외)
         │   ├── SantaStoryIntro.tsx             # 첫 진입 3막 동화 온보딩 + 노트 입력 위저드
         │   ├── ParentGateModal.tsx             # 부모 확인 게이트 (sessionStorage로 잠금 해제 유지)
