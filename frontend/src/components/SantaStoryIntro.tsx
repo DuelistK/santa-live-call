@@ -1,6 +1,7 @@
 "use client";
 // 북극 동화 3막 시네마틱 스토리보드 + 퍼블릭 도메인 크리스마스 캐롤 BGM + 3단계 부모님 비밀수첩 마법사 + 황금 봉인 의식
 
+import Link from "next/link";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
@@ -1003,6 +1004,26 @@ export function SantaStoryIntro({
             </button>
           </div>
         </section>
+      )}
+
+      {/* 모바일 인트로에서도 사업자 정보·약관에 닿을 수 있게 아주 작은 링크만 둔다 (PC는 프레임 바깥 하단 정보) */}
+      {phase === "story" && (
+        <nav
+          aria-label="사업자 정보 및 약관"
+          className="sm:hidden relative z-20 flex justify-center gap-3 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-1 text-[10px] text-[#A9A391]/80"
+          onTouchStart={(e) => e.stopPropagation()}
+          onTouchEnd={(e) => e.stopPropagation()}
+        >
+          <Link href="/legal?tab=terms" onClick={() => pauseCarolPlayback()} className="hover:text-[#F7F2E7]">
+            사업자 정보 · 이용약관
+          </Link>
+          <Link href="/legal?tab=privacy" onClick={() => pauseCarolPlayback()} className="font-semibold hover:text-[#F7F2E7]">
+            개인정보처리방침
+          </Link>
+          <Link href="/legal?tab=refund" onClick={() => pauseCarolPlayback()} className="hover:text-[#F7F2E7]">
+            환불정책
+          </Link>
+        </nav>
       )}
     </div>
   );

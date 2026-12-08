@@ -17,6 +17,7 @@ import {
   Lock,
 } from "lucide-react";
 import { NorthPoleBackdrop } from "@/components/NorthPoleBackdrop";
+import { BusinessFooter } from "@/components/BusinessFooter";
 import { ParentGateModal } from "@/components/ParentGateModal";
 import { useSantaSession } from "@/context/SantaSessionContext";
 import { SHOW_SUBSCRIPTIONS } from "@/lib/features";
@@ -761,6 +762,7 @@ function CheckoutContent() {
             </div>
           </div>
         )}
+        <BusinessFooter />
       </div>
 
       <ParentGateModal

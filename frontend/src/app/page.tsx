@@ -43,6 +43,7 @@ import { ParentGateModal } from "@/components/ParentGateModal";
 import { HabitStampModal } from "@/components/HabitStampModal";
 import { SantaStoryIntro } from "@/components/SantaStoryIntro";
 import { BottomTabNav } from "@/components/BottomTabNav";
+import { BusinessFooter } from "@/components/BusinessFooter";
 import { SHOW_SUBSCRIPTIONS } from "@/lib/features";
 
 const STORY_SEEN_STORAGE_KEY = "santa_story_intro_seen_v1";
@@ -835,6 +836,7 @@ export default function HomePage() {
             })}
           </div>
         </section>
+        <BusinessFooter />
       </div>
 
       {/* 하단 4개 탭 내비게이션 */}

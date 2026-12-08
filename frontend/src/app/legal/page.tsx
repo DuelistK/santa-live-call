@@ -5,6 +5,7 @@ import React, { Suspense, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ArrowLeft, ShieldCheck } from "lucide-react";
 import { NorthPoleBackdrop } from "@/components/NorthPoleBackdrop";
+import { BusinessFooter } from "@/components/BusinessFooter";
 import { SHOW_SUBSCRIPTIONS } from "@/lib/features";
 
 type LegalTab = "terms" | "privacy" | "refund";
@@ -120,6 +121,7 @@ function LegalContent() {
             </>
           )}
         </article>
+        <BusinessFooter />
       </div>
     </div>
   );

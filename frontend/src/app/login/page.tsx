@@ -5,6 +5,7 @@ import React, { Suspense, useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ArrowLeft, Loader2, Mail, AlertTriangle, CheckCircle2 } from "lucide-react";
 import { NorthPoleBackdrop } from "@/components/NorthPoleBackdrop";
+import { BusinessFooter } from "@/components/BusinessFooter";
 
 type Mode = "signin" | "signup";
 
@@ -216,6 +217,7 @@ function LoginContent() {
             </button>
           </form>
         </section>
+        <BusinessFooter />
       </div>
     </div>
   );

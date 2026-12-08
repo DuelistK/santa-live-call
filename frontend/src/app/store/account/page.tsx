@@ -15,6 +15,7 @@ import {
   X,
 } from "lucide-react";
 import { NorthPoleBackdrop } from "@/components/NorthPoleBackdrop";
+import { BusinessFooter } from "@/components/BusinessFooter";
 import { SHOW_SUBSCRIPTIONS } from "@/lib/features";
 import { SubscriptionRecord, UserCommerceSummary } from "@/types/commerce";
 
@@ -499,6 +500,7 @@ export default function StoreAccountPage() {
             </section>
           </>
         )}
+        <BusinessFooter />
       </div>
 
       {/* 구독 해지 확인 모달 */}

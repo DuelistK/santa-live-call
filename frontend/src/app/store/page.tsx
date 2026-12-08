@@ -17,6 +17,7 @@ import {
   FileText,
 } from "lucide-react";
 import { NorthPoleBackdrop } from "@/components/NorthPoleBackdrop";
+import { BusinessFooter } from "@/components/BusinessFooter";
 import { ParentGateModal } from "@/components/ParentGateModal";
 import { useSantaSession } from "@/context/SantaSessionContext";
 import { SHOW_SUBSCRIPTIONS } from "@/lib/features";
@@ -317,6 +318,7 @@ function StoreContent() {
             </Link>
           </div>
         </div>
+        <BusinessFooter />
       </div>
 
       {/* 상품 상세 모달 */}
