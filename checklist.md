@@ -35,3 +35,6 @@
 - [ ] Supabase 가입 인증 메일 링크가 앱으로 돌아오지 않음: Site URL·Redirect URLs·메일 템플릿 확인 (가이드 2번)
 - [ ] 구글·카카오: Supabase Providers에서 켜고 실제 로그인 확인 (현재 `provider is not enabled`)
 - [x] 사내망 로컬 개발: `npm run dev`에 `--use-system-ca` 적용 (Supabase 연결 확인)
+- [x] Supabase Auth 요청 제한을 사용자 IP별로: `SUPABASE_SECRET_KEY`(sb_secret_) 있으면 `sb-forwarded-for` 헤더로 사용자 IP 전달
+- [ ] 운영: secret 키를 Vercel 환경변수에 넣고 배포한 뒤 Supabase에서 IP Address Forwarding 켜기 (가이드 2-6)
+- [ ] `.env.local.example`에 `SUPABASE_SECRET_KEY=` 추가 (권한 설정상 에이전트가 열 수 없어 사용자가 직접)

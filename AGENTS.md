@@ -198,7 +198,7 @@ santa/
 - **Frontend (`frontend/.env.local`):**
   - 통화·AI: `LIVEKIT_URL`(또는 `NEXT_PUBLIC_LIVEKIT_URL`), `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, `GOOGLE_API_KEY`(또는 `GEMINI_API_KEY`), `GEMINI_MODEL`
   - DB: `DATABASE_URL`(Transaction Pooler `:6543`), `DIRECT_URL`(마이그레이션용 `:5432`), `PG_POOL_MAX`, `PG_CONNECT_TIMEOUT_SEC`, `PGSSLMODE`, `SANTA_AUTO_MIGRATE`(운영은 `false`), `SANTA_LOCAL_TEST_PGLITE`, `SANTA_PGLITE_DIR`
-  - 인증·체험: `SANTA_SESSION_SECRET`(32바이트 이상), `ADMIN_ACCESS_KEY`, `WELCOME_TRIAL_SECONDS`, `SUPABASE_URL`, `SUPABASE_ANON_KEY`(로그인용, `NEXT_PUBLIC_` 없이 서버 전용)
+  - 인증·체험: `SANTA_SESSION_SECRET`(32바이트 이상), `ADMIN_ACCESS_KEY`, `WELCOME_TRIAL_SECONDS`, `SUPABASE_URL`, `SUPABASE_ANON_KEY`(로그인용, `NEXT_PUBLIC_` 없이 서버 전용), `SUPABASE_SECRET_KEY`(운영 권장, `sb_secret_` 키가 있으면 anon 키 대신 쓰고 사용자 IP를 `sb-forwarded-for`로 전달)
   - 결제: `DISABLE_MOCK_PAYMENT`, `MOCK_WEBHOOK_SECRET`, `PG_ENABLED`, `PG_API_BASE_URL`, `PG_MERCHANT_ID`, `PG_SECRET_KEY`, `PG_WEBHOOK_SECRET`, `APPLE_IAP_*`, `GOOGLE_PLAY_*`
 - 값이 `your_`로 시작하면 미설정으로 간주하고 폴백합니다.
 

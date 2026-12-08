@@ -2,6 +2,7 @@
 import { createServerClient } from "@supabase/ssr";
 import type { User } from "@supabase/supabase-js";
 import { NextRequest, NextResponse } from "next/server";
+import { isIP } from "node:net";
 import {
   detectClientContext,
   linkAuthIdentity,
@@ -13,11 +14,33 @@ export function isSupabaseAuthConfigured(): boolean {
   return getSupabaseAuthConfig() !== null;
 }
 
-function getSupabaseAuthConfig(): { url: string; key: string } | null {
-  const url = process.env.SUPABASE_URL?.trim();
-  const key = process.env.SUPABASE_ANON_KEY?.trim();
-  if (!url || !key || url.startsWith("your_") || key.startsWith("your_")) return null;
-  return { url, key };
+function readEnv(name: string): string | null {
+  const value = process.env[name]?.trim();
+  return value && !value.startsWith("your_") ? value : null;
+}
+
+/**
+ * secret 키(sb_secret_)가 있으면 그 키를 쓰고 사용자 IP를 Supabase에 전달합니다.
+ * Supabase Auth의 IP 기준 요청 제한이 우리 서버 IP가 아니라 사용자별로 적용되게 하기 위해서입니다.
+ * secret 키가 없으면 anon 키로 동작하고 IP는 전달하지 않습니다 (Supabase는 IP 전달에 secret 키만 받습니다).
+ */
+function getSupabaseAuthConfig(): { url: string; key: string; forwardClientIp: boolean } | null {
+  const url = readEnv("SUPABASE_URL");
+  if (!url) return null;
+  const secretKey = readEnv("SUPABASE_SECRET_KEY");
+  if (secretKey?.startsWith("sb_secret_")) return { url, key: secretKey, forwardClientIp: true };
+  if (secretKey) {
+    console.warn("SUPABASE_SECRET_KEY는 sb_secret_로 시작하는 키만 씁니다. 이 값은 무시하고 SUPABASE_ANON_KEY를 씁니다.");
+  }
+  const anonKey = readEnv("SUPABASE_ANON_KEY");
+  return anonKey ? { url, key: anonKey, forwardClientIp: false } : null;
+}
+
+/** 배포 프록시(Vercel)가 붙여 주는 x-forwarded-for의 첫 값을 사용자 IP로 봅니다. 올바른 IP가 아니면 null. */
+function readClientIp(req: NextRequest): string | null {
+  const candidate =
+    req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || req.headers.get("x-real-ip")?.trim();
+  return candidate && isIP(candidate) ? candidate : null;
 }
 
 /**
@@ -28,8 +51,10 @@ export function createSupabaseAuthClient(req: NextRequest) {
   const config = getSupabaseAuthConfig();
   if (!config) return null;
 
+  const clientIp = config.forwardClientIp ? readClientIp(req) : null;
   const pending: Array<{ name: string; value: string; options: Record<string, unknown> }> = [];
   const client = createServerClient(config.url, config.key, {
+    global: clientIp ? { headers: { "sb-forwarded-for": clientIp } } : undefined,
     cookies: {
       getAll: () => req.cookies.getAll().map((c) => ({ name: c.name, value: c.value })),
       setAll: (cookiesToSet) => {

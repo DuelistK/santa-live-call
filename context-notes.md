@@ -26,3 +26,12 @@
 - **사내망 인증서:** 로컬 개발 서버(Next/Node)가 Supabase Auth에 요청할 때 `SELF_SIGNED_CERT_IN_CHAIN`으로 실패했다 (사내 보안 장비가 TLS 중간에 회사 인증서를 끼움). Node 24의 `--use-system-ca`(Windows 인증서 저장소 신뢰)로 해결됐다. 백엔드 `agent.py`가 Windows 루트 인증서를 모으는 것과 같은 문제다. 셸에서 직접 실행한 Node는 같은 주소에 정상 연결돼서, 차단 여부가 프로세스마다 다른 것으로 보인다. 배포 환경(Vercel)과는 무관하다.
 - **example.com 주소는 Supabase가 `email_address_invalid`로 거절한다.** 테스트 가입은 실제로 받을 수 있는 주소로 해야 한다.
 - 가입 인증 메일 링크를 눌러도 로컬 서버로 요청이 오지 않았다. Supabase Site URL/Redirect URLs 또는 메일 템플릿 설정 문제로 추정한다. Supabase 쪽 인증은 끝나서 이메일 로그인은 됐다.
+
+## 2026-12-08 Supabase Auth 요청 제한을 사용자 IP별로 (IP 전달)
+- 문제: 가입·로그인을 모두 서버가 Supabase에 보내서, "IP당 5분 30회" 제한이 사실상 서비스 전체 한도가 된다. 한도 숫자만 올리면 비밀번호 무차별 대입을 Supabase가 막지 못한다.
+- 결정: Supabase의 IP Address Forwarding을 쓴다. 서버가 요청에 `sb-forwarded-for: <사용자 IP>`를 붙이면 Supabase가 그 IP 기준으로 제한한다 (docs: supabase.com/docs/guides/auth/rate-limits/ip-forwarding).
+  - Supabase는 이 헤더를 **secret 키(`sb_secret_`)로 보낸 요청에서만** 받는다. anon·publishable·예전 service_role 키는 지원하지 않는다. 그래서 `SUPABASE_SECRET_KEY`를 새로 두고, 있으면 anon 키 대신 쓴다. secret 키는 서버에서만 쓰므로 노출 위험이 없고, 이 클라이언트는 Auth 호출에만 쓴다 (DB는 postgres.js 직결).
+  - secret 키가 없으면 지금처럼 anon 키로 동작한다. 로컬 개발은 바꿀 것이 없다.
+  - 사용자 IP는 `x-forwarded-for` 첫 값(없으면 `x-real-ip`)을 `node:net isIP`로 검사해 쓴다. Vercel은 이 헤더를 직접 덮어써서 믿을 수 있다. Vercel이 아닌 곳에 배포하면 사용자가 헤더를 꾸며 제한을 피할 수 있으니 다시 확인해야 한다.
+- 켜는 순서: secret 키를 환경변수에 넣고 배포 → 그 뒤 대시보드에서 IP 전달 켜기 (가이드 2-6).
+- 확인 못 한 것: Supabase 문서에 헤더 값 형식(IPv6 허용 여부)과, 토글이 꺼진 상태에서 헤더를 보내면 어떻게 되는지가 나오지 않는다. 운영 배포 후 실제 로그인으로 확인한다.

@@ -13,8 +13,10 @@
 |---|---|---|
 | `SUPABASE_URL` | `https://<project-ref>.supabase.co` | Supabase → Project Settings → API |
 | `SUPABASE_ANON_KEY` | anon 키 또는 publishable 키 | 같은 화면 (service_role 키는 넣지 마세요) |
+| `SUPABASE_SECRET_KEY` | (운영 권장) `sb_secret_`로 시작하는 secret 키 | Project Settings → API Keys. 2번의 6단계 참고 |
 
 - `NEXT_PUBLIC_` 접두사를 붙이지 않습니다. 브라우저에는 키가 전달되지 않습니다.
+- `SUPABASE_SECRET_KEY`가 있으면 anon 키 대신 이 키를 쓰고, 요청마다 사용자 IP를 Supabase에 전달합니다. 없으면 anon 키로 동작합니다. 예전 형식의 `service_role` 키(JWT)는 넣어도 무시합니다.
 - 두 값이 없으면 `/login` 화면에 "로그인 기능이 아직 설정되지 않았어요" 안내가 뜨고, 로그인 API는 503을 돌려줍니다.
 
 ## 2. Supabase Auth 기본 설정
@@ -30,7 +32,12 @@
      <a href="{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=email&next={{ .RedirectTo }}">가입 완료하기</a>
      ```
 4. **운영 전: Authentication → Emails → SMTP Settings**에 발송 서비스(Resend, AWS SES 등)를 연결합니다. Supabase 기본 메일은 시간당 발송량이 매우 적습니다.
-5. **운영 전: Authentication → Rate Limits** 값을 확인합니다. 로그인 요청이 모두 우리 서버에서 나가므로, IP 기준 제한에 한꺼번에 걸릴 수 있습니다.
+5. **운영 전: Authentication → Rate Limits** 값을 확인합니다. 로그인 요청이 모두 우리 서버에서 나가므로, IP 기준 제한에 한꺼번에 걸릴 수 있습니다. 6단계를 하면 제한이 사용자 IP별로 적용됩니다.
+6. **운영 전: 사용자 IP 전달 켜기.** 이 순서를 지켜 주세요.
+   1. **Project Settings → API Keys**에서 secret 키(`sb_secret_...`)를 만들고 복사합니다. 이 키는 관리자 권한이 있으니 서버 환경변수에만 넣고, 메신저·문서에 붙이지 마세요.
+   2. Vercel(운영) 환경변수에 `SUPABASE_SECRET_KEY`로 넣고 다시 배포합니다.
+   3. 배포 후 **Authentication → Rate Limits → IP Address Forwarding**에서 **Enable IP address forwarding**을 켜고 저장합니다.
+   - 사용자 IP는 Vercel이 붙여 주는 `x-forwarded-for` 헤더의 첫 값을 씁니다. Vercel처럼 이 헤더를 직접 덮어쓰는 프록시 뒤에서만 믿을 수 있으니, 다른 곳에 배포하면 이 부분을 다시 확인하세요.
 
 ## 3. 구글 로그인
 
