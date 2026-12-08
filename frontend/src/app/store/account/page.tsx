@@ -18,6 +18,15 @@ import { NorthPoleBackdrop } from "@/components/NorthPoleBackdrop";
 import { SHOW_SUBSCRIPTIONS } from "@/lib/features";
 import { SubscriptionRecord, UserCommerceSummary } from "@/types/commerce";
 
+const ORDER_STATUS_LABEL: Record<string, string> = {
+  created: "결제 대기",
+  pending: "승인 확인 중",
+  paid: "결제 완료",
+  failed: "결제 실패",
+  cancelled: "결제 취소",
+  refunded: "환불 완료",
+};
+
 function formatDate(iso: string | null | undefined): string {
   if (!iso) return "-";
   return iso.slice(0, 10);
@@ -114,6 +123,24 @@ export default function StoreAccountPage() {
   };
 
   const handleRefundOrder = async (orderId: string) => {
+    // 실제 환불 전에 남은 이용분 기준 예상 환불액을 보여 주고 확인을 받는다
+    const preview = await fetch(`/api/payments/refund?orderId=${encodeURIComponent(orderId)}`)
+      .then((r) => r.json())
+      .catch(() => null);
+    if (!preview || typeof preview.refundAmount !== "number") {
+      showToast(preview?.error || "환불 예정 금액을 확인하지 못했습니다.");
+      return;
+    }
+    if (preview.refundAmount <= 0) {
+      showToast("남은 이용분이 없어 환불할 금액이 없어요.");
+      return;
+    }
+    const percent = Math.round(preview.unusedRatio * 100);
+    const ok = window.confirm(
+      `남은 이용분 ${percent}% 기준으로 ${preview.refundAmount.toLocaleString("ko-KR")}원이 환불되고, 남은 이용권은 회수됩니다. 진행할까요?`
+    );
+    if (!ok) return;
+
     setBusyMsg("환불 및 미사용 이용권 회수 처리 중...");
     try {
       const res = await fetch("/api/payments/refund", {
@@ -124,7 +151,9 @@ export default function StoreAccountPage() {
       const data = await res.json();
       if (res.ok && data.ok) {
         showToast(
-          `환불 완료 · 미사용 ${data.revokedSeconds || 0}초가 안전하게 회수되었습니다.`
+          data.duplicate
+            ? "이미 환불이 처리된 주문입니다."
+            : `${(data.refundAmount || 0).toLocaleString("ko-KR")}원 환불 완료 · 남은 ${data.revokedSeconds || 0}초가 회수되었습니다.`
         );
       } else {
         showToast(data?.error || "환불을 처리하지 못했습니다.");
@@ -412,7 +441,7 @@ export default function StoreAccountPage() {
                           {ord.isTest ? " · 테스트" : ""}
                         </span>
                         <span className="font-semibold text-[#F2DA9A]">
-                          {ord.status}
+                          {ORDER_STATUS_LABEL[ord.status] || ord.status}
                         </span>
                       </div>
                       {ord.status === "paid" &&
@@ -423,7 +452,7 @@ export default function StoreAccountPage() {
                               onClick={() => handleRefundOrder(ord.id)}
                               className="px-2.5 py-1 rounded-lg bg-white/[0.06] hover:bg-red-500/20 border border-white/10 text-[10px] text-red-200 cursor-pointer"
                             >
-                              환불 요청 및 미사용 이용권 회수
+                              환불 신청 (남은 이용분 기준)
                             </button>
                           </div>
                         )}

@@ -22,6 +22,7 @@ interface TossPayment {
   status: string;
   method?: string | null;
   totalAmount: number;
+  balanceAmount?: number;
   currency?: string;
   approvedAt?: string | null;
   type?: string;
@@ -55,7 +56,21 @@ export class PGPaymentProvider implements PaymentProvider {
     const secretKey = readEnv("PG_SECRET_KEY");
     // 결제창형은 gck/gsk 세트만 쓰며, 테스트·라이브를 섞으면 토스가 INVALID_API_KEY로 거절
     const mode = secretKey.startsWith("test_gsk") ? "test" : secretKey.startsWith("live_gsk") ? "live" : "";
+    // 라이브 키는 실결제 활성화 스위치(PG_LIVE_ENABLED=true)를 따로 켜야만 쓴다.
+    // 키만 바꿔 넣는 실수로 실제 결제가 열리지 않게 하기 위함
+    if (mode === "live" && process.env.PG_LIVE_ENABLED !== "true") return false;
     return Boolean(mode && clientKey.startsWith(`${mode}_gck`));
+  }
+
+  /**
+   * paymentKey로 토스 결제를 조회한다. 승인 응답을 못 받았거나 DB 기록이 빠진 주문을 맞출 때 쓴다.
+   * (주문번호 조회 API는 결제창형 gsk 키로 부를 수 없어 paymentKey로만 조회)
+   */
+  async fetchPaymentByKey(paymentKey: string): Promise<TossResult> {
+    if (!this.isConfigured()) {
+      return { ok: false, code: "PG_NOT_CONFIGURED", message: "토스페이먼츠 연동이 활성화되지 않았습니다." };
+    }
+    return this.callToss("GET", `/v1/payments/${encodeURIComponent(paymentKey)}`);
   }
 
   private async callToss(
@@ -227,7 +242,9 @@ export class PGPaymentProvider implements PaymentProvider {
     const result = await this.callToss(
       "POST",
       `/v1/payments/${encodeURIComponent(input.providerTxId)}/cancel`,
-      { cancelReason: input.reason.slice(0, 200), cancelAmount: input.amount }
+      { cancelReason: input.reason.slice(0, 200), cancelAmount: input.amount },
+      // 같은 환불을 다시 요청해도(응답 유실·재시도) 토스가 두 번 취소하지 않도록
+      input.idempotencyKey
     );
     if (!result.ok) {
       return { ok: false, error: `PG_REFUND_REJECTED:${result.code}:${result.message}` };
@@ -313,11 +330,16 @@ export class PGPaymentProvider implements PaymentProvider {
 
     return {
       verified: true,
-      eventId: `toss:${payment.paymentKey}:${payment.status}`,
+      // 부분 취소가 여러 번 일어나도 각각 처리되도록 남은 금액까지 넣는다
+      eventId: `toss:${payment.paymentKey}:${payment.status}:${payment.balanceAmount ?? ""}`,
       eventType,
       orderId: payment.orderId,
       providerTxId: payment.paymentKey,
       amount: payment.totalAmount,
+      cancelledAmount:
+        typeof payment.balanceAmount === "number"
+          ? Math.max(0, payment.totalAmount - payment.balanceAmount)
+          : undefined,
       method: payment.method || "toss",
     };
   }

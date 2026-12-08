@@ -214,6 +214,7 @@ export class MockPaymentProvider implements PaymentProvider {
       providerTxId?: string;
       providerSubId?: string;
       amount?: number;
+      cancelledAmount?: number;
       reason?: string;
     };
 
@@ -225,6 +226,7 @@ export class MockPaymentProvider implements PaymentProvider {
       providerTxId: parsed.providerTxId,
       providerSubId: parsed.providerSubId,
       amount: parsed.amount,
+      cancelledAmount: parsed.cancelledAmount,
       reason: parsed.reason,
     };
   }

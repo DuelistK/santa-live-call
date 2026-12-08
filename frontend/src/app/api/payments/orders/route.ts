@@ -42,6 +42,12 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: err.message, code: err.code }, { status: 503 });
     }
     const msg = err instanceof Error ? err.message : "ORDER_CREATE_FAILED";
+    if (msg === "PRODUCT_DAILY_LIMIT_EXCEEDED") {
+      return NextResponse.json(
+        { error: "하루 결제 한도(5만원 미만)를 넘어 오늘은 더 구매할 수 없어요. 내일 다시 시도해 주세요.", code: msg },
+        { status: 400 }
+      );
+    }
     const status = msg.startsWith("MOCK_BLOCKED")
       ? 403
       : msg.startsWith("GUARDIAN_")

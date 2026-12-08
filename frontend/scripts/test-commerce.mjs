@@ -9,7 +9,8 @@ const ADMIN_KEY = process.env.ADMIN_ACCESS_KEY || "santa-admin-dev-2026";
 async function api(path, opts = {}) {
   const headers = {
     "Content-Type": "application/json",
-    "x-santa-test-user-id": opts.userId || TEST_USER,
+    // cookie를 직접 넘길 때는 테스트 사용자 헤더를 빼야 서버가 쿠키 세션을 쓴다
+    ...(opts.cookie ? { Cookie: opts.cookie } : { "x-santa-test-user-id": opts.userId || TEST_USER }),
     ...(opts.headers || {}),
   };
   const res = await fetch(`${BASE}${path}`, {
@@ -24,7 +25,9 @@ async function api(path, opts = {}) {
   } catch {
     json = { raw: text };
   }
-  return { status: res.status, ok: res.ok, json };
+  const setCookie = res.headers.get("set-cookie") || "";
+  const sessionCookie = setCookie.match(/santa_uid_session=[^;]+/)?.[0] || null;
+  return { status: res.status, ok: res.ok, json, sessionCookie };
 }
 
 // 비운영 전용 테스트 로그인으로 기존 사용자를 회원 계정과 연결 (결제 API는 회원만 허용)
@@ -156,13 +159,15 @@ async function run() {
       assert.equal(ok.status, 200);
       assert.equal(ok.json.ok, true);
 
-      const session = await api("/api/auth/session", { userId: reviewer });
+      // 처음이면 지금 사용자를 회원으로 바꾸고, 이미 있는 계정이면 그 계정으로 세션을 바꾼다 (쿠키로 확인)
+      assert.ok(ok.sessionCookie, "로그인 응답이 세션 쿠키를 내려줘야 한다");
+      const session = await api("/api/auth/session", { cookie: ok.sessionCookie });
       assert.equal(session.json.isMember, true);
       assert.equal(session.json.email, reviewEmail.toLowerCase());
 
       const order = await api("/api/payments/orders", {
         method: "POST",
-        userId: reviewer,
+        cookie: ok.sessionCookie,
         body: { productId: "prod_time_5m", provider: "mock", guardianVerified: true },
       });
       assert.equal(order.status, 201);
@@ -306,7 +311,12 @@ async function run() {
   });
 
   // 6. 환불 및 미사용 이용권 회수
-  await check("6. 환불 및 미사용 이용권 회수", async () => {
+  await check("6. 환불 및 미사용 이용권 회수 (미사용이면 전액, 예상 환불액 조회)", async () => {
+    const preview = await api(`/api/payments/refund?orderId=${paidOrderId}`);
+    assert.equal(preview.status, 200);
+    assert.equal(preview.json.unusedRatio, 1);
+    assert.equal(preview.json.refundAmount, preview.json.orderAmount);
+
     const ref = await api("/api/payments/refund", {
       method: "POST",
       body: { orderId: paidOrderId, reason: "테스트 환불" },
@@ -314,50 +324,104 @@ async function run() {
     assert.equal(ref.status, 200);
     assert.equal(ref.json.ok, true);
     assert.equal(ref.json.revokedSeconds, 300);
+    assert.equal(ref.json.refundAmount, preview.json.orderAmount);
     assert.equal(ref.json.balance.availableSeconds, balanceAfterTopup - 300);
+
+    // 같은 주문 재환불은 중복으로 처리되고 금액이 다시 나가지 않는다
+    const again = await api("/api/payments/refund", {
+      method: "POST",
+      body: { orderId: paidOrderId, reason: "테스트 환불 재요청" },
+    });
+    assert.equal(again.status, 200);
+    assert.equal(again.json.duplicate, true);
   });
 
-  // 7. 구독 등록 · 갱신 · 정기결제 실패 · 해지 · 만료
-  await check("7. 구독 등록 · 갱신 · 결제 실패 · 해지 · 만료 전체 라이프사이클", async () => {
+  // 6-b. PG(상점관리자)에서 직접 취소된 결제를 웹훅으로 맞춘다: 부분 취소 → 비율만큼 회수, 전액 취소 → 환불 처리
+  await check("6-b. PG 직접 취소 동기화 (부분 취소 비율 회수 · 전액 취소 · 중복 웹훅 무시)", async () => {
+    const syncUser = `usr_cancel_${Date.now()}`;
+    await loginAsMember(syncUser);
     const ord = await api("/api/payments/orders", {
       method: "POST",
-      body: { productId: "prod_sub_monthly", provider: "mock", guardianVerified: true },
+      userId: syncUser,
+      body: { productId: "prod_time_5m", provider: "mock", guardianVerified: true },
     });
     const conf = await api("/api/payments/confirm", {
       method: "POST",
-      body: { orderId: ord.json.order.id, mockOutcome: "success" },
+      userId: syncUser,
+      body: { orderId: ord.json.order.id, mockOutcome: "success", reportedAmount: ord.json.order.amount },
     });
     assert.equal(conf.json.ok, true);
-    const subId = conf.json.subscription.id;
-    assert.equal(conf.json.balance.hasPremiumContent, true);
-    const balAfterSub = conf.json.balance.availableSeconds;
+    const amount = ord.json.order.amount;
+    const paidBal = conf.json.balance.availableSeconds;
 
-    const renew = await api(`/api/payments/subscriptions/${subId}`, {
+    const half = Math.floor(amount / 2);
+    const partial = await api("/api/payments/webhook/mock", {
       method: "POST",
-      body: { action: "renew" },
+      userId: syncUser,
+      body: { eventId: `evt_pc_${Date.now()}`, eventType: "payment.cancelled", orderId: ord.json.order.id, cancelledAmount: half },
     });
-    assert.equal(renew.status, 200);
-    assert.equal(renew.json.balance.availableSeconds, balAfterSub + 1200);
+    assert.equal(partial.status, 200);
+    const afterPartial = (await api("/api/commerce/me", { userId: syncUser })).json;
+    assert.equal(afterPartial.balance.availableSeconds, paidBal - Math.ceil(300 * (half / amount)));
+    const ordAfterPartial = afterPartial.orders.find((o) => o.id === ord.json.order.id);
+    assert.equal(ordAfterPartial.status, "paid");
 
-    const failSub = await api(`/api/payments/subscriptions/${subId}`, {
-      method: "POST",
-      body: { action: "fail_renewal" },
-    });
-    assert.equal(failSub.json.status, "past_due");
-    assert.equal(failSub.json.balance.availableSeconds, balAfterSub + 1200);
+    // 남은 금액 기준 예상 환불액은 이미 돌려준 금액을 넘지 않는다
+    const preview = await api(`/api/payments/refund?orderId=${ord.json.order.id}`, { userId: syncUser });
+    assert.ok(preview.json.refundAmount <= amount - half);
 
-    const cancelSub = await api(`/api/payments/subscriptions/${subId}`, {
+    const fullEvt = `evt_fc_${Date.now()}`;
+    const full = await api("/api/payments/webhook/mock", {
       method: "POST",
-      body: { action: "cancel", reason: "테스트 해지" },
+      userId: syncUser,
+      body: { eventId: fullEvt, eventType: "payment.cancelled", orderId: ord.json.order.id, cancelledAmount: amount },
     });
-    assert.equal(cancelSub.json.subscription.status, "cancel_at_period_end");
+    assert.equal(full.status, 200);
+    const afterFull = (await api("/api/commerce/me", { userId: syncUser })).json;
+    assert.equal(afterFull.balance.availableSeconds, paidBal - 300);
+    assert.equal(afterFull.orders.find((o) => o.id === ord.json.order.id).status, "refunded");
 
-    const expireSub = await api(`/api/payments/subscriptions/${subId}`, {
+    const dup = await api("/api/payments/webhook/mock", {
       method: "POST",
-      body: { action: "expire" },
+      userId: syncUser,
+      body: { eventId: `evt_fc2_${Date.now()}`, eventType: "payment.cancelled", orderId: ord.json.order.id, cancelledAmount: amount },
     });
-    assert.equal(expireSub.json.expired, true);
-    assert.ok(expireSub.json.expiredSeconds >= 2400);
+    assert.equal(dup.status, 200);
+    assert.equal((await api("/api/commerce/me", { userId: syncUser })).json.balance.availableSeconds, paidBal - 300);
+  });
+
+  // 7. 정기 구독은 빌링 계약 전까지 서버에서 주문 자체를 막는다 (lib/features.ts SHOW_SUBSCRIPTIONS=false)
+  //    구독 라이프사이클 테스트는 스위치를 다시 켤 때 git 기록(이 커밋 이전)에서 되살린다.
+  await check("7. 정기 구독 상품 주문 서버 차단 (빌링 계약 전)", async () => {
+    for (const productId of ["prod_sub_monthly", "prod_sub_yearly"]) {
+      const ord = await api("/api/payments/orders", {
+        method: "POST",
+        body: { productId, provider: "mock", guardianVerified: true },
+      });
+      assert.equal(ord.status, 404);
+      assert.equal(ord.json.error, "PRODUCT_NOT_AVAILABLE");
+    }
+  });
+
+  // 7-b. 충전형 서비스 1인 1일 결제 한도 (5만원 미만)
+  await check("7-b. 1인 1일 결제 합계 5만원 미만 한도", async () => {
+    const limitUser = `usr_limit_${Date.now()}`;
+    await loginAsMember(limitUser);
+    for (let i = 0; i < 3; i += 1) {
+      const ord = await api("/api/payments/orders", {
+        method: "POST",
+        userId: limitUser,
+        body: { productId: "prod_season_xmas", provider: "mock", guardianVerified: true },
+      });
+      assert.equal(ord.status, 201);
+    }
+    const fourth = await api("/api/payments/orders", {
+      method: "POST",
+      userId: limitUser,
+      body: { productId: "prod_season_xmas", provider: "mock", guardianVerified: true },
+    });
+    assert.equal(fourth.status, 400);
+    assert.equal(fourth.json.code, "PRODUCT_DAILY_LIMIT_EXCEEDED");
   });
 
   // 8. 영상통화: 미차감 · 동시 통화 차단 · 동시 충전/차감 정합성 · 소진(402) · 타인 세션 차단
@@ -539,11 +603,26 @@ async function run() {
       )
     );
 
+    // 토스 키가 없으면 PG 주문을 막고, 테스트 키가 설정돼 있으면 결제창 호출 값(client_sdk)만 돌려준다
+    const providers = (await api("/api/commerce/products")).json.availableProviders || [];
+    const pgConfigured = providers.some((p) => p.id === "pg" && p.configured);
     const pgOrd = await api("/api/payments/orders", {
       method: "POST",
       body: { productId: "prod_time_5m", provider: "pg", guardianVerified: true },
     });
-    assert.equal(pgOrd.status, 400);
+    if (pgConfigured) {
+      assert.equal(pgOrd.status, 201);
+      assert.equal(pgOrd.json.paymentRequest.checkoutAction, "client_sdk");
+      assert.ok(!JSON.stringify(pgOrd.json).includes("_gsk_"), "시크릿 키가 응답에 섞이면 안 된다");
+      // 결제창에서 돌아온 적 없는 주문은 승인 없이 '대기'로 남고 이용권도 없다
+      const fake = await api("/api/payments/confirm", {
+        method: "POST",
+        body: { orderId: pgOrd.json.order.id, pgPaymentKey: "fake_payment_key_0000", reportedAmount: pgOrd.json.order.amount + 1 },
+      });
+      assert.equal(fake.json.ok, false);
+    } else {
+      assert.equal(pgOrd.status, 400);
+    }
   });
 
   // 10. 아이 프로필별 편지/어드벤트 격리 & 구매 복원

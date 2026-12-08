@@ -31,7 +31,26 @@ import {
   getPaymentProvider,
   isMockPaymentAllowed,
 } from "./policy";
-import { PaymentVerificationInput } from "./types";
+import { PaymentProvider, PaymentVerificationInput } from "./types";
+
+/** 주문번호로 결제를 조회할 수 있는 프로바이더 (현재 토스 pg) */
+type PaymentProviderWithOrderLookup = PaymentProvider & {
+  fetchPaymentByKey?: (paymentKey: string) => Promise<
+    | {
+        ok: true;
+        payment: {
+          paymentKey: string;
+          orderId: string;
+          status: string;
+          totalAmount: number;
+          balanceAmount?: number;
+          method?: string | null;
+        };
+      }
+    | { ok: false; code: string; message: string }
+  >;
+};
+import { SHOW_SUBSCRIPTIONS } from "@/lib/features";
 
 // =========================================================================
 // PostgreSQL Row -> 도메인 객체 매퍼 (TIMESTAMPTZ Date/String & JSONB 양방향 호환)
@@ -518,6 +537,9 @@ export async function getProductById(
 // =========================================================================
 // 주문 생성 (가격·상품 정보는 반드시 서버 DB 기준으로만 결정)
 // =========================================================================
+/** 1인 1일 결제 한도 (이 금액 미만까지 허용). 토스 심사 기준: 충전형 서비스는 1일 5만원 미만 */
+export const DAILY_PURCHASE_LIMIT_KRW = 50_000;
+
 export async function createOrder(params: {
   userId: string;
   productId: string;
@@ -541,6 +563,10 @@ export async function createOrder(params: {
   if (!product || !product.isActive) {
     throw new Error("PRODUCT_NOT_AVAILABLE");
   }
+  // 정기 구독은 빌링 계약 전까지 판매하지 않는다 (화면에서 숨긴 것과 별개로 서버에서도 차단)
+  if (product.productType === "subscription" && !SHOW_SUBSCRIPTIONS) {
+    throw new Error("PRODUCT_NOT_AVAILABLE");
+  }
 
   const order = await runInTransaction(async (tx) => {
     await lockUserForUpdate(tx, params.userId);
@@ -553,6 +579,22 @@ export async function createOrder(params: {
       if (existing) {
         return mapOrder(existing);
       }
+    }
+
+    // 충전형 서비스 카드 심사 기준: 1인 1일(한국 시간) 결제 합계 5만원 미만.
+    // 결제 완료 주문과 막 만든(30분 이내) 대기 주문을 합쳐 본다
+    const kstNow = new Date(Date.now() + 9 * 3600_000);
+    const kstMidnightUtc = new Date(
+      Date.UTC(kstNow.getUTCFullYear(), kstNow.getUTCMonth(), kstNow.getUTCDate()) - 9 * 3600_000
+    ).toISOString();
+    const todayRow = await tx.queryOne<{ total: string | number | null }>(
+      `SELECT COALESCE(SUM(amount), 0) AS total FROM orders
+       WHERE user_id = $1 AND created_at >= $2
+         AND (status = 'paid' OR (status IN ('created', 'pending') AND created_at > NOW() - INTERVAL '30 minutes'))`,
+      [params.userId, kstMidnightUtc]
+    );
+    if (Number(todayRow?.total || 0) + product.priceAmount >= DAILY_PURCHASE_LIMIT_KRW) {
+      throw new Error("PRODUCT_DAILY_LIMIT_EXCEEDED");
     }
 
     const now = new Date().toISOString();
@@ -802,6 +844,30 @@ export async function confirmOrderPayment(params: {
     };
   }
 
+  // 토스 결제 키는 승인 요청 전에 먼저 남긴다. 토스는 승인했는데 응답 유실·DB 실패로 기록이 빠져도
+  // 구매 복원(reconcilePendingPgOrders)이 이 키로 토스에 다시 물어 이용권을 지급할 수 있게 하기 위함
+  if (initialOrder.provider === "pg" && params.pgPaymentKey && params.reportedAmount === initialOrder.amount) {
+    const nowIso = new Date().toISOString();
+    await db.execute(
+      `INSERT INTO payments (
+         id, order_id, user_id, provider, provider_tx_id, amount, currency,
+         status, method, safe_metadata_json, is_test, approved_at, failed_reason, created_at, updated_at
+       ) VALUES ($1, $2, $3, 'pg', $4, $5, $6, 'pending', 'toss', '{"source":"confirm_started"}'::jsonb, $7, NULL, NULL, $8, $9)
+       ON CONFLICT (provider_tx_id) DO NOTHING`,
+      [
+        generateId("pay"),
+        initialOrder.id,
+        initialOrder.userId,
+        params.pgPaymentKey.slice(0, 200),
+        initialOrder.amount,
+        initialOrder.currency,
+        initialOrder.isTest,
+        nowIso,
+        nowIso,
+      ]
+    );
+  }
+
   // 외부 PG/프로바이더 승인 검증은 트랜잭션 밖에서 수행하여 DB 커넥션 점유 최소화
   const verification = await provider.verifyAndApprovePayment({
     order: initialOrder,
@@ -963,6 +1029,232 @@ export async function confirmOrderPayment(params: {
   });
 }
 
+/**
+ * 주문 행을 사용자 행 → 주문 행 순서로 잠근다.
+ * 승인·환불 처리와 같은 순서로 잠가야 서로 기다리다 교착(deadlock)이 나지 않는다.
+ */
+async function lockOrderWithUserTx(tx: DbClient, orderId: string): Promise<Order | null> {
+  const peek = await tx.queryOne<{ user_id: string }>("SELECT user_id FROM orders WHERE id = $1", [orderId]);
+  if (!peek) return null;
+  await lockUserForUpdate(tx, peek.user_id);
+  const row = await tx.queryOne("SELECT * FROM orders WHERE id = $1 FOR UPDATE", [orderId]);
+  return row ? mapOrder(row) : null;
+}
+
+/**
+ * PG가 승인 완료로 확인한 결제를 주문에 반영하고 이용권을 지급한다 (웹훅·상태 재조회 공용).
+ * 이미 지급·환불된 주문은 되돌리지 않는다.
+ */
+async function applyApprovedPaymentTx(
+  tx: DbClient,
+  order: Order,
+  p: {
+    providerTxId?: string;
+    amount?: number;
+    method?: string;
+    providerSubId?: string;
+    source: "webhook" | "reconcile";
+  }
+) {
+  if (order.status === "paid" || order.status === "refunded") {
+    return { duplicate: true, balance: await recomputeUserBalanceTx(tx, order.userId) };
+  }
+  if (typeof p.amount === "number" && p.amount !== order.amount) {
+    throw new Error("WEBHOOK_AMOUNT_MISMATCH");
+  }
+  const product = await getProductById(order.productId, tx);
+  if (!product) throw new Error("PRODUCT_NOT_FOUND");
+  const now = new Date().toISOString();
+  await tx.execute("UPDATE orders SET status = 'paid', updated_at = $1 WHERE id = $2", [now, order.id]);
+  // 승인 처리보다 웹훅이 먼저 와도 환불할 수 있도록 결제 키를 남긴다
+  if (p.providerTxId) {
+    await tx.execute(
+      `INSERT INTO payments (
+         id, order_id, user_id, provider, provider_tx_id, amount, currency,
+         status, method, safe_metadata_json, is_test, approved_at, failed_reason, created_at, updated_at
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, 'approved', $8, $9::jsonb, $10, $11, NULL, $12, $13)
+       ON CONFLICT (provider_tx_id) DO UPDATE SET
+         status = 'approved',
+         approved_at = EXCLUDED.approved_at,
+         failed_reason = NULL,
+         updated_at = EXCLUDED.updated_at`,
+      [
+        generateId("pay"),
+        order.id,
+        order.userId,
+        order.provider,
+        p.providerTxId,
+        order.amount,
+        order.currency,
+        p.method || order.provider,
+        JSON.stringify({ source: p.source }),
+        order.isTest,
+        now,
+        now,
+        now,
+      ]
+    );
+  }
+  const grant = await grantEntitlementsForOrderTx(tx, { ...order, status: "paid" }, product, p.providerSubId);
+  return { duplicate: !grant.granted, balance: grant.balance };
+}
+
+/**
+ * PG(토스 상점관리자 등)에서 직접 취소된 금액을 우리 DB에 맞춘다.
+ * - 이미 우리 환불 기록으로 반영된 금액이면 아무것도 하지 않는다.
+ * - 전액 취소면 남은 이용권을 모두 회수하고 주문을 환불 상태로 바꾼다.
+ * - 부분 취소면 취소 비율만큼 남은 이용권을 줄이고 주문은 결제 완료로 둔다.
+ */
+async function syncExternalCancelTx(tx: DbClient, order: Order, pgCancelledAmount: number) {
+  const refunded = await tx.queryOne<{ total: string | number | null }>(
+    "SELECT COALESCE(SUM(amount), 0) AS total FROM refunds WHERE order_id = $1 AND status = 'completed'",
+    [order.id]
+  );
+  const alreadyRefunded = Number(refunded?.total || 0);
+  const delta = Math.min(order.amount, pgCancelledAmount) - alreadyRefunded;
+  if (order.status !== "paid" || delta <= 0) {
+    return { changed: false, balance: await recomputeUserBalanceTx(tx, order.userId) };
+  }
+
+  const now = new Date().toISOString();
+  const entRows = await tx.query(
+    "SELECT * FROM entitlements WHERE user_id = $1 AND status = 'active' AND source_id = $2 FOR UPDATE",
+    [order.userId, order.id]
+  );
+  const ents = entRows.map(mapEntitlement);
+  const paymentRow = await tx.queryOne<{ id: string }>(
+    "SELECT id FROM payments WHERE order_id = $1 AND status = 'approved' ORDER BY created_at DESC LIMIT 1",
+    [order.id]
+  );
+
+  if (alreadyRefunded + delta >= order.amount) {
+    const res = await revokeOrderEntitlementsTx(tx, {
+      order,
+      paymentId: paymentRow?.id || null,
+      ents,
+      subscriptionIds: [],
+      refundAmount: delta,
+      reason: "PG 상점관리자 취소 동기화",
+      providerRefundId: null,
+      idemKey: `refund_revoke:${order.id}`,
+      now,
+    });
+    return { changed: true, balance: res.balance };
+  }
+
+  // 부분 취소: 주문 금액 대비 취소 비율만큼 지급 시간·횟수를 회수 (남은 양을 넘지 않게)
+  const fraction = delta / order.amount;
+  let revokedSec = 0;
+  let revokedCalls = 0;
+  for (const e of ents) {
+    const takeSec = Math.min(e.remainingSeconds, Math.ceil(e.grantedSeconds * fraction));
+    const takeCalls = Math.min(e.remainingCalls, Math.ceil(e.grantedCalls * fraction));
+    revokedSec += takeSec;
+    revokedCalls += takeCalls;
+    await tx.execute(
+      "UPDATE entitlements SET remaining_seconds = $1, remaining_calls = $2, updated_at = $3 WHERE id = $4",
+      [e.remainingSeconds - takeSec, e.remainingCalls - takeCalls, now, e.id]
+    );
+  }
+  const refundId = generateId("ref");
+  await tx.execute(
+    `INSERT INTO refunds (
+       id, order_id, payment_id, user_id, amount, currency, reason,
+       status, revoked_seconds, revoked_calls, provider_refund_id, is_test, created_at, updated_at
+     ) VALUES ($1, $2, $3, $4, $5, $6, 'PG 상점관리자 부분 취소 동기화', 'completed', $7, $8, NULL, $9, $10, $11)`,
+    [refundId, order.id, paymentRow?.id || null, order.userId, delta, order.currency, revokedSec, revokedCalls, order.isTest, now, now]
+  );
+  const balance = await recomputeUserBalanceTx(tx, order.userId);
+  await tx.execute(
+    `INSERT INTO usage_ledger (
+       id, user_id, delta_seconds, delta_calls, balance_after_seconds, balance_after_calls,
+       reason, reference_type, reference_id, idempotency_key, note, is_test, created_at
+     ) VALUES ($1, $2, $3, $4, $5, $6, 'refund_revoke', 'refund', $7, $8, $9, $10, $11)`,
+    [
+      generateId("ldg"),
+      order.userId,
+      -revokedSec,
+      -revokedCalls,
+      balance.availableSeconds,
+      balance.availableCalls,
+      refundId,
+      `refund_partial:${order.id}:${alreadyRefunded + delta}`,
+      `주문 ${order.orderNo} 부분 취소 ${delta.toLocaleString("ko-KR")}원 반영`,
+      order.isTest,
+      now,
+    ]
+  );
+  return { changed: true, balance };
+}
+
+/**
+ * 결제 승인 응답을 못 받았거나 승인 뒤 DB 기록이 실패해 '대기'로 남은 토스 주문을
+ * 주문번호로 토스에 다시 물어 맞춘다. 결제 완료면 이용권을 지급하고, 실패·만료면 실패로 닫는다.
+ */
+export async function reconcilePendingPgOrders(userId: string) {
+  const pg = getPaymentProvider("pg") as PaymentProviderWithOrderLookup;
+  if (!pg.isConfigured() || typeof pg.fetchPaymentByKey !== "function") {
+    return { checked: 0, approved: 0, failed: 0 };
+  }
+  const db = await getDb();
+  // 결제창에서 돌아올 때 승인 전에 남겨 둔 paymentKey가 있는 대기 주문만 다시 확인한다
+  const rows = await db.query(
+    `SELECT o.*, p.provider_tx_id AS pending_payment_key
+     FROM orders o
+     JOIN payments p ON p.order_id = o.id AND p.provider_tx_id IS NOT NULL
+     WHERE o.user_id = $1 AND o.provider = 'pg' AND o.status IN ('created', 'pending')
+       AND o.created_at > NOW() - INTERVAL '7 days'
+     ORDER BY o.created_at DESC LIMIT 10`,
+    [userId]
+  );
+  let approved = 0;
+  let failed = 0;
+  for (const row of rows) {
+    const pending = mapOrder(row);
+    const res = await pg.fetchPaymentByKey(String(row.pending_payment_key));
+    if (!res.ok) continue;
+    const payment = res.payment;
+    if (payment.orderId !== pending.id) continue;
+    await runInTransaction(async (tx) => {
+      const order = await lockOrderWithUserTx(tx, pending.id);
+      if (!order || (order.status !== "created" && order.status !== "pending")) return;
+      const eventId = `toss:${payment.paymentKey}:${payment.status}:${payment.balanceAmount ?? ""}`;
+      const seen = await tx.queryOne<{ id: string }>("SELECT id FROM payment_events WHERE event_id = $1", [eventId]);
+      if (seen) return;
+      const now = new Date().toISOString();
+      if (payment.status === "DONE") {
+        await applyApprovedPaymentTx(tx, order, {
+          providerTxId: payment.paymentKey,
+          amount: payment.totalAmount,
+          method: payment.method || "toss",
+          source: "reconcile",
+        });
+        approved += 1;
+      } else if (payment.status === "ABORTED" || payment.status === "EXPIRED") {
+        await tx.execute("UPDATE orders SET status = 'failed', updated_at = $1 WHERE id = $2", [now, order.id]);
+        failed += 1;
+      } else {
+        return;
+      }
+      await tx.execute(
+        `INSERT INTO payment_events (id, provider, event_id, event_type, order_id, payload_json, status, processed_at, created_at)
+         VALUES ($1, 'pg', $2, $3, $4, $5::jsonb, 'processed', $6, $7)
+         ON CONFLICT (event_id) DO NOTHING`,
+        [
+          generateId("evt"),
+          eventId,
+          payment.status === "DONE" ? "payment.approved" : "payment.failed",
+          order.id,
+          JSON.stringify({ source: "reconcile", status: payment.status }),
+          now,
+          now,
+        ]
+      );
+    });
+  }
+  return { checked: rows.length, approved, failed };
+}
+
 // =========================================================================
 // 웹훅 / 플랫폼 서버 알림 처리 (멱등성 + 서명 검증 + 행 잠금)
 // =========================================================================
@@ -1016,64 +1308,27 @@ export async function processPaymentWebhook(
     }
 
     if (parsed.eventType === "payment.approved" && parsed.orderId) {
-      const orderRow = await tx.queryOne(
-        "SELECT * FROM orders WHERE id = $1 FOR UPDATE",
-        [parsed.orderId]
-      );
-      if (!orderRow) {
+      const order = await lockOrderWithUserTx(tx, parsed.orderId);
+      if (!order) {
         return { ok: false, duplicate: false, eventId: parsed.eventId, message: "ORDER_NOT_FOUND" };
       }
-      const order = mapOrder(orderRow);
-      await lockUserForUpdate(tx, order.userId);
-      // 이미 지급·환불된 주문에 늦게 온 승인 알림이 상태를 되돌리지 않게 한다
-      if (order.status === "paid" || order.status === "refunded") {
-        return { ok: true, duplicate: true, eventId: parsed.eventId };
+      const res = await applyApprovedPaymentTx(tx, order, {
+        providerTxId: parsed.providerTxId,
+        amount: parsed.amount,
+        method: parsed.method,
+        providerSubId: parsed.providerSubId,
+        source: "webhook",
+      });
+      return { ok: true, duplicate: res.duplicate, eventId: parsed.eventId, balance: res.balance };
+    }
+
+    if (parsed.eventType === "payment.cancelled" && parsed.orderId) {
+      const order = await lockOrderWithUserTx(tx, parsed.orderId);
+      if (!order) {
+        return { ok: false, duplicate: false, eventId: parsed.eventId, message: "ORDER_NOT_FOUND" };
       }
-      if (typeof parsed.amount === "number" && parsed.amount !== order.amount) {
-        throw new Error("WEBHOOK_AMOUNT_MISMATCH");
-      }
-      const product = await getProductById(order.productId, tx);
-      if (!product) throw new Error("PRODUCT_NOT_FOUND");
-      await tx.execute("UPDATE orders SET status = 'paid', updated_at = $1 WHERE id = $2", [
-        now,
-        order.id,
-      ]);
-      // 승인 처리보다 웹훅이 먼저 와도 환불할 수 있도록 결제 키를 남긴다
-      if (parsed.providerTxId) {
-        await tx.execute(
-          `INSERT INTO payments (
-             id, order_id, user_id, provider, provider_tx_id, amount, currency,
-             status, method, safe_metadata_json, is_test, approved_at, failed_reason, created_at, updated_at
-           ) VALUES ($1, $2, $3, $4, $5, $6, $7, 'approved', $8, $9::jsonb, $10, $11, NULL, $12, $13)
-           ON CONFLICT (provider_tx_id) DO UPDATE SET
-             status = 'approved',
-             approved_at = EXCLUDED.approved_at,
-             failed_reason = NULL,
-             updated_at = EXCLUDED.updated_at`,
-          [
-            generateId("pay"),
-            order.id,
-            order.userId,
-            order.provider,
-            parsed.providerTxId,
-            order.amount,
-            order.currency,
-            parsed.method || order.provider,
-            JSON.stringify({ source: "webhook" }),
-            order.isTest,
-            now,
-            now,
-            now,
-          ]
-        );
-      }
-      const grant = await grantEntitlementsForOrderTx(tx, order, product, parsed.providerSubId);
-      return {
-        ok: true,
-        duplicate: !grant.granted,
-        eventId: parsed.eventId,
-        balance: grant.balance,
-      };
+      const res = await syncExternalCancelTx(tx, order, parsed.cancelledAmount ?? order.amount);
+      return { ok: true, duplicate: !res.changed, eventId: parsed.eventId, balance: res.balance };
     }
 
     if (parsed.eventType === "subscription.renewed" && parsed.providerSubId) {
@@ -1115,13 +1370,37 @@ export async function processPaymentWebhook(
 }
 
 // =========================================================================
-// 환불 및 이용권 회수 (행 잠금 + 원자적 회수 + 멱등 원장)
+// 환불 및 이용권 회수 (행 잠금 + 잔여분 비례 환불 + 멱등 원장)
 // =========================================================================
+
+/**
+ * 주문으로 받은 이용권 중 아직 쓰지 않은 비율 (0~1).
+ * 시간·횟수가 함께 있는 상품(횟수권)은 더 많이 쓴 쪽 기준으로 본다.
+ * 만료·회수된 이용권은 남은 이용분이 없는 것으로 본다.
+ */
+function unusedRatioOfEntitlements(ents: EntitlementRecord[]): number {
+  const ratios: number[] = [];
+  for (const e of ents) {
+    if (e.status !== "active") continue;
+    if (e.grantedSeconds > 0) ratios.push(e.remainingSeconds / e.grantedSeconds);
+    if (e.grantedCalls > 0) ratios.push(e.remainingCalls / e.grantedCalls);
+  }
+  if (ratios.length === 0) return 0;
+  return Math.max(0, Math.min(1, ...ratios));
+}
+
+/** 원 단위 비례 환불액. 1원 미만은 버린다 */
+export function proratedRefundAmount(orderAmount: number, unusedRatio: number): number {
+  return Math.max(0, Math.floor(orderAmount * unusedRatio));
+}
+
 export async function refundOrder(params: {
   orderId: string;
   userId?: string;
   reason: string;
   isAdmin?: boolean;
+  /** 관리자 전용: 서비스 장애 등 사업자 책임이면 사용분과 관계없이 전액 환불 */
+  fullRefund?: boolean;
 }) {
   const db = await getDb();
   const orderRow = params.isAdmin
@@ -1133,28 +1412,15 @@ export async function refundOrder(params: {
 
   if (!orderRow) throw new Error("ORDER_NOT_FOUND");
   const initialOrder = mapOrder(orderRow);
-  if (initialOrder.status !== "paid") {
+  if (initialOrder.status !== "paid" && initialOrder.status !== "refunded") {
     throw new Error("ORDER_NOT_REFUNDABLE");
   }
-
-  const paymentRow = await db.queryOne(
-    "SELECT * FROM payments WHERE order_id = $1 AND status = 'approved' ORDER BY created_at DESC LIMIT 1",
-    [initialOrder.id]
-  );
-  const payment = paymentRow ? mapPayment(paymentRow) : null;
-
   const provider = getPaymentProvider(initialOrder.provider);
-  const providerRefund = await provider.cancelOrRefundPayment({
-    order: initialOrder,
-    providerTxId: payment?.providerTxId || null,
-    amount: initialOrder.amount,
-    reason: params.reason || "보호자 환불 요청",
-  });
+  const fullRefund = Boolean(params.isAdmin && params.fullRefund);
 
-  if (!providerRefund.ok) {
-    throw new Error(providerRefund.error || "REFUND_PROVIDER_REJECTED");
-  }
-
+  // 환불액 계산 → PG 취소 → 이용권 회수를 한 트랜잭션에서 사용자 행을 잠근 채 처리한다.
+  // 계산과 회수 사이에 통화가 시간을 써서 환불액이 어긋나는 일을 막기 위함.
+  // PG 취소는 성공했는데 DB 반영이 실패하면, 같은 멱등 키로 다시 요청하거나 취소 웹훅이 맞춘다.
   return runInTransaction(async (tx) => {
     await lockUserForUpdate(tx, initialOrder.userId);
     const lockedOrderRow = await tx.queryOne(
@@ -1164,9 +1430,7 @@ export async function refundOrder(params: {
     if (!lockedOrderRow) throw new Error("ORDER_NOT_FOUND");
     const order = mapOrder(lockedOrderRow);
 
-    const now = new Date().toISOString();
     const idemKey = `refund_revoke:${order.id}`;
-
     const existingLedger = await tx.queryOne<{ id: string }>(
       "SELECT id FROM usage_ledger WHERE idempotency_key = $1",
       [idemKey]
@@ -1178,102 +1442,204 @@ export async function refundOrder(params: {
         balance: await recomputeUserBalanceTx(tx, order.userId),
       };
     }
+    if (order.status !== "paid") throw new Error("ORDER_NOT_REFUNDABLE");
+
+    // 진행 중인 통화가 있으면 사용분이 확정되지 않았으므로 환불하지 않는다 (끊긴 통화는 먼저 정산)
+    await settleStaleCallSessionsTx(tx, order.userId);
+    const liveCall = await tx.queryOne<{ id: string }>(
+      `SELECT id FROM call_sessions
+       WHERE user_id = $1 AND status IN ('issued', 'connected', 'conversation_started') AND deducted_at IS NULL
+       LIMIT 1`,
+      [order.userId]
+    );
+    if (liveCall) throw new Error("REFUND_BLOCKED_CALL_IN_PROGRESS");
+
+    const paymentRow = await tx.queryOne(
+      "SELECT * FROM payments WHERE order_id = $1 AND status = 'approved' ORDER BY created_at DESC LIMIT 1",
+      [order.id]
+    );
+    const payment = paymentRow ? mapPayment(paymentRow) : null;
 
     const subRows = await tx.query<{ id: string }>(
       "SELECT id FROM subscriptions WHERE user_id = $1 AND provider_sub_id = $2 FOR UPDATE",
       [order.userId, `sub_${order.orderNo}`]
     );
     const sourceIds = [order.id, ...subRows.map((s) => s.id)];
-
     const entRows = await tx.query(
       "SELECT * FROM entitlements WHERE user_id = $1 AND status = 'active' AND source_id = ANY($2::text[]) FOR UPDATE",
       [order.userId, sourceIds]
     );
+    const ents = entRows.map(mapEntitlement);
 
-    let revokedSec = 0;
-    let revokedCalls = 0;
-    for (const r of entRows) {
-      const e = mapEntitlement(r);
-      revokedSec += e.remainingSeconds;
-      revokedCalls += e.remainingCalls;
-      await tx.execute(
-        "UPDATE entitlements SET status = 'revoked', remaining_seconds = 0, remaining_calls = 0, updated_at = $1 WHERE id = $2",
-        [now, e.id]
-      );
-    }
-
-    for (const s of subRows) {
-      await tx.execute(
-        "UPDATE subscriptions SET status = 'cancelled', auto_renew = FALSE, next_billing_at = NULL, cancelled_at = $1, cancel_reason = $2, updated_at = $3 WHERE id = $4",
-        [now, params.reason || "환불로 인한 구독 해지", now, s.id]
-      );
-    }
-
-    await tx.execute("UPDATE orders SET status = 'refunded', updated_at = $1 WHERE id = $2", [
-      now,
-      order.id,
-    ]);
-    if (payment) {
-      await tx.execute("UPDATE payments SET status = 'refunded', updated_at = $1 WHERE id = $2", [
-        now,
-        payment.id,
-      ]);
-    }
-
-    const refundId = generateId("ref");
-    await tx.execute(
-      `INSERT INTO refunds (
-         id, order_id, payment_id, user_id, amount, currency, reason,
-         status, revoked_seconds, revoked_calls, provider_refund_id, is_test, created_at, updated_at
-       ) VALUES ($1, $2, $3, $4, $5, $6, $7, 'completed', $8, $9, $10, $11, $12, $13)`,
-      [
-        refundId,
-        order.id,
-        payment?.id || null,
-        order.userId,
-        order.amount,
-        order.currency,
-        params.reason || "보호자 환불 요청",
-        revokedSec,
-        revokedCalls,
-        providerRefund.providerRefundId || null,
-        order.isTest,
-        now,
-        now,
-      ]
+    const unusedRatio = fullRefund ? 1 : unusedRatioOfEntitlements(ents);
+    // 상점관리자 부분 취소 등으로 이미 돌려준 금액은 빼고, 남은 결제 금액을 넘지 않게
+    const refundedRow = await tx.queryOne<{ total: string | number | null }>(
+      "SELECT COALESCE(SUM(amount), 0) AS total FROM refunds WHERE order_id = $1 AND status = 'completed'",
+      [order.id]
     );
-
-    const balance = await recomputeUserBalanceTx(tx, order.userId);
-
-    await tx.execute(
-      `INSERT INTO usage_ledger (
-         id, user_id, delta_seconds, delta_calls, balance_after_seconds, balance_after_calls,
-         reason, reference_type, reference_id, idempotency_key, note, is_test, created_at
-       ) VALUES ($1, $2, $3, $4, $5, $6, 'refund_revoke', 'refund', $7, $8, $9, $10, $11)`,
-      [
-        generateId("ldg"),
-        order.userId,
-        -revokedSec,
-        -revokedCalls,
-        balance.availableSeconds,
-        balance.availableCalls,
-        refundId,
-        idemKey,
-        `주문 ${order.orderNo} 환불 및 미사용 이용권 회수`,
-        order.isTest,
-        now,
-      ]
+    const alreadyRefunded = Number(refundedRow?.total || 0);
+    const refundAmount = Math.min(
+      proratedRefundAmount(order.amount, unusedRatio),
+      order.amount - alreadyRefunded
     );
+    if (refundAmount <= 0) {
+      throw new Error("REFUND_NOTHING_REMAINING");
+    }
+
+    const providerRefund = await provider.cancelOrRefundPayment({
+      order,
+      providerTxId: payment?.providerTxId || null,
+      amount: refundAmount,
+      reason: params.reason || "보호자 환불 요청",
+      idempotencyKey: `refund_${order.id}`,
+    });
+    if (!providerRefund.ok) {
+      throw new Error(providerRefund.error || "REFUND_PROVIDER_REJECTED");
+    }
+
+    const result = await revokeOrderEntitlementsTx(tx, {
+      order,
+      paymentId: payment?.id || null,
+      ents,
+      subscriptionIds: subRows.map((s) => s.id),
+      refundAmount,
+      reason: params.reason || "보호자 환불 요청",
+      providerRefundId: providerRefund.providerRefundId || null,
+      idemKey,
+      now: new Date().toISOString(),
+    });
 
     return {
       ok: true,
       duplicate: false,
-      refundId,
-      revokedSeconds: revokedSec,
-      revokedCalls,
-      balance,
+      refundId: result.refundId,
+      refundAmount,
+      unusedRatio,
+      revokedSeconds: result.revokedSeconds,
+      revokedCalls: result.revokedCalls,
+      balance: result.balance,
     };
   });
+}
+
+/** 환불 전에 보호자에게 보여 줄 예상 환불액 (읽기 전용, 실제 환불 때 잠금 상태에서 다시 계산) */
+export async function previewRefund(params: { orderId: string; userId: string }) {
+  const db = await getDb();
+  const orderRow = await db.queryOne("SELECT * FROM orders WHERE id = $1 AND user_id = $2", [
+    params.orderId,
+    params.userId,
+  ]);
+  if (!orderRow) throw new Error("ORDER_NOT_FOUND");
+  const order = mapOrder(orderRow);
+  if (order.status !== "paid") throw new Error("ORDER_NOT_REFUNDABLE");
+  const entRows = await db.query(
+    "SELECT * FROM entitlements WHERE user_id = $1 AND status = 'active' AND source_id = $2",
+    [order.userId, order.id]
+  );
+  const refunded = await db.queryOne<{ total: string | number | null }>(
+    "SELECT COALESCE(SUM(amount), 0) AS total FROM refunds WHERE order_id = $1 AND status = 'completed'",
+    [order.id]
+  );
+  const unusedRatio = unusedRatioOfEntitlements(entRows.map(mapEntitlement));
+  const refundAmount = Math.min(
+    proratedRefundAmount(order.amount, unusedRatio),
+    order.amount - Number(refunded?.total || 0)
+  );
+  return { orderId: order.id, orderAmount: order.amount, unusedRatio, refundAmount };
+}
+
+/** 환불이 확정된 주문의 남은 이용권을 회수하고 환불·원장 기록을 남긴다 (호출자가 사용자·주문 행을 잠근 상태) */
+async function revokeOrderEntitlementsTx(
+  tx: DbClient,
+  p: {
+    order: Order;
+    paymentId: string | null;
+    ents: EntitlementRecord[];
+    subscriptionIds: string[];
+    refundAmount: number;
+    reason: string;
+    providerRefundId: string | null;
+    idemKey: string;
+    now: string;
+  }
+) {
+  const { order, now } = p;
+  let revokedSec = 0;
+  let revokedCalls = 0;
+  for (const e of p.ents) {
+    if (e.status !== "active") continue;
+    revokedSec += e.remainingSeconds;
+    revokedCalls += e.remainingCalls;
+    await tx.execute(
+      "UPDATE entitlements SET status = 'revoked', remaining_seconds = 0, remaining_calls = 0, updated_at = $1 WHERE id = $2",
+      [now, e.id]
+    );
+  }
+
+  for (const subId of p.subscriptionIds) {
+    await tx.execute(
+      "UPDATE subscriptions SET status = 'cancelled', auto_renew = FALSE, next_billing_at = NULL, cancelled_at = $1, cancel_reason = $2, updated_at = $3 WHERE id = $4",
+      [now, p.reason || "환불로 인한 구독 해지", now, subId]
+    );
+  }
+
+  await tx.execute("UPDATE orders SET status = 'refunded', updated_at = $1 WHERE id = $2", [
+    now,
+    order.id,
+  ]);
+  if (p.paymentId) {
+    await tx.execute("UPDATE payments SET status = 'refunded', updated_at = $1 WHERE id = $2", [
+      now,
+      p.paymentId,
+    ]);
+  }
+
+  const refundId = generateId("ref");
+  await tx.execute(
+    `INSERT INTO refunds (
+       id, order_id, payment_id, user_id, amount, currency, reason,
+       status, revoked_seconds, revoked_calls, provider_refund_id, is_test, created_at, updated_at
+     ) VALUES ($1, $2, $3, $4, $5, $6, $7, 'completed', $8, $9, $10, $11, $12, $13)`,
+    [
+      refundId,
+      order.id,
+      p.paymentId,
+      order.userId,
+      p.refundAmount,
+      order.currency,
+      p.reason,
+      revokedSec,
+      revokedCalls,
+      p.providerRefundId,
+      order.isTest,
+      now,
+      now,
+    ]
+  );
+
+  const balance = await recomputeUserBalanceTx(tx, order.userId);
+
+  await tx.execute(
+    `INSERT INTO usage_ledger (
+       id, user_id, delta_seconds, delta_calls, balance_after_seconds, balance_after_calls,
+       reason, reference_type, reference_id, idempotency_key, note, is_test, created_at
+     ) VALUES ($1, $2, $3, $4, $5, $6, 'refund_revoke', 'refund', $7, $8, $9, $10, $11)`,
+    [
+      generateId("ldg"),
+      order.userId,
+      -revokedSec,
+      -revokedCalls,
+      balance.availableSeconds,
+      balance.availableCalls,
+      refundId,
+      p.idemKey,
+      `주문 ${order.orderNo} 환불 ${p.refundAmount.toLocaleString("ko-KR")}원 및 남은 이용권 회수`,
+      order.isTest,
+      now,
+    ]
+  );
+
+  return { refundId, revokedSeconds: revokedSec, revokedCalls, balance };
 }
 
 // =========================================================================
@@ -1518,6 +1884,8 @@ export async function restoreAndSyncUserPurchases(
 
   const provider = getPaymentProvider(providerId);
   const providerResult = await provider.restorePurchases(userId);
+  // 결제는 됐는데 승인 응답 유실 등으로 '대기'에 남은 토스 주문을 먼저 맞춘다
+  const reconciled = await reconcilePendingPgOrders(userId).catch(() => ({ checked: 0, approved: 0, failed: 0 }));
 
   const summary = await runInTransaction(async (tx) => {
     await lockUserForUpdate(tx, userId);
@@ -1544,10 +1912,13 @@ export async function restoreAndSyncUserPurchases(
   return {
     ok: providerResult.ok,
     repairedGrants: summary.repaired,
+    reconciledOrders: reconciled.approved,
     totalPaidOrders: summary.paidOrdersCount,
     balance: summary.balance,
     message:
-      summary.repaired > 0
+      reconciled.approved > 0
+        ? `결제가 확인된 주문 ${reconciled.approved}건의 이용권을 지급했습니다.`
+        : summary.repaired > 0
         ? `누락된 이용권 ${summary.repaired}건을 복원하고 잔액을 동기화했습니다.`
         : providerResult.message,
   };

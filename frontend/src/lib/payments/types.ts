@@ -52,6 +52,8 @@ export interface RefundRequestInput {
   providerTxId: string | null;
   amount: number;
   reason: string;
+  /** 같은 환불 재요청을 PG가 한 번만 처리하도록 보내는 멱등 키 */
+  idempotencyKey?: string;
 }
 
 export interface RefundResult {
@@ -87,6 +89,8 @@ export interface WebhookParseResult {
   providerTxId?: string;
   providerSubId?: string;
   amount?: number;
+  /** PG 기준 누적 취소 금액 (상점관리자 취소 동기화용) */
+  cancelledAmount?: number;
   method?: string;
   reason?: string;
   error?: string;
