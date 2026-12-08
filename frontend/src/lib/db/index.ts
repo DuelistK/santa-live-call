@@ -1,292 +1,450 @@
-// Node.js 24 내장 SQLite(node:sqlite) 기반 커머스·이용권·세션 데이터베이스 계층
+// Supabase PostgreSQL (postgres.js + Supavisor Transaction Pooler) & 개발/테스트용 임베디드 PostgreSQL(PGlite) 비동기 DB 계층
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
-import { DatabaseSync } from "node:sqlite";
+import postgres, { Sql } from "postgres";
+
+export interface DbClient {
+  query<T = Record<string, unknown>>(
+    sqlText: string,
+    params?: unknown[]
+  ): Promise<T[]>;
+  queryOne<T = Record<string, unknown>>(
+    sqlText: string,
+    params?: unknown[]
+  ): Promise<T | null>;
+  execute(sqlText: string, params?: unknown[]): Promise<{ rowCount: number }>;
+}
+
+export type DbDriverKind = "supabase_postgres" | "embedded_pglite";
+
+export class DatabaseError extends Error {
+  readonly code: string;
+  readonly isConnectionError: boolean;
+
+  constructor(message: string, code = "DB_ERROR", isConnectionError = false) {
+    super(message);
+    this.name = "DatabaseError";
+    this.code = code;
+    this.isConnectionError = isConnectionError;
+  }
+}
+
+interface GlobalDbState {
+  driver?: DbDriverKind;
+  pgSql?: Sql;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  pglite?: any;
+  pgliteDir?: string;
+  pgliteLock?: Promise<void>;
+  migrationsPromise?: Promise<void>;
+  migratedTargetKey?: string;
+}
 
 const globalForDb = globalThis as unknown as {
-  __santaSqliteDb?: DatabaseSync;
-  __santaSqlitePath?: string;
+  __santaPgState?: GlobalDbState;
 };
 
-function resolveDbPath(): string {
-  if (process.env.SANTA_DB_PATH) {
-    return path.resolve(process.env.SANTA_DB_PATH);
+function getState(): GlobalDbState {
+  if (!globalForDb.__santaPgState) {
+    globalForDb.__santaPgState = {};
   }
-  const localDataDir = path.join(process.cwd(), "data");
+  return globalForDb.__santaPgState;
+}
+
+function getConfiguredDatabaseUrl(): string | null {
+  const raw = (process.env.DATABASE_URL || "").trim();
+  if (
+    !raw ||
+    raw.startsWith("your_") ||
+    raw.includes("[YOUR-PASSWORD]") ||
+    raw.includes("your-project-ref")
+  ) {
+    return null;
+  }
+  return raw;
+}
+
+function getConfiguredDirectUrl(): string | null {
+  const raw = (process.env.DIRECT_URL || "").trim();
+  if (
+    !raw ||
+    raw.startsWith("your_") ||
+    raw.includes("[YOUR-PASSWORD]") ||
+    raw.includes("your-project-ref")
+  ) {
+    return null;
+  }
+  return raw;
+}
+
+function resolveSslOption(connectionString: string): "require" | false {
+  const explicit = (process.env.PGSSLMODE || "").toLowerCase();
+  if (explicit === "disable") return false;
+  if (explicit === "require" || explicit === "verify-full") return "require";
   try {
-    fs.mkdirSync(localDataDir, { recursive: true });
-    fs.accessSync(localDataDir, fs.constants.W_OK);
-    return path.join(localDataDir, "santa-commerce.db");
-  } catch {
-    return path.join("/tmp", "santa-commerce.db");
-  }
-}
-
-function loadSchemaSql(): string {
-  const candidates = [
-    path.join(process.cwd(), "db", "migrations", "001_commerce_schema.sql"),
-    path.join(process.cwd(), "frontend", "db", "migrations", "001_commerce_schema.sql"),
-  ];
-  for (const candidate of candidates) {
-    if (fs.existsSync(candidate)) {
-      return fs.readFileSync(candidate, "utf-8");
+    const u = new URL(connectionString);
+    if (u.hostname === "localhost" || u.hostname === "127.0.0.1") {
+      return false;
     }
+    if (u.searchParams.get("sslmode") === "disable") {
+      return false;
+    }
+  } catch {
+    // ignore URL parse error; default to require for remote hosts
   }
-  throw new Error("001_commerce_schema.sql migration file not found");
+  return "require";
 }
 
-function seedDefaultProducts(db: DatabaseSync) {
-  const countRow = db.prepare("SELECT COUNT(*) AS cnt FROM products").get() as {
-    cnt: number;
+function resolvePgliteDataDir(): string {
+  if (process.env.SANTA_PGLITE_DIR) {
+    return path.resolve(process.env.SANTA_PGLITE_DIR);
+  }
+  const localDir = path.join(process.cwd(), "data", "pglite-dev");
+  try {
+    fs.mkdirSync(localDir, { recursive: true });
+    fs.accessSync(localDir, fs.constants.W_OK);
+    return localDir;
+  } catch {
+    const tmpDir = path.join("/tmp", "santa-pglite-dev");
+    fs.mkdirSync(tmpDir, { recursive: true });
+    return tmpDir;
+  }
+}
+
+export function getActiveDbDriver(): DbDriverKind {
+  return getConfiguredDatabaseUrl() ? "supabase_postgres" : "embedded_pglite";
+}
+
+function createPgOptions(connectionString: string, forMigration = false) {
+  const isServerless = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
+  const maxPool = forMigration
+    ? 1
+    : isServerless
+    ? 1
+    : Math.max(1, parseInt(process.env.PG_POOL_MAX || "10", 10) || 10);
+
+  return {
+    // Supabase Supavisor Transaction Pooler(:6543) 필수 옵션: 세션 단위 prepared statement 비활성화
+    prepare: false,
+    max: maxPool,
+    idle_timeout: 20,
+    connect_timeout: Math.max(2, parseInt(process.env.PG_CONNECT_TIMEOUT_SEC || "8", 10) || 8),
+    max_lifetime: 60 * 30,
+    ssl: resolveSslOption(connectionString),
+    onnotice: () => {},
   };
-  if (countRow.cnt > 0) return;
+}
 
-  const now = new Date().toISOString();
-  const seasonEnd = `${new Date().getFullYear()}-12-31T23:59:59.000Z`;
+function wrapDbError(err: unknown): DatabaseError {
+  if (err instanceof DatabaseError) return err;
+  const e = err as { code?: string; message?: string; errno?: string };
+  const code = String(e?.code || e?.errno || "DB_QUERY_ERROR");
+  const rawMsg = String(e?.message || "Database operation failed");
+  const isConn =
+    code === "ECONNREFUSED" ||
+    code === "ENOTFOUND" ||
+    code === "ETIMEDOUT" ||
+    code === "CONNECT_TIMEOUT" ||
+    code === "28P01" ||
+    code === "3D000" ||
+    code === "57P01" ||
+    rawMsg.toLowerCase().includes("connect") ||
+    rawMsg.toLowerCase().includes("timeout");
 
-  const defaults = [
-    {
-      id: "prod_time_5m",
-      code: "TIME_PACK_5M",
-      name: "산타 통화 5분 충전권",
-      subtitle: "필요할 때 바로 쓰는 일회성 시간 충전",
-      description:
-        "산타할아버지와의 실시간 영상통화 5분(300초)을 충전합니다. 한 번에 다 쓰지 않아도 유효기간 동안 이어서 사용할 수 있어요.",
-      product_type: "one_time_time",
-      price_amount: 3900,
-      currency: "KRW",
-      price_status: "tentative",
-      grant_seconds: 300,
-      grant_call_count: 0,
-      validity_days: 90,
-      billing_cycle: "none",
-      season_end_at: null,
-      premium_content: 0,
-      features_json: JSON.stringify([
-        "실시간 양방향 산타 영상통화 5분 제공",
-        "통화 연결 실패·대화 시작 전 미차감 보장",
-        "하이라이트 영상 저장 및 부모 비밀 리포트 포함",
-      ]),
-      terms_summary:
-        "일회성 결제(자동 갱신 없음) · 구매일로부터 90일 유효 · 미사용 시 7일 이내 전액 환불 가능",
-      is_active: 1,
-      sort_order: 10,
-    },
-    {
-      id: "prod_count_3",
-      code: "CALL_COUNT_3",
-      name: "산타 통화 3회 이용권",
-      subtitle: "형제·자매 또는 3일 나눠 쓰기 좋은 횟수권",
-      description:
-        "최대 3회(회당 기본 3분, 총 9분 풀 지원) 영상통화를 즐길 수 있는 횟수 기반 이용권입니다.",
-      product_type: "one_time_count",
-      price_amount: 6900,
-      currency: "KRW",
-      price_status: "tentative",
-      grant_seconds: 540,
-      grant_call_count: 3,
-      validity_days: 120,
-      billing_cycle: "none",
-      season_end_at: null,
-      premium_content: 0,
-      features_json: JSON.stringify([
-        "산타 영상통화 3회(총 9분) 이용 가능",
-        "다자녀 프로필과 자유롭게 나누어 사용",
-        "산타 기억 연동(지난 약속·소원 기억)",
-      ]),
-      terms_summary:
-        "일회성 결제(자동 갱신 없음) · 구매일로부터 120일 유효 · 미사용 회차 기준 환불 정책 적용",
-      is_active: 1,
-      sort_order: 20,
-    },
-    {
-      id: "prod_split_15m",
-      code: "SPLIT_TIME_15M",
-      name: "나눠 쓰는 15분 패밀리 타임권",
-      subtitle: "초 단위로 차감되어 여러 번 나눠 쓰는 시간제",
-      description:
-        "총 15분(900초)을 실제 대화한 시간만 초 단위로 차감해 여러 날에 걸쳐 여유롭게 나눠 사용할 수 있습니다.",
-      product_type: "one_time_split",
-      price_amount: 9900,
-      currency: "KRW",
-      price_status: "tentative",
-      grant_seconds: 900,
-      grant_call_count: 0,
-      validity_days: 180,
-      billing_cycle: "none",
-      season_end_at: null,
-      premium_content: 0,
-      features_json: JSON.stringify([
-        "총 15분(900초) 초 단위 정밀 분할 사용",
-        "예약 수신 전화·습관 도장판 연동",
-        "구매일로부터 180일 넉넉한 유효기간",
-      ]),
-      terms_summary:
-        "일회성 결제(자동 갱신 없음) · 구매일로부터 180일 유효 · 미사용 시간 환불 규정 적용",
-      is_active: 1,
-      sort_order: 30,
-    },
-    {
-      id: "prod_sub_monthly",
-      code: "SUB_NORTHPOLE_MONTHLY",
-      name: "북극 패밀리 월간 구독",
-      subtitle: "매달 산타 통화 + 프리미엄 편지·어드벤트 혜택",
-      description:
-        "매달 영상통화 20분(1,200초)이 자동 충전되고, 프리미엄 황금 편지지·시즌 전용 산타 스토리를 이용할 수 있습니다.",
-      product_type: "subscription",
-      price_amount: 11900,
-      currency: "KRW",
-      price_status: "tentative",
-      grant_seconds: 1200,
-      grant_call_count: 0,
-      validity_days: 30,
-      billing_cycle: "monthly",
-      season_end_at: null,
-      premium_content: 1,
-      features_json: JSON.stringify([
-        "매월 실시간 영상통화 20분 자동 제공",
-        "프리미엄 황금 왁스실 산타 편지 테마 해금",
-        "어드벤트 스페셜 보너스 및 다자녀 무제한 프로필",
-        "언제든 다음 결제일 전 위약금 없이 해지 가능",
-      ]),
-      terms_summary:
-        "월간 자동 갱신 구독 · 결제 주기 매월 1회 · 해지 시 현재 결제 기간 만료일까지 혜택 유지",
-      is_active: 1,
-      sort_order: 40,
-    },
-    {
-      id: "prod_sub_yearly",
-      code: "SUB_NORTHPOLE_YEARLY",
-      name: "북극 패밀리 연간 구독",
-      subtitle: "1년 내내 생일·어린이날·크리스마스까지",
-      description:
-        "연간 결제 시 240분(14,400초)의 넉넉한 통화 시간과 모든 프리미엄 콘텐츠 접근 권한을 제공합니다.",
-      product_type: "subscription",
-      price_amount: 99000,
-      currency: "KRW",
-      price_status: "tentative",
-      grant_seconds: 14400,
-      grant_call_count: 0,
-      validity_days: 365,
-      billing_cycle: "yearly",
-      season_end_at: null,
-      premium_content: 1,
-      features_json: JSON.stringify([
-        "연간 영상통화 240분 제공 (월간 대비 약 30% 절약)",
-        "모든 프리미엄 편지지·시즌 콘텐츠 무제한 이용",
-        "연간 결제 예정일 사전 안내 및 언제든 자동갱신 해지",
-      ]),
-      terms_summary:
-        "연간 자동 갱신 구독 · 결제 주기 연 1회 · 해지 시 잔여 기간 동안 계속 이용 가능",
-      is_active: 1,
-      sort_order: 50,
-    },
-    {
-      id: "prod_season_xmas",
-      code: "SEASON_PASS_CHRISTMAS",
-      name: "크리스마스 시즌 패스",
-      subtitle: "12월 한 달, 크리스마스 이브까지 완벽 대비",
-      description:
-        "크리스마스 시즌 종료일까지 영상통화 30분(1,800초)과 시즌 한정 프리미엄 콘텐츠를 자동 갱신 부담 없이 누릴 수 있습니다.",
-      product_type: "season_pass",
-      price_amount: 14900,
-      currency: "KRW",
-      price_status: "tentative",
-      grant_seconds: 1800,
-      grant_call_count: 0,
-      validity_days: null,
-      billing_cycle: "none",
-      season_end_at: seasonEnd,
-      premium_content: 1,
-      features_json: JSON.stringify([
-        "크리스마스 시즌 종료일까지 영상통화 30분 제공",
-        "자동 갱신 없는 깔끔한 시즌 기간제 이용권",
-        "시즌 한정 오로라 편지지 · 이브 스페셜 산타 추적 해금",
-      ]),
-      terms_summary: `시즌 기간제(자동 갱신 없음) · 시즌 종료일(${seasonEnd.slice(
-        0,
-        10
-      )})까지 이용 가능`,
-      is_active: 1,
-      sort_order: 60,
-    },
+  // DB 비밀번호나 호스트 주소가 에러 메시지에 노출되지 않도록 정제
+  const safeMsg = isConn
+    ? `데이터베이스 연결에 실패했습니다 (${code}). DATABASE_URL 및 네트워크 상태를 확인해 주세요.`
+    : rawMsg.replace(/postgres(?:ql)?:\/\/[^\s]+/gi, "[REDACTED_DB_URL]");
+
+  return new DatabaseError(safeMsg, code, isConn);
+}
+
+function loadPostgresMigrationFiles(): Array<{ version: string; sql: string }> {
+  const candidates = [
+    path.join(process.cwd(), "db", "migrations", "postgres"),
+    path.join(process.cwd(), "frontend", "db", "migrations", "postgres"),
   ];
+  const dir = candidates.find((d) => fs.existsSync(d));
+  if (!dir) {
+    throw new DatabaseError("PostgreSQL 마이그레이션 디렉토리를 찾을 수 없습니다.", "MIGRATION_DIR_MISSING");
+  }
+  const files = fs
+    .readdirSync(dir)
+    .filter((f) => f.endsWith(".sql"))
+    .sort();
 
-  const stmt = db.prepare(`
-    INSERT INTO products (
-      id, code, name, subtitle, description, product_type,
-      price_amount, currency, price_status, grant_seconds, grant_call_count,
-      validity_days, billing_cycle, season_end_at, premium_content,
-      features_json, terms_summary, is_active, sort_order, created_at, updated_at
-    ) VALUES (
-      ?, ?, ?, ?, ?, ?,
-      ?, ?, ?, ?, ?,
-      ?, ?, ?, ?,
-      ?, ?, ?, ?, ?, ?
-    )
-  `);
+  return files.map((file) => ({
+    version: file,
+    sql: fs.readFileSync(path.join(dir, file), "utf-8"),
+  }));
+}
 
-  for (const p of defaults) {
-    stmt.run(
-      p.id,
-      p.code,
-      p.name,
-      p.subtitle,
-      p.description,
-      p.product_type,
-      p.price_amount,
-      p.currency,
-      p.price_status,
-      p.grant_seconds,
-      p.grant_call_count,
-      p.validity_days,
-      p.billing_cycle,
-      p.season_end_at,
-      p.premium_content,
-      p.features_json,
-      p.terms_summary,
-      p.is_active,
-      p.sort_order,
-      now,
-      now
+function wrapPostgresSql(sqlClient: Sql): DbClient {
+  return {
+    async query<T = Record<string, unknown>>(sqlText: string, params: unknown[] = []): Promise<T[]> {
+      try {
+        const rows = await sqlClient.unsafe(sqlText, params as never[]);
+        return Array.from(rows) as unknown as T[];
+      } catch (err) {
+        throw wrapDbError(err);
+      }
+    },
+    async queryOne<T = Record<string, unknown>>(
+      sqlText: string,
+      params: unknown[] = []
+    ): Promise<T | null> {
+      const rows = await this.query<T>(sqlText, params);
+      return rows[0] ?? null;
+    },
+    async execute(sqlText: string, params: unknown[] = []): Promise<{ rowCount: number }> {
+      try {
+        const res = await sqlClient.unsafe(sqlText, params as never[]);
+        return { rowCount: typeof res.count === "number" ? res.count : res.length };
+      } catch (err) {
+        throw wrapDbError(err);
+      }
+    },
+  };
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function wrapPgliteClient(pg: any): DbClient {
+  return {
+    async query<T = Record<string, unknown>>(sqlText: string, params: unknown[] = []): Promise<T[]> {
+      try {
+        const res = await pg.query(sqlText, params);
+        return (res.rows || []) as T[];
+      } catch (err) {
+        throw wrapDbError(err);
+      }
+    },
+    async queryOne<T = Record<string, unknown>>(
+      sqlText: string,
+      params: unknown[] = []
+    ): Promise<T | null> {
+      const rows = await this.query<T>(sqlText, params);
+      return rows[0] ?? null;
+    },
+    async execute(sqlText: string, params: unknown[] = []): Promise<{ rowCount: number }> {
+      try {
+        const res = await pg.query(sqlText, params);
+        return { rowCount: Number(res.affectedRows ?? res.rows?.length ?? 0) };
+      } catch (err) {
+        throw wrapDbError(err);
+      }
+    },
+  };
+}
+
+async function ensureBackendInitialized(): Promise<GlobalDbState> {
+  const state = getState();
+  const dbUrl = getConfiguredDatabaseUrl();
+
+  if (dbUrl) {
+    if (!state.pgSql || state.migratedTargetKey !== dbUrl) {
+      if (state.pgSql) {
+        await state.pgSql.end({ timeout: 2 }).catch(() => {});
+      }
+      state.driver = "supabase_postgres";
+      state.pgSql = postgres(dbUrl, createPgOptions(dbUrl, false));
+      state.migrationsPromise = undefined;
+      state.migratedTargetKey = dbUrl;
+    }
+
+    if (process.env.SANTA_AUTO_MIGRATE !== "false") {
+      if (!state.migrationsPromise) {
+        state.migrationsPromise = applyPostgresMigrationsRemote(dbUrl).catch((err) => {
+          state.migrationsPromise = undefined;
+          throw err;
+        });
+      }
+      await state.migrationsPromise;
+    }
+    return state;
+  }
+
+  // 운영 환경(NODE_ENV=production)에서는 DATABASE_URL 미설정 시 임베디드 DB 폴백을 원칙적으로 차단합니다.
+  const allowLocalProdSmoke =
+    !process.env.VERCEL && process.env.SANTA_LOCAL_TEST_PGLITE === "1";
+  if (process.env.NODE_ENV === "production" && !allowLocalProdSmoke) {
+    throw new DatabaseError(
+      "운영 환경에서는 DATABASE_URL(Supabase PostgreSQL) 환경변수가 필수입니다.",
+      "DATABASE_URL_REQUIRED_IN_PRODUCTION",
+      true
     );
   }
-}
 
-export function getDb(): DatabaseSync {
-  const targetPath = resolveDbPath();
-  if (globalForDb.__santaSqliteDb && globalForDb.__santaSqlitePath === targetPath) {
-    return globalForDb.__santaSqliteDb;
-  }
-
-  const db = new DatabaseSync(targetPath);
-  db.exec("PRAGMA journal_mode = WAL;");
-  db.exec("PRAGMA busy_timeout = 5000;");
-  db.exec("PRAGMA foreign_keys = ON;");
-  db.exec(loadSchemaSql());
-  seedDefaultProducts(db);
-
-  globalForDb.__santaSqliteDb = db;
-  globalForDb.__santaSqlitePath = targetPath;
-  return db;
-}
-
-export function runInTransaction<T>(fn: (db: DatabaseSync) => T): T {
-  const db = getDb();
-  db.exec("BEGIN IMMEDIATE");
-  try {
-    const result = fn(db);
-    db.exec("COMMIT");
-    return result;
-  } catch (err) {
-    try {
-      db.exec("ROLLBACK");
-    } catch {
-      // ignore rollback error
+  const targetDir = resolvePgliteDataDir();
+  if (!state.pglite || state.pgliteDir !== targetDir) {
+    if (state.pglite) {
+      await state.pglite.close().catch(() => {});
     }
-    throw err;
+    const { PGlite } = await import("@electric-sql/pglite");
+    state.driver = "embedded_pglite";
+    state.pgliteDir = targetDir;
+    state.pglite = new PGlite(targetDir);
+    await state.pglite.waitReady;
+    state.migrationsPromise = undefined;
+    state.migratedTargetKey = targetDir;
   }
+
+  if (!state.migrationsPromise) {
+    state.migrationsPromise = applyPgliteMigrations(state.pglite).catch((err) => {
+      state.migrationsPromise = undefined;
+      throw err;
+    });
+  }
+  await state.migrationsPromise;
+  return state;
+}
+
+async function applyPostgresMigrationsRemote(fallbackUrl: string): Promise<void> {
+  const migrationUrl = getConfiguredDirectUrl() || fallbackUrl;
+  const migSql = postgres(migrationUrl, createPgOptions(migrationUrl, true));
+  try {
+    const migrations = loadPostgresMigrationFiles();
+    await migSql.unsafe(
+      "CREATE TABLE IF NOT EXISTS schema_migrations (version TEXT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW());"
+    );
+    const appliedRows = (await migSql.unsafe(
+      "SELECT version FROM schema_migrations"
+    )) as Array<{ version: string }>;
+    const applied = new Set(appliedRows.map((r) => r.version));
+
+    for (const m of migrations) {
+      if (applied.has(m.version)) continue;
+      await migSql.begin(async (tx) => {
+        await tx.unsafe(m.sql);
+        await tx.unsafe(
+          "INSERT INTO schema_migrations (version) VALUES ($1) ON CONFLICT (version) DO NOTHING",
+          [m.version]
+        );
+      });
+    }
+  } catch (err) {
+    throw wrapDbError(err);
+  } finally {
+    await migSql.end({ timeout: 3 }).catch(() => {});
+  }
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function applyPgliteMigrations(pglite: any): Promise<void> {
+  try {
+    const migrations = loadPostgresMigrationFiles();
+    await pglite.exec(
+      "CREATE TABLE IF NOT EXISTS schema_migrations (version TEXT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW());"
+    );
+    const appliedRes = await pglite.query("SELECT version FROM schema_migrations");
+    const applied = new Set(
+      (appliedRes.rows as Array<{ version: string }>).map((r) => r.version)
+    );
+
+    for (const m of migrations) {
+      if (applied.has(m.version)) continue;
+      await pglite.exec(m.sql);
+      await pglite.query(
+        "INSERT INTO schema_migrations (version) VALUES ($1) ON CONFLICT (version) DO NOTHING",
+        [m.version]
+      );
+    }
+  } catch (err) {
+    throw wrapDbError(err);
+  }
+}
+
+export async function getDb(): Promise<DbClient> {
+  const state = await ensureBackendInitialized();
+  if (state.driver === "supabase_postgres" && state.pgSql) {
+    return wrapPostgresSql(state.pgSql);
+  }
+  return wrapPgliteClient(state.pglite);
+}
+
+/**
+ * ACID 트랜잭션 실행기:
+ * - Supabase PostgreSQL: postgres.js `sql.begin()`으로 실제 BEGIN/COMMIT/ROLLBACK 수행
+ * - 임베디드 PGlite: 단일 연결 동시성 보호 뮤텍스 + `pglite.transaction()`으로 원자적 실행
+ */
+export async function runInTransaction<T>(
+  fn: (tx: DbClient) => Promise<T>
+): Promise<T> {
+  const state = await ensureBackendInitialized();
+
+  if (state.driver === "supabase_postgres" && state.pgSql) {
+    try {
+      return (await state.pgSql.begin(async (txSql) => {
+        const txClient = wrapPostgresSql(txSql as unknown as Sql);
+        return await fn(txClient);
+      })) as T;
+    } catch (err) {
+      if (err instanceof DatabaseError) throw err;
+      // 비즈니스 도메인 에러는 그대로 전파, 드라이버 에러만 정제
+      if (err instanceof Error && /^[A-Z0-9_:]+$/.test(err.message)) {
+        throw err;
+      }
+      throw wrapDbError(err);
+    }
+  }
+
+  // PGlite는 단일 세션이므로 동시 트랜잭션 진입을 직렬화하여 실제 PostgreSQL의 FOR UPDATE 격리와 동일하게 보장
+  const prev = state.pgliteLock || Promise.resolve();
+  let release!: () => void;
+  state.pgliteLock = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+
+  await prev;
+  try {
+    return (await state.pglite.transaction(
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      async (txPg: any) => {
+        const txClient = wrapPgliteClient(txPg);
+        return await fn(txClient);
+      }
+    )) as T;
+  } finally {
+    release();
+  }
+}
+
+/**
+ * 사용자 단위 행 잠금(SELECT ... FOR UPDATE):
+ * 멀티 인스턴스(Vercel 서버리스 등) 동시 충전/차감/환불/동시통화 경합을 PostgreSQL 행 잠금으로 원천 직렬화합니다.
+ */
+export async function lockUserForUpdate(tx: DbClient, userId: string): Promise<void> {
+  await tx.queryOne("SELECT id FROM users WHERE id = $1 FOR UPDATE", [userId]);
+}
+
+export async function checkDatabaseHealth(): Promise<{
+  ok: boolean;
+  driver: DbDriverKind;
+  error?: string;
+}> {
+  const driver = getActiveDbDriver();
+  try {
+    const db = await getDb();
+    await db.queryOne("SELECT 1 AS ok");
+    return { ok: true, driver };
+  } catch (err) {
+    const dbErr = wrapDbError(err);
+    return { ok: false, driver, error: dbErr.message };
+  }
+}
+
+export async function closeDbForTests(): Promise<void> {
+  const state = getState();
+  if (state.pgSql) {
+    await state.pgSql.end({ timeout: 2 }).catch(() => {});
+    state.pgSql = undefined;
+  }
+  if (state.pglite) {
+    await state.pglite.close().catch(() => {});
+    state.pglite = undefined;
+  }
+  state.migrationsPromise = undefined;
+  state.migratedTargetKey = undefined;
 }
 
 export function generateId(prefix: string): string {

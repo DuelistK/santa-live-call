@@ -1,15 +1,16 @@
-// 결제 취소 및 환불 + 미사용 이용권 회수 API
+// 결제 취소 및 환불 + 미사용 이용권 회수 API (PostgreSQL 행 잠금 + 멱등 원장)
 import { NextRequest, NextResponse } from "next/server";
 import {
   attachSessionCookie,
   getOrCreateSessionUser,
   verifyAdminRequest,
 } from "@/lib/auth";
+import { DatabaseError } from "@/lib/db";
 import { refundOrder } from "@/lib/payments/service";
 
 export async function POST(req: NextRequest) {
   try {
-    const user = getOrCreateSessionUser(req);
+    const user = await getOrCreateSessionUser(req);
     const adminCheck = verifyAdminRequest(req);
     const body = (await req.json()) as {
       orderId?: string;
@@ -32,6 +33,9 @@ export async function POST(req: NextRequest) {
 
     return attachSessionCookie(NextResponse.json(result), user);
   } catch (err) {
+    if (err instanceof DatabaseError && err.isConnectionError) {
+      return NextResponse.json({ error: err.message, code: err.code }, { status: 503 });
+    }
     const msg = err instanceof Error ? err.message : "REFUND_FAILED";
     const status =
       msg === "ORDER_NOT_FOUND"

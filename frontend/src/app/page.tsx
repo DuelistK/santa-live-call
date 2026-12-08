@@ -348,7 +348,7 @@ export default function HomePage() {
       })
       .catch(() => {});
 
-    fetch("/api/advent")
+    fetch(`/api/advent?childProfileId=${encodeURIComponent(activeProfileId)}`)
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
         if (Array.isArray(data?.claimedDays)) {
@@ -356,7 +356,7 @@ export default function HomePage() {
         }
       })
       .catch(() => {});
-  }, []);
+  }, [activeProfileId]);
 
   const handleOpenAdventDay = async (day: number) => {
     setSelectedAdventDay(day);
@@ -366,7 +366,7 @@ export default function HomePage() {
         await fetch("/api/advent", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ day }),
+          body: JSON.stringify({ day, childProfileId: activeProfileId }),
         });
       } catch {
         // ignore network error

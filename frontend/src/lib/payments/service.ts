@@ -1,7 +1,13 @@
-// 커머스(상품·주문·결제·구독·권한·환불·웹훅 멱등성) 및 영상통화 서버 과금·정산 핵심 서비스
+// Supabase PostgreSQL 기반 커머스(결제·구독·권한·환불·웹훅 멱등성) 및 영상통화 서버 과금·정산 핵심 서비스
+// 모든 금전·잔액·권한·세션 트랜잭션은 PostgreSQL `SELECT ... FOR UPDATE` 행 잠금 + UNIQUE 멱등성 + CHECK(>=0)으로 보호됩니다.
 import crypto from "node:crypto";
-import { DatabaseSync } from "node:sqlite";
-import { getDb, runInTransaction, generateId } from "@/lib/db";
+import {
+  DbClient,
+  generateId,
+  getDb,
+  lockUserForUpdate,
+  runInTransaction,
+} from "@/lib/db";
 import { sanitizeForStorageOrLog } from "@/lib/auth";
 import {
   AdminAuditLog,
@@ -28,15 +34,31 @@ import {
 import { PaymentVerificationInput } from "./types";
 
 // =========================================================================
-// DB Row -> 도메인 객체 매퍼
+// PostgreSQL Row -> 도메인 객체 매퍼 (TIMESTAMPTZ Date/String & JSONB 양방향 호환)
 // =========================================================================
-function mapProduct(row: Record<string, unknown>): Product {
-  let features: string[] = [];
+function toIso(val: unknown): string {
+  if (!val) return "";
+  if (val instanceof Date) return val.toISOString();
+  return String(val);
+}
+
+function toIsoOrNull(val: unknown): string | null {
+  if (val === null || val === undefined || val === "") return null;
+  if (val instanceof Date) return val.toISOString();
+  return String(val);
+}
+
+function parseJsonField<T>(val: unknown, fallback: T): T {
+  if (val === null || val === undefined) return fallback;
+  if (typeof val === "object") return val as T;
   try {
-    features = JSON.parse(String(row.features_json || "[]"));
+    return JSON.parse(String(val)) as T;
   } catch {
-    features = [];
+    return fallback;
   }
+}
+
+function mapProduct(row: Record<string, unknown>): Product {
   return {
     id: String(row.id),
     code: String(row.code),
@@ -46,54 +68,45 @@ function mapProduct(row: Record<string, unknown>): Product {
     productType: row.product_type as ProductType,
     priceAmount: Number(row.price_amount || 0),
     currency: String(row.currency || "KRW"),
-    priceStatus: (row.price_status === "confirmed" ? "confirmed" : "tentative"),
+    priceStatus: row.price_status === "confirmed" ? "confirmed" : "tentative",
     grantSeconds: Number(row.grant_seconds || 0),
     grantCallCount: Number(row.grant_call_count || 0),
-    validityDays: row.validity_days === null || row.validity_days === undefined ? null : Number(row.validity_days),
+    validityDays:
+      row.validity_days === null || row.validity_days === undefined
+        ? null
+        : Number(row.validity_days),
     billingCycle: (row.billing_cycle as Product["billingCycle"]) || "none",
-    seasonEndAt: row.season_end_at ? String(row.season_end_at) : null,
+    seasonEndAt: toIsoOrNull(row.season_end_at),
     premiumContent: Boolean(row.premium_content),
-    features,
+    features: parseJsonField<string[]>(row.features_json, []),
     termsSummary: String(row.terms_summary || ""),
     isActive: Boolean(row.is_active),
     sortOrder: Number(row.sort_order || 100),
-    createdAt: String(row.created_at),
-    updatedAt: String(row.updated_at),
+    createdAt: toIso(row.created_at),
+    updatedAt: toIso(row.updated_at),
   };
 }
 
 function mapOrder(row: Record<string, unknown>): Order {
-  let snapshot: Partial<Product> = {};
-  try {
-    snapshot = JSON.parse(String(row.product_snapshot_json || "{}"));
-  } catch {
-    snapshot = {};
-  }
   return {
     id: String(row.id),
     orderNo: String(row.order_no),
     userId: String(row.user_id),
     productId: String(row.product_id),
-    productSnapshot: snapshot,
+    productSnapshot: parseJsonField<Partial<Product>>(row.product_snapshot_json, {}),
     amount: Number(row.amount || 0),
     currency: String(row.currency || "KRW"),
     provider: row.provider as PaymentProviderId,
     status: row.status as Order["status"],
     isTest: Boolean(row.is_test),
-    guardianVerifiedAt: row.guardian_verified_at ? String(row.guardian_verified_at) : null,
+    guardianVerifiedAt: toIsoOrNull(row.guardian_verified_at),
     idempotencyKey: row.idempotency_key ? String(row.idempotency_key) : null,
-    createdAt: String(row.created_at),
-    updatedAt: String(row.updated_at),
+    createdAt: toIso(row.created_at),
+    updatedAt: toIso(row.updated_at),
   };
 }
 
 function mapPayment(row: Record<string, unknown>): PaymentRecord {
-  let safeMetadata: Record<string, unknown> = {};
-  try {
-    safeMetadata = JSON.parse(String(row.safe_metadata_json || "{}"));
-  } catch {
-    safeMetadata = {};
-  }
   return {
     id: String(row.id),
     orderId: String(row.order_id),
@@ -104,12 +117,12 @@ function mapPayment(row: Record<string, unknown>): PaymentRecord {
     currency: String(row.currency || "KRW"),
     status: row.status as PaymentRecord["status"],
     method: String(row.method || "unknown"),
-    safeMetadata,
+    safeMetadata: parseJsonField<Record<string, unknown>>(row.safe_metadata_json, {}),
     isTest: Boolean(row.is_test),
-    approvedAt: row.approved_at ? String(row.approved_at) : null,
+    approvedAt: toIsoOrNull(row.approved_at),
     failedReason: row.failed_reason ? String(row.failed_reason) : null,
-    createdAt: String(row.created_at),
-    updatedAt: String(row.updated_at),
+    createdAt: toIso(row.created_at),
+    updatedAt: toIso(row.updated_at),
   };
 }
 
@@ -124,14 +137,14 @@ function mapSubscription(row: Record<string, unknown>): SubscriptionRecord {
     billingCycle: (row.billing_cycle as "monthly" | "yearly") || "monthly",
     status: row.status as SubscriptionRecord["status"],
     autoRenew: Boolean(row.auto_renew),
-    currentPeriodStart: String(row.current_period_start),
-    currentPeriodEnd: String(row.current_period_end),
-    nextBillingAt: row.next_billing_at ? String(row.next_billing_at) : null,
-    cancelledAt: row.cancelled_at ? String(row.cancelled_at) : null,
+    currentPeriodStart: toIso(row.current_period_start),
+    currentPeriodEnd: toIso(row.current_period_end),
+    nextBillingAt: toIsoOrNull(row.next_billing_at),
+    cancelledAt: toIsoOrNull(row.cancelled_at),
     cancelReason: row.cancel_reason ? String(row.cancel_reason) : null,
     isTest: Boolean(row.is_test),
-    createdAt: String(row.created_at),
-    updatedAt: String(row.updated_at),
+    createdAt: toIso(row.created_at),
+    updatedAt: toIso(row.updated_at),
   };
 }
 
@@ -149,11 +162,11 @@ function mapEntitlement(row: Record<string, unknown>): EntitlementRecord {
     remainingSeconds: Number(row.remaining_seconds || 0),
     grantedCalls: Number(row.granted_calls || 0),
     remainingCalls: Number(row.remaining_calls || 0),
-    startsAt: String(row.starts_at),
-    expiresAt: row.expires_at ? String(row.expires_at) : null,
+    startsAt: toIso(row.starts_at),
+    expiresAt: toIsoOrNull(row.expires_at),
     isTest: Boolean(row.is_test),
-    createdAt: String(row.created_at),
-    updatedAt: String(row.updated_at),
+    createdAt: toIso(row.created_at),
+    updatedAt: toIso(row.updated_at),
   };
 }
 
@@ -171,7 +184,7 @@ function mapLedger(row: Record<string, unknown>): UsageLedgerEntry {
     idempotencyKey: String(row.idempotency_key),
     note: String(row.note || ""),
     isTest: Boolean(row.is_test),
-    createdAt: String(row.created_at),
+    createdAt: toIso(row.created_at),
   };
 }
 
@@ -183,19 +196,19 @@ function mapCallSession(row: Record<string, unknown>): CallSessionRecord {
     avatarProvider: String(row.avatar_provider || "anam"),
     status: row.status as CallSessionRecord["status"],
     allowedSecondsAtStart: Number(row.allowed_seconds_at_start || 0),
-    startedAt: row.started_at ? String(row.started_at) : null,
-    conversationStartedAt: row.conversation_started_at ? String(row.conversation_started_at) : null,
-    lastHeartbeatAt: row.last_heartbeat_at ? String(row.last_heartbeat_at) : null,
-    endedAt: row.ended_at ? String(row.ended_at) : null,
+    startedAt: toIsoOrNull(row.started_at),
+    conversationStartedAt: toIsoOrNull(row.conversation_started_at),
+    lastHeartbeatAt: toIsoOrNull(row.last_heartbeat_at),
+    endedAt: toIsoOrNull(row.ended_at),
     serverMeasuredSeconds: Number(row.server_measured_seconds || 0),
     billedSeconds: Number(row.billed_seconds || 0),
     billedCalls: Number(row.billed_calls || 0),
     estimatedApiCostKrw: Number(row.estimated_api_cost_krw || 0),
-    deductedAt: row.deducted_at ? String(row.deducted_at) : null,
+    deductedAt: toIsoOrNull(row.deducted_at),
     endReason: row.end_reason ? String(row.end_reason) : null,
     isTest: Boolean(row.is_test),
-    createdAt: String(row.created_at),
-    updatedAt: String(row.updated_at),
+    createdAt: toIso(row.created_at),
+    updatedAt: toIso(row.updated_at),
   };
 }
 
@@ -213,8 +226,8 @@ function mapRefund(row: Record<string, unknown>): RefundRecord {
     revokedCalls: Number(row.revoked_calls || 0),
     providerRefundId: row.provider_refund_id ? String(row.provider_refund_id) : null,
     isTest: Boolean(row.is_test),
-    createdAt: String(row.created_at),
-    updatedAt: String(row.updated_at),
+    createdAt: toIso(row.created_at),
+    updatedAt: toIso(row.updated_at),
   };
 }
 
@@ -227,7 +240,6 @@ export function estimateCallApiCostKrw(
 ): number {
   if (billedSeconds <= 0) return 0;
   const minutes = billedSeconds / 60;
-  // STT(Deepgram ~6원/분) + LLM(DeepSeek ~1원/분) + TTS(ElevenLabs v4 Turbo ~28원/분) = 기본 ~35원/분
   const baseVoicePerMin = 35;
   const avatarPerMinMap: Record<string, number> = {
     anam: 110,
@@ -242,80 +254,77 @@ export function estimateCallApiCostKrw(
 }
 
 // =========================================================================
-// 잔액 재계산 & 만료 처리 (항상 active entitlements의 단일 진실 원본 유지)
+// 잔액 재계산 & 만료 처리 (호출 전 lockUserForUpdate(tx, userId)로 직렬화 보장)
 // =========================================================================
-export function recomputeUserBalanceTx(db: DatabaseSync, userId: string): UsageBalance {
+export async function recomputeUserBalanceTx(
+  tx: DbClient,
+  userId: string
+): Promise<UsageBalance> {
   const now = new Date().toISOString();
 
-  // 1. 만료된 권한 자동 만료 처리
-  db.prepare(
+  await tx.execute(
     `UPDATE entitlements
-     SET status = 'expired', remaining_seconds = 0, remaining_calls = 0, updated_at = ?
-     WHERE user_id = ? AND status = 'active' AND expires_at IS NOT NULL AND expires_at <= ?`
-  ).run(now, userId, now);
+     SET status = 'expired', remaining_seconds = 0, remaining_calls = 0, updated_at = $1
+     WHERE user_id = $2 AND status = 'active' AND expires_at IS NOT NULL AND expires_at <= $3`,
+    [now, userId, now]
+  );
 
-  // 2. 만료된 구독 자동 만료 처리
-  db.prepare(
+  await tx.execute(
     `UPDATE subscriptions
-     SET status = 'expired', auto_renew = 0, next_billing_at = NULL, updated_at = ?
-     WHERE user_id = ? AND status IN ('active', 'cancel_at_period_end', 'past_due')
-       AND current_period_end <= ?`
-  ).run(now, userId, now);
+     SET status = 'expired', auto_renew = FALSE, next_billing_at = NULL, updated_at = $1
+     WHERE user_id = $2
+       AND status IN ('active', 'cancel_at_period_end', 'past_due')
+       AND current_period_end <= $3`,
+    [now, userId, now]
+  );
 
-  // 3. 활성 권한 집계
-  const agg = db
-    .prepare(
-      `SELECT
-        COALESCE(SUM(remaining_seconds), 0) AS total_seconds,
-        COALESCE(SUM(remaining_calls), 0) AS total_calls,
-        MAX(CASE WHEN entitlement_type IN ('premium_content', 'season_pass') THEN 1 ELSE 0 END) AS has_premium,
-        MAX(CASE WHEN entitlement_type = 'season_pass' THEN expires_at ELSE NULL END) AS season_until
-       FROM entitlements
-       WHERE user_id = ? AND status = 'active'`
-    )
-    .get(userId) as {
-    total_seconds: number;
-    total_calls: number;
-    has_premium: number;
-    season_until: string | null;
-  };
+  const agg = await tx.queryOne<{
+    total_seconds: string | number;
+    total_calls: string | number;
+    has_premium: boolean;
+    season_until: unknown;
+  }>(
+    `SELECT
+       COALESCE(SUM(remaining_seconds), 0) AS total_seconds,
+       COALESCE(SUM(remaining_calls), 0) AS total_calls,
+       COALESCE(BOOL_OR(entitlement_type IN ('premium_content', 'season_pass')), FALSE) AS has_premium,
+       MAX(CASE WHEN entitlement_type = 'season_pass' THEN expires_at ELSE NULL END) AS season_until
+     FROM entitlements
+     WHERE user_id = $1 AND status = 'active'`,
+    [userId]
+  );
 
-  // 활성 구독이 있으면 프리미엄 콘텐츠 유지
-  const activeSub = db
-    .prepare(
-      `SELECT id FROM subscriptions
-       WHERE user_id = ? AND status IN ('active', 'cancel_at_period_end') AND current_period_end > ?
-       LIMIT 1`
-    )
-    .get(userId, now) as { id: string } | undefined;
+  const activeSub = await tx.queryOne<{ id: string }>(
+    `SELECT id FROM subscriptions
+     WHERE user_id = $1 AND status IN ('active', 'cancel_at_period_end') AND current_period_end > $2
+     LIMIT 1`,
+    [userId, now]
+  );
 
-  const hasPremium = agg.has_premium === 1 || Boolean(activeSub) ? 1 : 0;
+  const totalSeconds = Math.max(0, Number(agg?.total_seconds || 0));
+  const totalCalls = Math.max(0, Number(agg?.total_calls || 0));
+  const hasPremium = Boolean(agg?.has_premium) || Boolean(activeSub);
+  const seasonUntil = toIsoOrNull(agg?.season_until);
 
-  db.prepare(
+  await tx.execute(
     `INSERT INTO usage_balances (
        user_id, available_seconds, available_calls, has_premium_content, active_season_pass_until, updated_at
-     ) VALUES (?, ?, ?, ?, ?, ?)
-     ON CONFLICT(user_id) DO UPDATE SET
-       available_seconds = excluded.available_seconds,
-       available_calls = excluded.available_calls,
-       has_premium_content = excluded.has_premium_content,
-       active_season_pass_until = excluded.active_season_pass_until,
-       updated_at = excluded.updated_at`
-  ).run(
-    userId,
-    agg.total_seconds,
-    agg.total_calls,
-    hasPremium,
-    agg.season_until,
-    now
+     ) VALUES ($1, $2, $3, $4, $5, $6)
+     ON CONFLICT (user_id) DO UPDATE SET
+       available_seconds = EXCLUDED.available_seconds,
+       available_calls = EXCLUDED.available_calls,
+       has_premium_content = EXCLUDED.has_premium_content,
+       active_season_pass_until = EXCLUDED.active_season_pass_until,
+       updated_at = EXCLUDED.updated_at`,
+    [userId, totalSeconds, totalCalls, hasPremium, seasonUntil, now]
   );
 
   return {
     userId,
-    availableSeconds: agg.total_seconds,
-    availableCalls: agg.total_calls,
-    hasPremiumContent: hasPremium === 1,
-    activeSeasonPassUntil: agg.season_until,
+    availableSeconds: totalSeconds,
+    availableCalls: totalCalls,
+    hasPremiumContent: hasPremium,
+    activeSeasonPassUntil: seasonUntil,
     updatedAt: now,
   };
 }
@@ -323,37 +332,37 @@ export function recomputeUserBalanceTx(db: DatabaseSync, userId: string): UsageB
 // =========================================================================
 // 비정상 종료(하트비트 끊김) 통화 세션 자동 정산
 // =========================================================================
-export function settleStaleCallSessionsTx(
-  db: DatabaseSync,
+export async function settleStaleCallSessionsTx(
+  tx: DbClient,
   userId: string,
   staleThresholdSec = 45
-): number {
+): Promise<number> {
   const nowMs = Date.now();
   const nowIso = new Date(nowMs).toISOString();
   const cutoffIso = new Date(nowMs - staleThresholdSec * 1000).toISOString();
 
-  const staleRows = db
-    .prepare(
-      `SELECT * FROM call_sessions
-       WHERE user_id = ?
-         AND status IN ('issued', 'connected', 'conversation_started')
-         AND deducted_at IS NULL
-         AND COALESCE(last_heartbeat_at, started_at, created_at) < ?`
-    )
-    .all(userId, cutoffIso) as Record<string, unknown>[];
+  const staleRows = await tx.query(
+    `SELECT * FROM call_sessions
+     WHERE user_id = $1
+       AND status IN ('issued', 'connected', 'conversation_started')
+       AND deducted_at IS NULL
+       AND COALESCE(last_heartbeat_at, started_at, created_at) < $2
+     FOR UPDATE`,
+    [userId, cutoffIso]
+  );
 
   let settled = 0;
   for (const row of staleRows) {
     const sess = mapCallSession(row);
-    // 실제 대화가 시작되지 않았던 연결 실패/이탈 세션은 0초 차감
     if (!sess.conversationStartedAt) {
-      db.prepare(
+      await tx.execute(
         `UPDATE call_sessions
-         SET status = 'abandoned', ended_at = ?, server_measured_seconds = 0,
-             billed_seconds = 0, billed_calls = 0, deducted_at = ?,
-             end_reason = 'abandoned_before_conversation', updated_at = ?
-         WHERE id = ? AND deducted_at IS NULL`
-      ).run(nowIso, nowIso, nowIso, sess.id);
+         SET status = 'abandoned', ended_at = $1, server_measured_seconds = 0,
+             billed_seconds = 0, billed_calls = 0, deducted_at = $2,
+             end_reason = 'abandoned_before_conversation', updated_at = $3
+         WHERE id = $4 AND deducted_at IS NULL`,
+        [nowIso, nowIso, nowIso, sess.id]
+      );
       settled += 1;
       continue;
     }
@@ -368,31 +377,31 @@ export function settleStaleCallSessionsTx(
       )
     );
 
-    deductCallUsageTx(db, sess, measuredSec, "abnormal_disconnect_settled", "abandoned");
+    await deductCallUsageTx(tx, sess, measuredSec, "abnormal_disconnect_settled", "abandoned");
     settled += 1;
   }
 
   return settled;
 }
 
-// FIFO(유효기간 임박 순) 권한 차감 + 멱등 원장 기록
-function deductCallUsageTx(
-  db: DatabaseSync,
+// FIFO(유효기간 임박 순) 권한 차감 + 행 잠금(FOR UPDATE) + 멱등 원장 기록
+async function deductCallUsageTx(
+  tx: DbClient,
   session: CallSessionRecord,
   billedSeconds: number,
   endReason: string,
   finalStatus: "ended" | "abandoned" | "failed"
-): { billedSeconds: number; billedCalls: number; balance: UsageBalance } {
+): Promise<{ billedSeconds: number; billedCalls: number; balance: UsageBalance }> {
   const now = new Date().toISOString();
   const idemKey = `call_deduct:${session.id}`;
 
-  // 중복 차감 방지 (이미 원장에 기록되었으면 스킵)
-  const existingLedger = db
-    .prepare("SELECT id FROM usage_ledger WHERE idempotency_key = ?")
-    .get(idemKey) as { id: string } | undefined;
+  const existingLedger = await tx.queryOne<{ id: string }>(
+    "SELECT id FROM usage_ledger WHERE idempotency_key = $1",
+    [idemKey]
+  );
 
   if (existingLedger || session.deductedAt) {
-    const bal = recomputeUserBalanceTx(db, session.userId);
+    const bal = await recomputeUserBalanceTx(tx, session.userId);
     return {
       billedSeconds: session.billedSeconds,
       billedCalls: session.billedCalls,
@@ -404,13 +413,13 @@ function deductCallUsageTx(
   let deductedCalls = 0;
 
   if (toDeductSec > 0) {
-    const activeEnts = db
-      .prepare(
-        `SELECT * FROM entitlements
-         WHERE user_id = ? AND status = 'active' AND (remaining_seconds > 0 OR remaining_calls > 0)
-         ORDER BY CASE WHEN expires_at IS NULL THEN 1 ELSE 0 END, expires_at ASC, created_at ASC`
-      )
-      .all(session.userId) as Record<string, unknown>[];
+    const activeEnts = await tx.query(
+      `SELECT * FROM entitlements
+       WHERE user_id = $1 AND status = 'active' AND (remaining_seconds > 0 OR remaining_calls > 0)
+       ORDER BY CASE WHEN expires_at IS NULL THEN 1 ELSE 0 END, expires_at ASC, created_at ASC
+       FOR UPDATE`,
+      [session.userId]
+    );
 
     let remainingToDeduct = toDeductSec;
     for (const entRow of activeEnts) {
@@ -418,15 +427,16 @@ function deductCallUsageTx(
       const ent = mapEntitlement(entRow);
       if (ent.remainingSeconds > 0) {
         const take = Math.min(ent.remainingSeconds, remainingToDeduct);
-        const nextRemSec = ent.remainingSeconds - take;
+        const nextRemSec = Math.max(0, ent.remainingSeconds - take);
         let nextRemCalls = ent.remainingCalls;
         if (ent.remainingCalls > 0 && deductedCalls === 0) {
           nextRemCalls = Math.max(0, ent.remainingCalls - 1);
           deductedCalls = 1;
         }
-        db.prepare(
-          `UPDATE entitlements SET remaining_seconds = ?, remaining_calls = ?, updated_at = ? WHERE id = ?`
-        ).run(nextRemSec, nextRemCalls, now, ent.id);
+        await tx.execute(
+          "UPDATE entitlements SET remaining_seconds = $1, remaining_calls = $2, updated_at = $3 WHERE id = $4",
+          [nextRemSec, nextRemCalls, now, ent.id]
+        );
         remainingToDeduct -= take;
       }
     }
@@ -435,45 +445,48 @@ function deductCallUsageTx(
 
   const estCost = estimateCallApiCostKrw(toDeductSec, session.avatarProvider);
 
-  db.prepare(
+  await tx.execute(
     `UPDATE call_sessions
-     SET status = ?, ended_at = ?, server_measured_seconds = ?,
-         billed_seconds = ?, billed_calls = ?, estimated_api_cost_krw = ?,
-         deducted_at = ?, end_reason = ?, updated_at = ?
-     WHERE id = ?`
-  ).run(
-    finalStatus,
-    now,
-    billedSeconds,
-    toDeductSec,
-    deductedCalls,
-    estCost,
-    now,
-    endReason,
-    now,
-    session.id
+     SET status = $1, ended_at = $2, server_measured_seconds = $3,
+         billed_seconds = $4, billed_calls = $5, estimated_api_cost_krw = $6,
+         deducted_at = $7, end_reason = $8, updated_at = $9
+     WHERE id = $10`,
+    [
+      finalStatus,
+      now,
+      Math.max(0, Math.round(billedSeconds)),
+      toDeductSec,
+      deductedCalls,
+      estCost,
+      now,
+      endReason,
+      now,
+      session.id,
+    ]
   );
 
-  const balance = recomputeUserBalanceTx(db, session.userId);
+  const balance = await recomputeUserBalanceTx(tx, session.userId);
 
   if (toDeductSec > 0 || deductedCalls > 0) {
-    db.prepare(
+    await tx.execute(
       `INSERT INTO usage_ledger (
          id, user_id, delta_seconds, delta_calls, balance_after_seconds, balance_after_calls,
          reason, reference_type, reference_id, idempotency_key, note, is_test, created_at
-       ) VALUES (?, ?, ?, ?, ?, ?, 'call_deduction', 'call_session', ?, ?, ?, ?, ?)`
-    ).run(
-      generateId("ldg"),
-      session.userId,
-      -toDeductSec,
-      -deductedCalls,
-      balance.availableSeconds,
-      balance.availableCalls,
-      session.id,
-      idemKey,
-      `영상통화 ${toDeductSec}초 사용 정산 (${endReason})`,
-      session.isTest ? 1 : 0,
-      now
+       ) VALUES ($1, $2, $3, $4, $5, $6, 'call_deduction', 'call_session', $7, $8, $9, $10, $11)
+       ON CONFLICT (idempotency_key) DO NOTHING`,
+      [
+        generateId("ldg"),
+        session.userId,
+        -toDeductSec,
+        -deductedCalls,
+        balance.availableSeconds,
+        balance.availableCalls,
+        session.id,
+        idemKey,
+        `영상통화 ${toDeductSec}초 사용 정산 (${endReason})`,
+        session.isTest,
+        now,
+      ]
     );
   }
 
@@ -483,23 +496,22 @@ function deductCallUsageTx(
 // =========================================================================
 // 상품 조회
 // =========================================================================
-export function listProducts(includeInactive = false): Product[] {
-  const db = getDb();
-  const rows = (
-    includeInactive
-      ? db.prepare("SELECT * FROM products ORDER BY sort_order ASC, created_at ASC").all()
-      : db
-          .prepare("SELECT * FROM products WHERE is_active = 1 ORDER BY sort_order ASC, created_at ASC")
-          .all()
-  ) as Record<string, unknown>[];
+export async function listProducts(includeInactive = false): Promise<Product[]> {
+  const db = await getDb();
+  const rows = includeInactive
+    ? await db.query("SELECT * FROM products ORDER BY sort_order ASC, created_at ASC")
+    : await db.query(
+        "SELECT * FROM products WHERE is_active = TRUE ORDER BY sort_order ASC, created_at ASC"
+      );
   return rows.map(mapProduct);
 }
 
-export function getProductById(productId: string): Product | null {
-  const db = getDb();
-  const row = db.prepare("SELECT * FROM products WHERE id = ?").get(productId) as
-    | Record<string, unknown>
-    | undefined;
+export async function getProductById(
+  productId: string,
+  client?: DbClient
+): Promise<Product | null> {
+  const db = client || (await getDb());
+  const row = await db.queryOne("SELECT * FROM products WHERE id = $1", [productId]);
   return row ? mapProduct(row) : null;
 }
 
@@ -525,16 +537,19 @@ export async function createOrder(params: {
     params.country
   );
 
-  const product = getProductById(params.productId);
+  const product = await getProductById(params.productId);
   if (!product || !product.isActive) {
     throw new Error("PRODUCT_NOT_AVAILABLE");
   }
 
-  const order = runInTransaction((db) => {
+  const order = await runInTransaction(async (tx) => {
+    await lockUserForUpdate(tx, params.userId);
+
     if (params.idempotencyKey) {
-      const existing = db
-        .prepare("SELECT * FROM orders WHERE idempotency_key = ? AND user_id = ?")
-        .get(params.idempotencyKey, params.userId) as Record<string, unknown> | undefined;
+      const existing = await tx.queryOne(
+        "SELECT * FROM orders WHERE idempotency_key = $1 AND user_id = $2",
+        [params.idempotencyKey, params.userId]
+      );
       if (existing) {
         return mapOrder(existing);
       }
@@ -547,34 +562,31 @@ export async function createOrder(params: {
       .toString("hex")
       .toUpperCase()}`;
 
-    const isTest = provider.isTestOnly ? 1 : 0;
-
-    db.prepare(
+    await tx.execute(
       `INSERT INTO orders (
          id, order_no, user_id, product_id, product_snapshot_json,
          amount, currency, provider, status, is_test, guardian_verified_at,
          idempotency_key, created_at, updated_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?)`
-    ).run(
-      orderId,
-      orderNo,
-      params.userId,
-      product.id,
-      JSON.stringify(product),
-      product.priceAmount,
-      product.currency,
-      provider.id,
-      isTest,
-      now,
-      params.idempotencyKey || null,
-      now,
-      now
+       ) VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8, 'pending', $9, $10, $11, $12, $13)`,
+      [
+        orderId,
+        orderNo,
+        params.userId,
+        product.id,
+        JSON.stringify(product),
+        product.priceAmount,
+        product.currency,
+        provider.id,
+        provider.isTestOnly,
+        now,
+        params.idempotencyKey || null,
+        now,
+        now,
+      ]
     );
 
-    const inserted = db.prepare("SELECT * FROM orders WHERE id = ?").get(orderId) as Record<
-      string,
-      unknown
-    >;
+    const inserted = await tx.queryOne("SELECT * FROM orders WHERE id = $1", [orderId]);
+    if (!inserted) throw new Error("ORDER_CREATE_FAILED");
     return mapOrder(inserted);
   });
 
@@ -583,24 +595,25 @@ export async function createOrder(params: {
 }
 
 // =========================================================================
-// 주문 승인 후 권한 지급 (멱등성 보장: payment_events + usage_ledger UNIQUE)
+// 주문 승인 후 권한 지급 (행 잠금 + usage_ledger UNIQUE 멱등성 보장)
 // =========================================================================
-function grantEntitlementsForOrderTx(
-  db: DatabaseSync,
+async function grantEntitlementsForOrderTx(
+  tx: DbClient,
   order: Order,
   product: Product,
   providerSubId?: string
-): { granted: boolean; balance: UsageBalance; subscription?: SubscriptionRecord } {
+): Promise<{ granted: boolean; balance: UsageBalance; subscription?: SubscriptionRecord }> {
   const now = new Date();
   const nowIso = now.toISOString();
   const ledgerIdemKey = `order_grant:${order.id}`;
 
-  const existingGrant = db
-    .prepare("SELECT id FROM usage_ledger WHERE idempotency_key = ?")
-    .get(ledgerIdemKey) as { id: string } | undefined;
+  const existingGrant = await tx.queryOne<{ id: string }>(
+    "SELECT id FROM usage_ledger WHERE idempotency_key = $1",
+    [ledgerIdemKey]
+  );
 
   if (existingGrant) {
-    return { granted: false, balance: recomputeUserBalanceTx(db, order.userId) };
+    return { granted: false, balance: await recomputeUserBalanceTx(tx, order.userId) };
   }
 
   let expiresAt: string | null = null;
@@ -626,34 +639,34 @@ function grantEntitlementsForOrderTx(
     const subId = generateId("sub");
     sourceId = subId;
 
-    db.prepare(
+    await tx.execute(
       `INSERT INTO subscriptions (
          id, user_id, product_id, provider, provider_sub_id, billing_cycle,
          status, auto_renew, current_period_start, current_period_end,
          next_billing_at, is_test, created_at, updated_at
-       ) VALUES (?, ?, ?, ?, ?, ?, 'active', 1, ?, ?, ?, ?, ?, ?)`
-    ).run(
-      subId,
-      order.userId,
-      product.id,
-      order.provider,
-      providerSubId || `sub_${order.orderNo}`,
-      cycle,
-      nowIso,
-      periodEndIso,
-      periodEndIso,
-      order.isTest ? 1 : 0,
-      nowIso,
-      nowIso
+       ) VALUES ($1, $2, $3, $4, $5, $6, 'active', TRUE, $7, $8, $9, $10, $11, $12)`,
+      [
+        subId,
+        order.userId,
+        product.id,
+        order.provider,
+        providerSubId || `sub_${order.orderNo}`,
+        cycle,
+        nowIso,
+        periodEndIso,
+        periodEndIso,
+        order.isTest,
+        nowIso,
+        nowIso,
+      ]
     );
 
-    const subRow = db
-      .prepare(
-        `SELECT s.*, p.name AS product_name FROM subscriptions s
-         LEFT JOIN products p ON p.id = s.product_id WHERE s.id = ?`
-      )
-      .get(subId) as Record<string, unknown>;
-    createdSub = mapSubscription(subRow);
+    const subRow = await tx.queryOne(
+      `SELECT s.*, p.name AS product_name FROM subscriptions s
+       LEFT JOIN products p ON p.id = s.product_id WHERE s.id = $1`,
+      [subId]
+    );
+    if (subRow) createdSub = mapSubscription(subRow);
   } else if (product.productType === "season_pass") {
     sourceType = "season_pass";
   }
@@ -665,71 +678,73 @@ function grantEntitlementsForOrderTx(
       ? "call_count"
       : "call_time";
 
-  db.prepare(
+  await tx.execute(
     `INSERT INTO entitlements (
        id, user_id, source_type, source_id, product_id, entitlement_type,
        status, granted_seconds, remaining_seconds, granted_calls, remaining_calls,
        starts_at, expires_at, is_test, created_at, updated_at
-     ) VALUES (?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-  ).run(
-    generateId("ent"),
-    order.userId,
-    sourceType,
-    sourceId,
-    product.id,
-    entType,
-    product.grantSeconds,
-    product.grantSeconds,
-    product.grantCallCount,
-    product.grantCallCount,
-    nowIso,
-    expiresAt,
-    order.isTest ? 1 : 0,
-    nowIso,
-    nowIso
-  );
-
-  // 프리미엄 콘텐츠 접근 권한 별도 부여
-  if (product.premiumContent && entType !== "season_pass") {
-    db.prepare(
-      `INSERT INTO entitlements (
-         id, user_id, source_type, source_id, product_id, entitlement_type,
-         status, granted_seconds, remaining_seconds, granted_calls, remaining_calls,
-         starts_at, expires_at, is_test, created_at, updated_at
-       ) VALUES (?, ?, ?, ?, ?, 'premium_content', 'active', 0, 0, 0, 0, ?, ?, ?, ?, ?)`
-    ).run(
+     ) VALUES ($1, $2, $3, $4, $5, $6, 'active', $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
+    [
       generateId("ent"),
       order.userId,
       sourceType,
       sourceId,
       product.id,
+      entType,
+      product.grantSeconds,
+      product.grantSeconds,
+      product.grantCallCount,
+      product.grantCallCount,
       nowIso,
       expiresAt,
-      order.isTest ? 1 : 0,
+      order.isTest,
       nowIso,
-      nowIso
+      nowIso,
+    ]
+  );
+
+  if (product.premiumContent && entType !== "season_pass") {
+    await tx.execute(
+      `INSERT INTO entitlements (
+         id, user_id, source_type, source_id, product_id, entitlement_type,
+         status, granted_seconds, remaining_seconds, granted_calls, remaining_calls,
+         starts_at, expires_at, is_test, created_at, updated_at
+       ) VALUES ($1, $2, $3, $4, $5, 'premium_content', 'active', 0, 0, 0, 0, $6, $7, $8, $9, $10)`,
+      [
+        generateId("ent"),
+        order.userId,
+        sourceType,
+        sourceId,
+        product.id,
+        nowIso,
+        expiresAt,
+        order.isTest,
+        nowIso,
+        nowIso,
+      ]
     );
   }
 
-  const balance = recomputeUserBalanceTx(db, order.userId);
+  const balance = await recomputeUserBalanceTx(tx, order.userId);
 
-  db.prepare(
+  await tx.execute(
     `INSERT INTO usage_ledger (
        id, user_id, delta_seconds, delta_calls, balance_after_seconds, balance_after_calls,
        reason, reference_type, reference_id, idempotency_key, note, is_test, created_at
-     ) VALUES (?, ?, ?, ?, ?, ?, 'purchase_grant', 'order', ?, ?, ?, ?, ?)`
-  ).run(
-    generateId("ldg"),
-    order.userId,
-    product.grantSeconds,
-    product.grantCallCount,
-    balance.availableSeconds,
-    balance.availableCalls,
-    order.id,
-    ledgerIdemKey,
-    `${product.name} 결제 완료 지급`,
-    order.isTest ? 1 : 0,
-    nowIso
+     ) VALUES ($1, $2, $3, $4, $5, $6, 'purchase_grant', 'order', $7, $8, $9, $10, $11)`,
+    [
+      generateId("ldg"),
+      order.userId,
+      product.grantSeconds,
+      product.grantCallCount,
+      balance.availableSeconds,
+      balance.availableCalls,
+      order.id,
+      ledgerIdemKey,
+      `${product.name} 결제 완료 지급`,
+      order.isTest,
+      nowIso,
+    ]
   );
 
   return { granted: true, balance, subscription: createdSub };
@@ -752,40 +767,44 @@ export async function confirmOrderPayment(params: {
   pgPaymentKey?: string;
   eventId?: string;
 }) {
-  const db = getDb();
-  const orderRow = db
-    .prepare("SELECT * FROM orders WHERE id = ? AND user_id = ?")
-    .get(params.orderId, params.userId) as Record<string, unknown> | undefined;
+  const db = await getDb();
+  const orderRow = await db.queryOne(
+    "SELECT * FROM orders WHERE id = $1 AND user_id = $2",
+    [params.orderId, params.userId]
+  );
 
   if (!orderRow) {
     throw new Error("ORDER_NOT_FOUND");
   }
-  const order = mapOrder(orderRow);
-  const product = getProductById(order.productId);
+  const initialOrder = mapOrder(orderRow);
+  const product = await getProductById(initialOrder.productId, db);
   if (!product) {
     throw new Error("PRODUCT_NOT_FOUND");
   }
 
   const provider = assertProviderAllowedForRequest(
-    order.provider,
+    initialOrder.provider,
     params.platform,
     params.country
   );
 
-  // 이미 결제 완료된 주문이면 멱등 응답 반환 (중복 지급 방지)
-  if (order.status === "paid") {
-    const balance = runInTransaction((tx) => recomputeUserBalanceTx(tx, order.userId));
+  if (initialOrder.status === "paid") {
+    const balance = await runInTransaction(async (tx) => {
+      await lockUserForUpdate(tx, initialOrder.userId);
+      return recomputeUserBalanceTx(tx, initialOrder.userId);
+    });
     return {
       ok: true,
       duplicate: true,
-      order,
+      order: initialOrder,
       balance,
       message: "이미 승인 및 지급 완료된 주문입니다.",
     };
   }
 
+  // 외부 PG/프로바이더 승인 검증은 트랜잭션 밖에서 수행하여 DB 커넥션 점유 최소화
   const verification = await provider.verifyAndApprovePayment({
-    order,
+    order: initialOrder,
     product,
     providerTxId: params.providerTxId,
     mockOutcome: params.mockOutcome,
@@ -799,41 +818,56 @@ export async function confirmOrderPayment(params: {
   const safeMeta = sanitizeForStorageOrLog(verification.safeMetadata);
   const eventId =
     params.eventId ||
-    `confirm:${order.provider}:${order.id}:${verification.providerTxId || Date.now()}`;
+    `confirm:${initialOrder.provider}:${initialOrder.id}:${verification.providerTxId || Date.now()}`;
 
-  return runInTransaction((tx) => {
+  return runInTransaction(async (tx) => {
+    await lockUserForUpdate(tx, initialOrder.userId);
+    const lockedRow = await tx.queryOne(
+      "SELECT * FROM orders WHERE id = $1 AND user_id = $2 FOR UPDATE",
+      [params.orderId, params.userId]
+    );
+    if (!lockedRow) throw new Error("ORDER_NOT_FOUND");
+    const order = mapOrder(lockedRow);
+
+    if (order.status === "paid") {
+      return {
+        ok: true,
+        duplicate: true,
+        order,
+        balance: await recomputeUserBalanceTx(tx, order.userId),
+        message: "이미 승인 및 지급 완료된 주문입니다.",
+      };
+    }
+
     const now = new Date().toISOString();
 
-    // 이벤트 중복 확인
-    const existingEvt = tx
-      .prepare("SELECT id FROM payment_events WHERE event_id = ?")
-      .get(eventId) as { id: string } | undefined;
+    const existingEvt = await tx.queryOne<{ id: string }>(
+      "SELECT id FROM payment_events WHERE event_id = $1",
+      [eventId]
+    );
     if (existingEvt) {
-      const freshOrder = mapOrder(
-        tx.prepare("SELECT * FROM orders WHERE id = ?").get(order.id) as Record<string, unknown>
-      );
       return {
-        ok: freshOrder.status === "paid",
+        ok: false,
         duplicate: true,
-        order: freshOrder,
-        balance: recomputeUserBalanceTx(tx, order.userId),
+        order,
+        balance: await recomputeUserBalanceTx(tx, order.userId),
         message: "중복 결제 이벤트가 감지되어 안전하게 무시되었습니다.",
       };
     }
 
-    // 서버 주문 금액과 최종 승인 금액 불일치 차단
     if (verification.ok && verification.approvedAmount !== order.amount) {
-      tx.prepare(
+      await tx.execute(
         `INSERT INTO payment_events (id, provider, event_id, event_type, order_id, payload_json, status, processed_at, created_at)
-         VALUES (?, ?, ?, 'payment.failed', ?, ?, 'failed', ?, ?)`
-      ).run(
-        generateId("evt"),
-        order.provider,
-        eventId,
-        order.id,
-        JSON.stringify({ reason: "AMOUNT_MISMATCH" }),
-        now,
-        now
+         VALUES ($1, $2, $3, 'payment.failed', $4, $5::jsonb, 'failed', $6, $7)`,
+        [
+          generateId("evt"),
+          order.provider,
+          eventId,
+          order.id,
+          JSON.stringify({ reason: "AMOUNT_MISMATCH" }),
+          now,
+          now,
+        ]
       );
       throw new Error("PAYMENT_AMOUNT_MISMATCH");
     }
@@ -847,56 +881,58 @@ export async function confirmOrderPayment(params: {
         ? "pending"
         : "failed";
 
-    tx.prepare("UPDATE orders SET status = ?, updated_at = ? WHERE id = ?").run(
+    await tx.execute("UPDATE orders SET status = $1, updated_at = $2 WHERE id = $3", [
       nextOrderStatus,
       now,
-      order.id
-    );
+      order.id,
+    ]);
 
-    tx.prepare(
+    await tx.execute(
       `INSERT INTO payments (
          id, order_id, user_id, provider, provider_tx_id, amount, currency,
          status, method, safe_metadata_json, is_test, approved_at, failed_reason, created_at, updated_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT(provider_tx_id) DO UPDATE SET
-         status = excluded.status,
-         approved_at = excluded.approved_at,
-         failed_reason = excluded.failed_reason,
-         updated_at = excluded.updated_at`
-    ).run(
-      generateId("pay"),
-      order.id,
-      order.userId,
-      order.provider,
-      verification.providerTxId || null,
-      verification.ok ? verification.approvedAmount : order.amount,
-      verification.currency,
-      verification.status,
-      verification.method,
-      JSON.stringify(safeMeta),
-      order.isTest ? 1 : 0,
-      verification.ok ? now : null,
-      verification.failedReason || null,
-      now,
-      now
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11, $12, $13, $14, $15)
+       ON CONFLICT (provider_tx_id) DO UPDATE SET
+         status = EXCLUDED.status,
+         approved_at = EXCLUDED.approved_at,
+         failed_reason = EXCLUDED.failed_reason,
+         updated_at = EXCLUDED.updated_at`,
+      [
+        generateId("pay"),
+        order.id,
+        order.userId,
+        order.provider,
+        verification.providerTxId || null,
+        verification.ok ? verification.approvedAmount : order.amount,
+        verification.currency,
+        verification.status,
+        verification.method,
+        JSON.stringify(safeMeta),
+        order.isTest,
+        verification.ok ? now : null,
+        verification.failedReason || null,
+        now,
+        now,
+      ]
     );
 
-    tx.prepare(
+    await tx.execute(
       `INSERT INTO payment_events (id, provider, event_id, event_type, order_id, payload_json, status, processed_at, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, 'processed', ?, ?)`
-    ).run(
-      generateId("evt"),
-      order.provider,
-      eventId,
-      verification.ok ? "payment.approved" : `payment.${verification.status}`,
-      order.id,
-      JSON.stringify({ status: verification.status, method: verification.method }),
-      now,
-      now
+       VALUES ($1, $2, $3, $4, $5, $6::jsonb, 'processed', $7, $8)`,
+      [
+        generateId("evt"),
+        order.provider,
+        eventId,
+        verification.ok ? "payment.approved" : `payment.${verification.status}`,
+        order.id,
+        JSON.stringify({ status: verification.status, method: verification.method }),
+        now,
+        now,
+      ]
     );
 
     const updatedOrder = mapOrder(
-      tx.prepare("SELECT * FROM orders WHERE id = ?").get(order.id) as Record<string, unknown>
+      (await tx.queryOne("SELECT * FROM orders WHERE id = $1", [order.id]))!
     );
 
     if (!verification.ok) {
@@ -904,12 +940,12 @@ export async function confirmOrderPayment(params: {
         ok: false,
         duplicate: false,
         order: updatedOrder,
-        balance: recomputeUserBalanceTx(tx, order.userId),
+        balance: await recomputeUserBalanceTx(tx, order.userId),
         failedReason: verification.failedReason || "결제가 승인되지 않았습니다.",
       };
     }
 
-    const grantResult = grantEntitlementsForOrderTx(
+    const grantResult = await grantEntitlementsForOrderTx(
       tx,
       updatedOrder,
       product,
@@ -928,7 +964,7 @@ export async function confirmOrderPayment(params: {
 }
 
 // =========================================================================
-// 웹훅 / 플랫폼 서버 알림 처리 (멱등성 + 서명 검증)
+// 웹훅 / 플랫폼 서버 알림 처리 (멱등성 + 서명 검증 + 행 잠금)
 // =========================================================================
 export async function processPaymentWebhook(
   providerId: PaymentProviderId,
@@ -945,14 +981,32 @@ export async function processPaymentWebhook(
     throw new Error(parsed.error || "WEBHOOK_VERIFICATION_FAILED");
   }
 
-  return runInTransaction((db) => {
+  return runInTransaction(async (tx) => {
     const now = new Date().toISOString();
 
-    const dup = db
-      .prepare("SELECT id, status FROM payment_events WHERE event_id = ?")
-      .get(parsed.eventId) as { id: string; status: string } | undefined;
+    const insertEvt = await tx.execute(
+      `INSERT INTO payment_events (id, provider, event_id, event_type, order_id, payload_json, status, processed_at, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6::jsonb, 'processed', $7, $8)
+       ON CONFLICT (event_id) DO NOTHING`,
+      [
+        generateId("evt"),
+        providerId,
+        parsed.eventId,
+        parsed.eventType,
+        parsed.orderId || null,
+        JSON.stringify(
+          sanitizeForStorageOrLog({
+            eventType: parsed.eventType,
+            orderId: parsed.orderId,
+            providerSubId: parsed.providerSubId,
+          })
+        ),
+        now,
+        now,
+      ]
+    );
 
-    if (dup) {
+    if (insertEvt.rowCount === 0) {
       return {
         ok: true,
         duplicate: true,
@@ -961,43 +1015,26 @@ export async function processPaymentWebhook(
       };
     }
 
-    db.prepare(
-      `INSERT INTO payment_events (id, provider, event_id, event_type, order_id, payload_json, status, processed_at, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, 'processed', ?, ?)`
-    ).run(
-      generateId("evt"),
-      providerId,
-      parsed.eventId,
-      parsed.eventType,
-      parsed.orderId || null,
-      JSON.stringify(
-        sanitizeForStorageOrLog({
-          eventType: parsed.eventType,
-          orderId: parsed.orderId,
-          providerSubId: parsed.providerSubId,
-        })
-      ),
-      now,
-      now
-    );
-
     if (parsed.eventType === "payment.approved" && parsed.orderId) {
-      const orderRow = db
-        .prepare("SELECT * FROM orders WHERE id = ?")
-        .get(parsed.orderId) as Record<string, unknown> | undefined;
+      const orderRow = await tx.queryOne(
+        "SELECT * FROM orders WHERE id = $1 FOR UPDATE",
+        [parsed.orderId]
+      );
       if (!orderRow) {
         return { ok: false, duplicate: false, eventId: parsed.eventId, message: "ORDER_NOT_FOUND" };
       }
       const order = mapOrder(orderRow);
+      await lockUserForUpdate(tx, order.userId);
       if (typeof parsed.amount === "number" && parsed.amount !== order.amount) {
         throw new Error("WEBHOOK_AMOUNT_MISMATCH");
       }
-      const product = getProductById(order.productId);
-      if (!product) {
-        throw new Error("PRODUCT_NOT_FOUND");
-      }
-      db.prepare("UPDATE orders SET status = 'paid', updated_at = ? WHERE id = ?").run(now, order.id);
-      const grant = grantEntitlementsForOrderTx(db, order, product, parsed.providerSubId);
+      const product = await getProductById(order.productId, tx);
+      if (!product) throw new Error("PRODUCT_NOT_FOUND");
+      await tx.execute("UPDATE orders SET status = 'paid', updated_at = $1 WHERE id = $2", [
+        now,
+        order.id,
+      ]);
+      const grant = await grantEntitlementsForOrderTx(tx, order, product, parsed.providerSubId);
       return {
         ok: true,
         duplicate: !grant.granted,
@@ -1007,30 +1044,35 @@ export async function processPaymentWebhook(
     }
 
     if (parsed.eventType === "subscription.renewed" && parsed.providerSubId) {
-      const subRow = db
-        .prepare("SELECT * FROM subscriptions WHERE provider_sub_id = ?")
-        .get(parsed.providerSubId) as Record<string, unknown> | undefined;
+      const subRow = await tx.queryOne(
+        "SELECT * FROM subscriptions WHERE provider_sub_id = $1 FOR UPDATE",
+        [parsed.providerSubId]
+      );
       if (subRow) {
         const sub = mapSubscription(subRow);
-        const res = renewSubscriptionTx(db, sub, parsed.eventId);
+        await lockUserForUpdate(tx, sub.userId);
+        const res = await renewSubscriptionTx(tx, sub, parsed.eventId);
         return { ok: true, duplicate: false, eventId: parsed.eventId, ...res };
       }
     }
 
     if (parsed.eventType === "subscription.renewal_failed" && parsed.providerSubId) {
-      db.prepare(
-        "UPDATE subscriptions SET status = 'past_due', updated_at = ? WHERE provider_sub_id = ?"
-      ).run(now, parsed.providerSubId);
+      await tx.execute(
+        "UPDATE subscriptions SET status = 'past_due', updated_at = $1 WHERE provider_sub_id = $2",
+        [now, parsed.providerSubId]
+      );
       return { ok: true, duplicate: false, eventId: parsed.eventId };
     }
 
     if (parsed.eventType === "subscription.expired" && parsed.providerSubId) {
-      const subRow = db
-        .prepare("SELECT * FROM subscriptions WHERE provider_sub_id = ?")
-        .get(parsed.providerSubId) as Record<string, unknown> | undefined;
+      const subRow = await tx.queryOne(
+        "SELECT * FROM subscriptions WHERE provider_sub_id = $1 FOR UPDATE",
+        [parsed.providerSubId]
+      );
       if (subRow) {
         const sub = mapSubscription(subRow);
-        const res = expireSubscriptionTx(db, sub);
+        await lockUserForUpdate(tx, sub.userId);
+        const res = await expireSubscriptionTx(tx, sub);
         return { ok: true, duplicate: false, eventId: parsed.eventId, ...res };
       }
     }
@@ -1040,7 +1082,7 @@ export async function processPaymentWebhook(
 }
 
 // =========================================================================
-// 환불 및 이용권 회수
+// 환불 및 이용권 회수 (행 잠금 + 원자적 회수 + 멱등 원장)
 // =========================================================================
 export async function refundOrder(params: {
   orderId: string;
@@ -1048,31 +1090,31 @@ export async function refundOrder(params: {
   reason: string;
   isAdmin?: boolean;
 }) {
-  const db = getDb();
+  const db = await getDb();
   const orderRow = params.isAdmin
-    ? (db.prepare("SELECT * FROM orders WHERE id = ?").get(params.orderId) as
-        | Record<string, unknown>
-        | undefined)
-    : (db
-        .prepare("SELECT * FROM orders WHERE id = ? AND user_id = ?")
-        .get(params.orderId, params.userId || "") as Record<string, unknown> | undefined);
+    ? await db.queryOne("SELECT * FROM orders WHERE id = $1", [params.orderId])
+    : await db.queryOne("SELECT * FROM orders WHERE id = $1 AND user_id = $2", [
+        params.orderId,
+        params.userId || "",
+      ]);
 
   if (!orderRow) throw new Error("ORDER_NOT_FOUND");
-  const order = mapOrder(orderRow);
-  if (order.status !== "paid") {
+  const initialOrder = mapOrder(orderRow);
+  if (initialOrder.status !== "paid") {
     throw new Error("ORDER_NOT_REFUNDABLE");
   }
 
-  const paymentRow = db
-    .prepare("SELECT * FROM payments WHERE order_id = ? AND status = 'approved' ORDER BY created_at DESC LIMIT 1")
-    .get(order.id) as Record<string, unknown> | undefined;
+  const paymentRow = await db.queryOne(
+    "SELECT * FROM payments WHERE order_id = $1 AND status = 'approved' ORDER BY created_at DESC LIMIT 1",
+    [initialOrder.id]
+  );
   const payment = paymentRow ? mapPayment(paymentRow) : null;
 
-  const provider = getPaymentProvider(order.provider);
+  const provider = getPaymentProvider(initialOrder.provider);
   const providerRefund = await provider.cancelOrRefundPayment({
-    order,
+    order: initialOrder,
     providerTxId: payment?.providerTxId || null,
-    amount: order.amount,
+    amount: initialOrder.amount,
     reason: params.reason || "보호자 환불 요청",
   });
 
@@ -1080,34 +1122,40 @@ export async function refundOrder(params: {
     throw new Error(providerRefund.error || "REFUND_PROVIDER_REJECTED");
   }
 
-  return runInTransaction((tx) => {
+  return runInTransaction(async (tx) => {
+    await lockUserForUpdate(tx, initialOrder.userId);
+    const lockedOrderRow = await tx.queryOne(
+      "SELECT * FROM orders WHERE id = $1 FOR UPDATE",
+      [initialOrder.id]
+    );
+    if (!lockedOrderRow) throw new Error("ORDER_NOT_FOUND");
+    const order = mapOrder(lockedOrderRow);
+
     const now = new Date().toISOString();
     const idemKey = `refund_revoke:${order.id}`;
 
-    const existingLedger = tx
-      .prepare("SELECT id FROM usage_ledger WHERE idempotency_key = ?")
-      .get(idemKey) as { id: string } | undefined;
-    if (existingLedger) {
+    const existingLedger = await tx.queryOne<{ id: string }>(
+      "SELECT id FROM usage_ledger WHERE idempotency_key = $1",
+      [idemKey]
+    );
+    if (existingLedger || order.status === "refunded") {
       return {
         ok: true,
         duplicate: true,
-        balance: recomputeUserBalanceTx(tx, order.userId),
+        balance: await recomputeUserBalanceTx(tx, order.userId),
       };
     }
 
-    // 해당 주문 또는 해당 주문으로 생성된 구독에서 부여된 권한 모두 회수
-    const subRows = tx
-      .prepare("SELECT id FROM subscriptions WHERE user_id = ? AND provider_sub_id = ?")
-      .all(order.userId, `sub_${order.orderNo}`) as Array<{ id: string }>;
+    const subRows = await tx.query<{ id: string }>(
+      "SELECT id FROM subscriptions WHERE user_id = $1 AND provider_sub_id = $2 FOR UPDATE",
+      [order.userId, `sub_${order.orderNo}`]
+    );
     const sourceIds = [order.id, ...subRows.map((s) => s.id)];
 
-    const entRows = tx
-      .prepare(
-        `SELECT * FROM entitlements WHERE user_id = ? AND status = 'active' AND source_id IN (${sourceIds
-          .map(() => "?")
-          .join(",")})`
-      )
-      .all(order.userId, ...sourceIds) as Record<string, unknown>[];
+    const entRows = await tx.query(
+      "SELECT * FROM entitlements WHERE user_id = $1 AND status = 'active' AND source_id = ANY($2::text[]) FOR UPDATE",
+      [order.userId, sourceIds]
+    );
 
     let revokedSec = 0;
     let revokedCalls = 0;
@@ -1115,69 +1163,73 @@ export async function refundOrder(params: {
       const e = mapEntitlement(r);
       revokedSec += e.remainingSeconds;
       revokedCalls += e.remainingCalls;
-      tx.prepare(
-        "UPDATE entitlements SET status = 'revoked', remaining_seconds = 0, remaining_calls = 0, updated_at = ? WHERE id = ?"
-      ).run(now, e.id);
-    }
-
-    for (const s of subRows) {
-      tx.prepare(
-        "UPDATE subscriptions SET status = 'cancelled', auto_renew = 0, next_billing_at = NULL, cancelled_at = ?, cancel_reason = ?, updated_at = ? WHERE id = ?"
-      ).run(now, params.reason || "환불로 인한 구독 해지", now, s.id);
-    }
-
-    tx.prepare("UPDATE orders SET status = 'refunded', updated_at = ? WHERE id = ?").run(
-      now,
-      order.id
-    );
-    if (payment) {
-      tx.prepare("UPDATE payments SET status = 'refunded', updated_at = ? WHERE id = ?").run(
-        now,
-        payment.id
+      await tx.execute(
+        "UPDATE entitlements SET status = 'revoked', remaining_seconds = 0, remaining_calls = 0, updated_at = $1 WHERE id = $2",
+        [now, e.id]
       );
     }
 
+    for (const s of subRows) {
+      await tx.execute(
+        "UPDATE subscriptions SET status = 'cancelled', auto_renew = FALSE, next_billing_at = NULL, cancelled_at = $1, cancel_reason = $2, updated_at = $3 WHERE id = $4",
+        [now, params.reason || "환불로 인한 구독 해지", now, s.id]
+      );
+    }
+
+    await tx.execute("UPDATE orders SET status = 'refunded', updated_at = $1 WHERE id = $2", [
+      now,
+      order.id,
+    ]);
+    if (payment) {
+      await tx.execute("UPDATE payments SET status = 'refunded', updated_at = $1 WHERE id = $2", [
+        now,
+        payment.id,
+      ]);
+    }
+
     const refundId = generateId("ref");
-    tx.prepare(
+    await tx.execute(
       `INSERT INTO refunds (
          id, order_id, payment_id, user_id, amount, currency, reason,
          status, revoked_seconds, revoked_calls, provider_refund_id, is_test, created_at, updated_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, 'completed', ?, ?, ?, ?, ?, ?)`
-    ).run(
-      refundId,
-      order.id,
-      payment?.id || null,
-      order.userId,
-      order.amount,
-      order.currency,
-      params.reason || "보호자 환불 요청",
-      revokedSec,
-      revokedCalls,
-      providerRefund.providerRefundId || null,
-      order.isTest ? 1 : 0,
-      now,
-      now
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, 'completed', $8, $9, $10, $11, $12, $13)`,
+      [
+        refundId,
+        order.id,
+        payment?.id || null,
+        order.userId,
+        order.amount,
+        order.currency,
+        params.reason || "보호자 환불 요청",
+        revokedSec,
+        revokedCalls,
+        providerRefund.providerRefundId || null,
+        order.isTest,
+        now,
+        now,
+      ]
     );
 
-    const balance = recomputeUserBalanceTx(tx, order.userId);
+    const balance = await recomputeUserBalanceTx(tx, order.userId);
 
-    tx.prepare(
+    await tx.execute(
       `INSERT INTO usage_ledger (
          id, user_id, delta_seconds, delta_calls, balance_after_seconds, balance_after_calls,
          reason, reference_type, reference_id, idempotency_key, note, is_test, created_at
-       ) VALUES (?, ?, ?, ?, ?, ?, 'refund_revoke', 'refund', ?, ?, ?, ?, ?)`
-    ).run(
-      generateId("ldg"),
-      order.userId,
-      -revokedSec,
-      -revokedCalls,
-      balance.availableSeconds,
-      balance.availableCalls,
-      refundId,
-      idemKey,
-      `주문 ${order.orderNo} 환불 및 미사용 이용권 회수`,
-      order.isTest ? 1 : 0,
-      now
+       ) VALUES ($1, $2, $3, $4, $5, $6, 'refund_revoke', 'refund', $7, $8, $9, $10, $11)`,
+      [
+        generateId("ldg"),
+        order.userId,
+        -revokedSec,
+        -revokedCalls,
+        balance.availableSeconds,
+        balance.availableCalls,
+        refundId,
+        idemKey,
+        `주문 ${order.orderNo} 환불 및 미사용 이용권 회수`,
+        order.isTest,
+        now,
+      ]
     );
 
     return {
@@ -1194,116 +1246,123 @@ export async function refundOrder(params: {
 // =========================================================================
 // 구독 관리 (해지 · 갱신 · 결제 실패 · 만료)
 // =========================================================================
-function renewSubscriptionTx(
-  db: DatabaseSync,
+async function renewSubscriptionTx(
+  tx: DbClient,
   sub: SubscriptionRecord,
   renewalKey: string
 ) {
   const now = new Date();
   const nowIso = now.toISOString();
-  const product = getProductById(sub.productId);
+  const product = await getProductById(sub.productId, tx);
   if (!product) throw new Error("PRODUCT_NOT_FOUND");
 
   const ledgerIdemKey = `sub_renew:${sub.id}:${renewalKey}`;
-  const dup = db
-    .prepare("SELECT id FROM usage_ledger WHERE idempotency_key = ?")
-    .get(ledgerIdemKey) as { id: string } | undefined;
+  const dup = await tx.queryOne<{ id: string }>(
+    "SELECT id FROM usage_ledger WHERE idempotency_key = $1",
+    [ledgerIdemKey]
+  );
   if (dup) {
-    return { renewed: false, balance: recomputeUserBalanceTx(db, sub.userId) };
+    return { renewed: false, balance: await recomputeUserBalanceTx(tx, sub.userId) };
   }
 
   const periodDays = sub.billingCycle === "yearly" ? 365 : 30;
   const nextEndIso = new Date(now.getTime() + periodDays * 86_400_000).toISOString();
 
-  db.prepare(
+  await tx.execute(
     `UPDATE subscriptions
-     SET status = 'active', auto_renew = 1, current_period_start = ?,
-         current_period_end = ?, next_billing_at = ?, updated_at = ?
-     WHERE id = ?`
-  ).run(nowIso, nextEndIso, nextEndIso, nowIso, sub.id);
+     SET status = 'active', auto_renew = TRUE, current_period_start = $1,
+         current_period_end = $2, next_billing_at = $3, updated_at = $4
+     WHERE id = $5`,
+    [nowIso, nextEndIso, nextEndIso, nowIso, sub.id]
+  );
 
-  db.prepare(
+  await tx.execute(
     `INSERT INTO entitlements (
        id, user_id, source_type, source_id, product_id, entitlement_type,
        status, granted_seconds, remaining_seconds, granted_calls, remaining_calls,
        starts_at, expires_at, is_test, created_at, updated_at
-     ) VALUES (?, ?, 'subscription', ?, ?, 'call_time', 'active', ?, ?, 0, 0, ?, ?, ?, ?, ?)`
-  ).run(
-    generateId("ent"),
-    sub.userId,
-    sub.id,
-    product.id,
-    product.grantSeconds,
-    product.grantSeconds,
-    nowIso,
-    nextEndIso,
-    sub.isTest ? 1 : 0,
-    nowIso,
-    nowIso
+     ) VALUES ($1, $2, 'subscription', $3, $4, 'call_time', 'active', $5, $6, 0, 0, $7, $8, $9, $10, $11)`,
+    [
+      generateId("ent"),
+      sub.userId,
+      sub.id,
+      product.id,
+      product.grantSeconds,
+      product.grantSeconds,
+      nowIso,
+      nextEndIso,
+      sub.isTest,
+      nowIso,
+      nowIso,
+    ]
   );
 
-  const balance = recomputeUserBalanceTx(db, sub.userId);
+  const balance = await recomputeUserBalanceTx(tx, sub.userId);
 
-  db.prepare(
+  await tx.execute(
     `INSERT INTO usage_ledger (
        id, user_id, delta_seconds, delta_calls, balance_after_seconds, balance_after_calls,
        reason, reference_type, reference_id, idempotency_key, note, is_test, created_at
-     ) VALUES (?, ?, ?, 0, ?, ?, 'subscription_renewal', 'subscription', ?, ?, ?, ?, ?)`
-  ).run(
-    generateId("ldg"),
-    sub.userId,
-    product.grantSeconds,
-    balance.availableSeconds,
-    balance.availableCalls,
-    sub.id,
-    ledgerIdemKey,
-    `${product.name} 정기결제 갱신 지급`,
-    sub.isTest ? 1 : 0,
-    nowIso
+     ) VALUES ($1, $2, $3, 0, $4, $5, 'subscription_renewal', 'subscription', $6, $7, $8, $9, $10)`,
+    [
+      generateId("ldg"),
+      sub.userId,
+      product.grantSeconds,
+      balance.availableSeconds,
+      balance.availableCalls,
+      sub.id,
+      ledgerIdemKey,
+      `${product.name} 정기결제 갱신 지급`,
+      sub.isTest,
+      nowIso,
+    ]
   );
 
   return { renewed: true, balance, nextBillingAt: nextEndIso };
 }
 
-function expireSubscriptionTx(db: DatabaseSync, sub: SubscriptionRecord) {
+async function expireSubscriptionTx(tx: DbClient, sub: SubscriptionRecord) {
   const nowIso = new Date().toISOString();
-  const entRows = db
-    .prepare(
-      "SELECT * FROM entitlements WHERE user_id = ? AND source_id = ? AND status = 'active'"
-    )
-    .all(sub.userId, sub.id) as Record<string, unknown>[];
+  const entRows = await tx.query(
+    "SELECT * FROM entitlements WHERE user_id = $1 AND source_id = $2 AND status = 'active' FOR UPDATE",
+    [sub.userId, sub.id]
+  );
 
   let expiredSec = 0;
   for (const r of entRows) {
     const e = mapEntitlement(r);
     expiredSec += e.remainingSeconds;
-    db.prepare(
-      "UPDATE entitlements SET status = 'expired', remaining_seconds = 0, remaining_calls = 0, updated_at = ? WHERE id = ?"
-    ).run(nowIso, e.id);
+    await tx.execute(
+      "UPDATE entitlements SET status = 'expired', remaining_seconds = 0, remaining_calls = 0, updated_at = $1 WHERE id = $2",
+      [nowIso, e.id]
+    );
   }
 
-  db.prepare(
-    "UPDATE subscriptions SET status = 'expired', auto_renew = 0, next_billing_at = NULL, current_period_end = ?, updated_at = ? WHERE id = ?"
-  ).run(nowIso, nowIso, sub.id);
+  await tx.execute(
+    "UPDATE subscriptions SET status = 'expired', auto_renew = FALSE, next_billing_at = NULL, current_period_end = $1, updated_at = $2 WHERE id = $3",
+    [nowIso, nowIso, sub.id]
+  );
 
-  const balance = recomputeUserBalanceTx(db, sub.userId);
+  const balance = await recomputeUserBalanceTx(tx, sub.userId);
 
   if (expiredSec > 0) {
-    db.prepare(
-      `INSERT OR IGNORE INTO usage_ledger (
+    await tx.execute(
+      `INSERT INTO usage_ledger (
          id, user_id, delta_seconds, delta_calls, balance_after_seconds, balance_after_calls,
          reason, reference_type, reference_id, idempotency_key, note, is_test, created_at
-       ) VALUES (?, ?, ?, 0, ?, ?, 'expiry_revoke', 'subscription', ?, ?, '구독 만료에 따른 잔여 시간 만료', ?, ?)`
-    ).run(
-      generateId("ldg"),
-      sub.userId,
-      -expiredSec,
-      balance.availableSeconds,
-      balance.availableCalls,
-      sub.id,
-      `sub_expire:${sub.id}`,
-      sub.isTest ? 1 : 0,
-      nowIso
+       ) VALUES ($1, $2, $3, 0, $4, $5, 'expiry_revoke', 'subscription', $6, $7, '구독 만료에 따른 잔여 시간 만료', $8, $9)
+       ON CONFLICT (idempotency_key) DO NOTHING`,
+      [
+        generateId("ldg"),
+        sub.userId,
+        -expiredSec,
+        balance.availableSeconds,
+        balance.availableCalls,
+        sub.id,
+        `sub_expire:${sub.id}`,
+        sub.isTest,
+        nowIso,
+      ]
     );
   }
 
@@ -1315,10 +1374,11 @@ export async function cancelUserSubscription(params: {
   subscriptionId: string;
   reason: string;
 }) {
-  const db = getDb();
-  const row = db
-    .prepare("SELECT * FROM subscriptions WHERE id = ? AND user_id = ?")
-    .get(params.subscriptionId, params.userId) as Record<string, unknown> | undefined;
+  const db = await getDb();
+  const row = await db.queryOne(
+    "SELECT * FROM subscriptions WHERE id = $1 AND user_id = $2",
+    [params.subscriptionId, params.userId]
+  );
   if (!row) throw new Error("SUBSCRIPTION_NOT_FOUND");
   const sub = mapSubscription(row);
 
@@ -1328,7 +1388,6 @@ export async function cancelUserSubscription(params: {
     throw new Error(res.error || "SUBSCRIPTION_CANCEL_FAILED");
   }
 
-  // Apple / Google IAP는 플랫폼 구독 관리 URL 안내
   if (sub.provider === "apple_iap" || sub.provider === "google_play") {
     return {
       ok: true,
@@ -1338,39 +1397,36 @@ export async function cancelUserSubscription(params: {
     };
   }
 
-  return runInTransaction((tx) => {
+  return runInTransaction(async (tx) => {
+    await lockUserForUpdate(tx, sub.userId);
     const now = new Date().toISOString();
-    tx.prepare(
+    await tx.execute(
       `UPDATE subscriptions
-       SET status = 'cancel_at_period_end', auto_renew = 0, next_billing_at = NULL,
-           cancelled_at = ?, cancel_reason = ?, updated_at = ?
-       WHERE id = ?`
-    ).run(now, params.reason || "사용자 해지 요청", now, sub.id);
+       SET status = 'cancel_at_period_end', auto_renew = FALSE, next_billing_at = NULL,
+           cancelled_at = $1, cancel_reason = $2, updated_at = $3
+       WHERE id = $4 AND user_id = $5`,
+      [now, params.reason || "사용자 해지 요청", now, sub.id, sub.userId]
+    );
 
     const updated = mapSubscription(
-      tx
-        .prepare(
-          `SELECT s.*, p.name AS product_name FROM subscriptions s
-           LEFT JOIN products p ON p.id = s.product_id WHERE s.id = ?`
-        )
-        .get(sub.id) as Record<string, unknown>
+      (await tx.queryOne(
+        `SELECT s.*, p.name AS product_name FROM subscriptions s
+         LEFT JOIN products p ON p.id = s.product_id WHERE s.id = $1`,
+        [sub.id]
+      ))!
     );
 
     return {
       ok: true,
       managedExternally: false,
       subscription: updated,
-      balance: recomputeUserBalanceTx(tx, sub.userId),
+      balance: await recomputeUserBalanceTx(tx, sub.userId),
       message: "자동 갱신이 해지되었습니다. 현재 결제 기간 만료일까지 계속 이용할 수 있습니다.",
     };
   });
 }
 
-/**
- * 개발/테스트 전용 구독 시뮬레이션 (갱신 / 정기결제 실패 / 만료)
- * 프로덕션 환경에서는 절대 차단됩니다.
- */
-export function simulateSubscriptionEvent(params: {
+export async function simulateSubscriptionEvent(params: {
   userId: string;
   subscriptionId: string;
   action: "renew" | "fail_renewal" | "expire";
@@ -1379,31 +1435,35 @@ export function simulateSubscriptionEvent(params: {
     throw new Error("MOCK_BLOCKED_IN_PRODUCTION");
   }
 
-  return runInTransaction((db) => {
-    const row = db
-      .prepare("SELECT * FROM subscriptions WHERE id = ? AND user_id = ?")
-      .get(params.subscriptionId, params.userId) as Record<string, unknown> | undefined;
+  return runInTransaction(async (tx) => {
+    await lockUserForUpdate(tx, params.userId);
+    const row = await tx.queryOne(
+      "SELECT * FROM subscriptions WHERE id = $1 AND user_id = $2 FOR UPDATE",
+      [params.subscriptionId, params.userId]
+    );
     if (!row) throw new Error("SUBSCRIPTION_NOT_FOUND");
     const sub = mapSubscription(row);
     const now = new Date().toISOString();
 
     if (params.action === "renew") {
-      return renewSubscriptionTx(db, sub, `sim_${Date.now()}`);
+      return renewSubscriptionTx(tx, sub, `sim_${Date.now()}`);
     }
 
     if (params.action === "fail_renewal") {
-      db.prepare(
-        "UPDATE subscriptions SET status = 'past_due', updated_at = ? WHERE id = ?"
-      ).run(now, sub.id);
+      await tx.execute(
+        "UPDATE subscriptions SET status = 'past_due', updated_at = $1 WHERE id = $2",
+        [now, sub.id]
+      );
       return {
         ok: true,
         status: "past_due",
-        balance: recomputeUserBalanceTx(db, sub.userId),
-        message: "정기결제 실패 상태(past_due)가 시뮬레이션되었습니다. 추가 시간은 지급되지 않습니다.",
+        balance: await recomputeUserBalanceTx(tx, sub.userId),
+        message:
+          "정기결제 실패 상태(past_due)가 시뮬레이션되었습니다. 추가 시간은 지급되지 않습니다.",
       };
     }
 
-    return expireSubscriptionTx(db, sub);
+    return expireSubscriptionTx(tx, sub);
   });
 }
 
@@ -1426,24 +1486,25 @@ export async function restoreAndSyncUserPurchases(
   const provider = getPaymentProvider(providerId);
   const providerResult = await provider.restorePurchases(userId);
 
-  const summary = runInTransaction((db) => {
-    // 결제 완료되었으나 누락된 지급이 있는지 서버 원장 교차 검증
-    const paidOrders = db
-      .prepare("SELECT * FROM orders WHERE user_id = ? AND status = 'paid'")
-      .all(userId) as Record<string, unknown>[];
+  const summary = await runInTransaction(async (tx) => {
+    await lockUserForUpdate(tx, userId);
+    const paidOrders = await tx.query(
+      "SELECT * FROM orders WHERE user_id = $1 AND status = 'paid' FOR UPDATE",
+      [userId]
+    );
 
     let repaired = 0;
     for (const row of paidOrders) {
       const ord = mapOrder(row);
-      const prod = getProductById(ord.productId);
+      const prod = await getProductById(ord.productId, tx);
       if (prod) {
-        const res = grantEntitlementsForOrderTx(db, ord, prod);
+        const res = await grantEntitlementsForOrderTx(tx, ord, prod);
         if (res.granted) repaired += 1;
       }
     }
 
-    settleStaleCallSessionsTx(db, userId);
-    const balance = recomputeUserBalanceTx(db, userId);
+    await settleStaleCallSessionsTx(tx, userId);
+    const balance = await recomputeUserBalanceTx(tx, userId);
     return { paidOrdersCount: paidOrders.length, repaired, balance };
   });
 
@@ -1462,72 +1523,68 @@ export async function restoreAndSyncUserPurchases(
 // =========================================================================
 // 사용자 커머스 요약 조회
 // =========================================================================
-export function getUserCommerceSummary(params: {
+export async function getUserCommerceSummary(params: {
   userId: string;
   displayName: string;
   platform: ClientPlatform;
   country: string;
-}): UserCommerceSummary {
-  const db = getDb();
-
-  const balance = runInTransaction((tx) => {
-    settleStaleCallSessionsTx(tx, params.userId);
+}): Promise<UserCommerceSummary> {
+  const balance = await runInTransaction(async (tx) => {
+    await lockUserForUpdate(tx, params.userId);
+    await settleStaleCallSessionsTx(tx, params.userId);
     return recomputeUserBalanceTx(tx, params.userId);
   });
 
-  const entitlements = (
-    db
-      .prepare(
-        `SELECT e.*, p.name AS product_name
-         FROM entitlements e
-         LEFT JOIN products p ON p.id = e.product_id
-         WHERE e.user_id = ?
-         ORDER BY e.created_at DESC LIMIT 30`
-      )
-      .all(params.userId) as Record<string, unknown>[]
-  ).map(mapEntitlement);
+  const db = await getDb();
 
-  const subscriptions = (
-    db
-      .prepare(
-        `SELECT s.*, p.name AS product_name
-         FROM subscriptions s
-         LEFT JOIN products p ON p.id = s.product_id
-         WHERE s.user_id = ?
-         ORDER BY s.created_at DESC LIMIT 20`
-      )
-      .all(params.userId) as Record<string, unknown>[]
-  ).map(mapSubscription);
-
-  const orders = (
-    db
-      .prepare("SELECT * FROM orders WHERE user_id = ? ORDER BY created_at DESC LIMIT 30")
-      .all(params.userId) as Record<string, unknown>[]
-  ).map(mapOrder);
-
-  const payments = (
-    db
-      .prepare("SELECT * FROM payments WHERE user_id = ? ORDER BY created_at DESC LIMIT 30")
-      .all(params.userId) as Record<string, unknown>[]
-  ).map(mapPayment);
-
-  const refunds = (
-    db
-      .prepare("SELECT * FROM refunds WHERE user_id = ? ORDER BY created_at DESC LIMIT 20")
-      .all(params.userId) as Record<string, unknown>[]
-  ).map(mapRefund);
-
-  const ledger = (
-    db
-      .prepare("SELECT * FROM usage_ledger WHERE user_id = ? ORDER BY created_at DESC LIMIT 40")
-      .all(params.userId) as Record<string, unknown>[]
-  ).map(mapLedger);
-
-  const callSessions = (
-    db
-      .prepare("SELECT * FROM call_sessions WHERE user_id = ? ORDER BY created_at DESC LIMIT 20")
-      .all(params.userId) as Record<string, unknown>[]
-  ).map(mapCallSession);
+  const [entitlements, subscriptions, orders, payments, refunds, ledger, callSessions] =
+    await Promise.all([
+      db
+        .query(
+          `SELECT e.*, p.name AS product_name
+           FROM entitlements e
+           LEFT JOIN products p ON p.id = e.product_id
+           WHERE e.user_id = $1
+           ORDER BY e.created_at DESC LIMIT 30`,
+          [params.userId]
+        )
+        .then((rows) => rows.map(mapEntitlement)),
+      db
+        .query(
+          `SELECT s.*, p.name AS product_name
+           FROM subscriptions s
+           LEFT JOIN products p ON p.id = s.product_id
+           WHERE s.user_id = $1
+           ORDER BY s.created_at DESC LIMIT 20`,
+          [params.userId]
+        )
+        .then((rows) => rows.map(mapSubscription)),
+      db
+        .query("SELECT * FROM orders WHERE user_id = $1 ORDER BY created_at DESC LIMIT 30", [
+          params.userId,
+        ])
+        .then((rows) => rows.map(mapOrder)),
+      db
+        .query("SELECT * FROM payments WHERE user_id = $1 ORDER BY created_at DESC LIMIT 30", [
+          params.userId,
+        ])
+        .then((rows) => rows.map(mapPayment)),
+      db
+        .query("SELECT * FROM refunds WHERE user_id = $1 ORDER BY created_at DESC LIMIT 20", [
+          params.userId,
+        ])
+        .then((rows) => rows.map(mapRefund)),
+      db
+        .query("SELECT * FROM usage_ledger WHERE user_id = $1 ORDER BY created_at DESC LIMIT 40", [
+          params.userId,
+        ])
+        .then((rows) => rows.map(mapLedger)),
+      db
+        .query("SELECT * FROM call_sessions WHERE user_id = $1 ORDER BY created_at DESC LIMIT 20", [
+          params.userId,
+        ])
+        .then((rows) => rows.map(mapCallSession)),
+    ]);
 
   return {
     user: {
@@ -1550,13 +1607,14 @@ export function getUserCommerceSummary(params: {
 }
 
 // =========================================================================
-// 영상통화 이용권 검증 · 동시 통화 방지 · 세션 발급
+// 영상통화 이용권 검증 · 여러 기기 동시 통화 방지 · 세션 발급
 // =========================================================================
-export function authorizeCallSession(params: {
+export async function authorizeCallSession(params: {
   userId: string;
   roomName: string;
   avatarProvider: string;
-}):
+  childProfileId?: string;
+}): Promise<
   | { ok: true; session: CallSessionRecord; balance: UsageBalance }
   | {
       ok: false;
@@ -1564,24 +1622,25 @@ export function authorizeCallSession(params: {
       message: string;
       balance: UsageBalance;
       activeSessionId?: string;
-    } {
-  return runInTransaction((db) => {
-    settleStaleCallSessionsTx(db, params.userId, 45);
-    const balance = recomputeUserBalanceTx(db, params.userId);
+    }
+> {
+  return runInTransaction(async (tx) => {
+    // 사용자 행 잠금으로 여러 기기/인스턴스의 동시 통화 시작 경합을 DB 레벨에서 직렬화
+    await lockUserForUpdate(tx, params.userId);
+    await settleStaleCallSessionsTx(tx, params.userId, 45);
+    const balance = await recomputeUserBalanceTx(tx, params.userId);
 
-    // 1. 동시 통화 및 중복 사용 방지
     const nowIso = new Date().toISOString();
     const activeCutoff = new Date(Date.now() - 45_000).toISOString();
-    const activeCall = db
-      .prepare(
-        `SELECT id FROM call_sessions
-         WHERE user_id = ?
-           AND status IN ('connected', 'conversation_started')
-           AND deducted_at IS NULL
-           AND COALESCE(last_heartbeat_at, started_at, created_at) >= ?
-         LIMIT 1`
-      )
-      .get(params.userId, activeCutoff) as { id: string } | undefined;
+    const activeCall = await tx.queryOne<{ id: string }>(
+      `SELECT id FROM call_sessions
+       WHERE user_id = $1
+         AND status IN ('connected', 'conversation_started')
+         AND deducted_at IS NULL
+         AND COALESCE(last_heartbeat_at, started_at, created_at) >= $2
+       LIMIT 1`,
+      [params.userId, activeCutoff]
+    );
 
     if (activeCall) {
       return {
@@ -1593,7 +1652,6 @@ export function authorizeCallSession(params: {
       };
     }
 
-    // 2. 잔여 시간 확인 (최소 10초 이상 필요)
     if (balance.availableSeconds < 10) {
       return {
         ok: false as const,
@@ -1603,29 +1661,27 @@ export function authorizeCallSession(params: {
       };
     }
 
-    // 3. 통화 세션 생성
     const sessionId = generateId("call");
-    db.prepare(
+    await tx.execute(
       `INSERT INTO call_sessions (
-         id, user_id, room_name, avatar_provider, status,
+         id, user_id, child_profile_id, room_name, avatar_provider, status,
          allowed_seconds_at_start, is_test, created_at, updated_at
-       ) VALUES (?, ?, ?, ?, 'issued', ?, ?, ?, ?)`
-    ).run(
-      sessionId,
-      params.userId,
-      params.roomName,
-      params.avatarProvider || "anam",
-      balance.availableSeconds,
-      isMockPaymentAllowed() ? 1 : 0,
-      nowIso,
-      nowIso
+       ) VALUES ($1, $2, $3, $4, $5, 'issued', $6, $7, $8, $9)`,
+      [
+        sessionId,
+        params.userId,
+        (params.childProfileId || "default").slice(0, 64),
+        params.roomName,
+        params.avatarProvider || "anam",
+        balance.availableSeconds,
+        isMockPaymentAllowed(),
+        nowIso,
+        nowIso,
+      ]
     );
 
     const inserted = mapCallSession(
-      db.prepare("SELECT * FROM call_sessions WHERE id = ?").get(sessionId) as Record<
-        string,
-        unknown
-      >
+      (await tx.queryOne("SELECT * FROM call_sessions WHERE id = $1", [sessionId]))!
     );
 
     return { ok: true as const, session: inserted, balance };
@@ -1635,18 +1691,19 @@ export function authorizeCallSession(params: {
 // =========================================================================
 // 영상통화 진행 중 이벤트 (connected / conversation_started / heartbeat / failed / end)
 // =========================================================================
-export function recordCallSessionEvent(params: {
+export async function recordCallSessionEvent(params: {
   userId: string;
   sessionId: string;
   event: "connected" | "conversation_started" | "heartbeat" | "failed" | "end";
   reason?: string;
-  /** 테스트 환경에서만 경과 초를 강제 시뮬레이션할 때 사용 (프로덕션 무시) */
   testElapsedOverrideSeconds?: number;
 }) {
-  return runInTransaction((db) => {
-    const row = db
-      .prepare("SELECT * FROM call_sessions WHERE id = ? AND user_id = ?")
-      .get(params.sessionId, params.userId) as Record<string, unknown> | undefined;
+  return runInTransaction(async (tx) => {
+    await lockUserForUpdate(tx, params.userId);
+    const row = await tx.queryOne(
+      "SELECT * FROM call_sessions WHERE id = $1 AND user_id = $2 FOR UPDATE",
+      [params.sessionId, params.userId]
+    );
 
     if (!row) {
       throw new Error("CALL_SESSION_NOT_FOUND");
@@ -1663,25 +1720,23 @@ export function recordCallSessionEvent(params: {
         session,
         remainingSeconds: Math.max(0, session.allowedSecondsAtStart - session.billedSeconds),
         warning: null as "60s" | "30s" | "exhausted" | null,
-        balance: recomputeUserBalanceTx(db, params.userId),
+        balance: await recomputeUserBalanceTx(tx, params.userId),
       };
     }
 
     if (params.event === "connected") {
-      db.prepare(
+      await tx.execute(
         `UPDATE call_sessions
          SET status = CASE WHEN status = 'issued' THEN 'connected' ELSE status END,
-             started_at = COALESCE(started_at, ?),
-             last_heartbeat_at = ?,
-             updated_at = ?
-         WHERE id = ?`
-      ).run(nowIso, nowIso, nowIso, session.id);
+             started_at = COALESCE(started_at, $1),
+             last_heartbeat_at = $2,
+             updated_at = $3
+         WHERE id = $4`,
+        [nowIso, nowIso, nowIso, session.id]
+      );
 
       const updated = mapCallSession(
-        db.prepare("SELECT * FROM call_sessions WHERE id = ?").get(session.id) as Record<
-          string,
-          unknown
-        >
+        (await tx.queryOne("SELECT * FROM call_sessions WHERE id = $1", [session.id]))!
       );
       return {
         ok: true,
@@ -1689,26 +1744,24 @@ export function recordCallSessionEvent(params: {
         session: updated,
         remainingSeconds: updated.allowedSecondsAtStart,
         warning: null as "60s" | "30s" | "exhausted" | null,
-        balance: recomputeUserBalanceTx(db, params.userId),
+        balance: await recomputeUserBalanceTx(tx, params.userId),
       };
     }
 
     if (params.event === "conversation_started") {
-      db.prepare(
+      await tx.execute(
         `UPDATE call_sessions
          SET status = 'conversation_started',
-             started_at = COALESCE(started_at, ?),
-             conversation_started_at = COALESCE(conversation_started_at, ?),
-             last_heartbeat_at = ?,
-             updated_at = ?
-         WHERE id = ?`
-      ).run(nowIso, nowIso, nowIso, nowIso, session.id);
+             started_at = COALESCE(started_at, $1),
+             conversation_started_at = COALESCE(conversation_started_at, $2),
+             last_heartbeat_at = $3,
+             updated_at = $4
+         WHERE id = $5`,
+        [nowIso, nowIso, nowIso, nowIso, session.id]
+      );
 
       const updated = mapCallSession(
-        db.prepare("SELECT * FROM call_sessions WHERE id = ?").get(session.id) as Record<
-          string,
-          unknown
-        >
+        (await tx.queryOne("SELECT * FROM call_sessions WHERE id = $1", [session.id]))!
       );
       return {
         ok: true,
@@ -1716,24 +1769,20 @@ export function recordCallSessionEvent(params: {
         session: updated,
         remainingSeconds: updated.allowedSecondsAtStart,
         warning: null as "60s" | "30s" | "exhausted" | null,
-        balance: recomputeUserBalanceTx(db, params.userId),
+        balance: await recomputeUserBalanceTx(tx, params.userId),
       };
     }
 
     if (params.event === "failed") {
-      // 연결 실패 시 절대 차감하지 않음
-      const settled = deductCallUsageTx(
-        db,
+      const settled = await deductCallUsageTx(
+        tx,
         session,
         0,
         params.reason || "connection_failed",
         "failed"
       );
       const updated = mapCallSession(
-        db.prepare("SELECT * FROM call_sessions WHERE id = ?").get(session.id) as Record<
-          string,
-          unknown
-        >
+        (await tx.queryOne("SELECT * FROM call_sessions WHERE id = $1", [session.id]))!
       );
       return {
         ok: true,
@@ -1745,7 +1794,6 @@ export function recordCallSessionEvent(params: {
       };
     }
 
-    // 서버 기준 경과 시간 측정
     let serverMeasured = 0;
     if (session.conversationStartedAt) {
       const convStartMs = Date.parse(session.conversationStartedAt);
@@ -1761,26 +1809,18 @@ export function recordCallSessionEvent(params: {
 
     if (params.event === "heartbeat") {
       const remaining = Math.max(0, session.allowedSecondsAtStart - serverMeasured);
-      db.prepare(
-        `UPDATE call_sessions
-         SET last_heartbeat_at = ?, server_measured_seconds = ?, updated_at = ?
-         WHERE id = ?`
-      ).run(nowIso, serverMeasured, nowIso, session.id);
+      await tx.execute(
+        "UPDATE call_sessions SET last_heartbeat_at = $1, server_measured_seconds = $2, updated_at = $3 WHERE id = $4",
+        [nowIso, serverMeasured, nowIso, session.id]
+      );
 
       let warning: "60s" | "30s" | "exhausted" | null = null;
-      if (remaining <= 0) {
-        warning = "exhausted";
-      } else if (remaining <= 30) {
-        warning = "30s";
-      } else if (remaining <= 60) {
-        warning = "60s";
-      }
+      if (remaining <= 0) warning = "exhausted";
+      else if (remaining <= 30) warning = "30s";
+      else if (remaining <= 60) warning = "60s";
 
       const updated = mapCallSession(
-        db.prepare("SELECT * FROM call_sessions WHERE id = ?").get(session.id) as Record<
-          string,
-          unknown
-        >
+        (await tx.queryOne("SELECT * FROM call_sessions WHERE id = $1", [session.id]))!
       );
 
       return {
@@ -1789,18 +1829,16 @@ export function recordCallSessionEvent(params: {
         session: updated,
         remainingSeconds: remaining,
         warning,
-        balance: recomputeUserBalanceTx(db, params.userId),
+        balance: await recomputeUserBalanceTx(tx, params.userId),
       };
     }
 
-    // params.event === "end"
-    // 실제 산타와 대화가 시작되지 않았으면 0초 차감!
     const billable = session.conversationStartedAt
       ? Math.max(1, Math.min(serverMeasured, session.allowedSecondsAtStart))
       : 0;
 
-    const settled = deductCallUsageTx(
-      db,
+    const settled = await deductCallUsageTx(
+      tx,
       session,
       billable,
       params.reason || (billable === 0 ? "ended_before_conversation" : "normal_end"),
@@ -1808,10 +1846,7 @@ export function recordCallSessionEvent(params: {
     );
 
     const updated = mapCallSession(
-      db.prepare("SELECT * FROM call_sessions WHERE id = ?").get(session.id) as Record<
-        string,
-        unknown
-      >
+      (await tx.queryOne("SELECT * FROM call_sessions WHERE id = $1", [session.id]))!
     );
 
     return {
@@ -1830,8 +1865,8 @@ export function recordCallSessionEvent(params: {
 // =========================================================================
 // 관리자 기능 및 감사 로그
 // =========================================================================
-export function writeAdminAuditLog(
-  db: DatabaseSync,
+export async function writeAdminAuditLog(
+  client: DbClient,
   params: {
     actorId: string;
     action: string;
@@ -1841,22 +1876,23 @@ export function writeAdminAuditLog(
     after?: unknown;
   }
 ) {
-  db.prepare(
+  await client.execute(
     `INSERT INTO admin_audit_logs (id, actor_id, action, target_type, target_id, before_json, after_json, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-  ).run(
-    generateId("aud"),
-    params.actorId,
-    params.action,
-    params.targetType,
-    params.targetId,
-    params.before !== undefined ? JSON.stringify(params.before) : null,
-    params.after !== undefined ? JSON.stringify(params.after) : null,
-    new Date().toISOString()
+     VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7::jsonb, $8)`,
+    [
+      generateId("aud"),
+      params.actorId,
+      params.action,
+      params.targetType,
+      params.targetId,
+      params.before !== undefined ? JSON.stringify(params.before) : null,
+      params.after !== undefined ? JSON.stringify(params.after) : null,
+      new Date().toISOString(),
+    ]
   );
 }
 
-export function adminSaveProduct(params: {
+export async function adminSaveProduct(params: {
   actorId: string;
   id?: string;
   code: string;
@@ -1877,55 +1913,51 @@ export function adminSaveProduct(params: {
   termsSummary?: string;
   isActive?: boolean;
   sortOrder?: number;
-}): Product {
-  return runInTransaction((db) => {
+}): Promise<Product> {
+  return runInTransaction(async (tx) => {
     const now = new Date().toISOString();
     const existing = params.id
-      ? (db.prepare("SELECT * FROM products WHERE id = ?").get(params.id) as
-          | Record<string, unknown>
-          | undefined)
-      : undefined;
+      ? await tx.queryOne("SELECT * FROM products WHERE id = $1 FOR UPDATE", [params.id])
+      : null;
 
     if (existing) {
       const before = mapProduct(existing);
-      db.prepare(
+      await tx.execute(
         `UPDATE products SET
-           code = ?, name = ?, subtitle = ?, description = ?, product_type = ?,
-           price_amount = ?, currency = ?, price_status = ?, grant_seconds = ?,
-           grant_call_count = ?, validity_days = ?, billing_cycle = ?, season_end_at = ?,
-           premium_content = ?, features_json = ?, terms_summary = ?, is_active = ?,
-           sort_order = ?, updated_at = ?
-         WHERE id = ?`
-      ).run(
-        params.code.trim(),
-        params.name.trim(),
-        (params.subtitle ?? before.subtitle).trim(),
-        (params.description ?? before.description).trim(),
-        params.productType,
-        Math.max(0, Math.round(params.priceAmount)),
-        params.currency || before.currency,
-        params.priceStatus || before.priceStatus,
-        Math.max(0, Math.round(params.grantSeconds)),
-        Math.max(0, Math.round(params.grantCallCount ?? before.grantCallCount)),
-        params.validityDays !== undefined ? params.validityDays : before.validityDays,
-        params.billingCycle || before.billingCycle,
-        params.seasonEndAt !== undefined ? params.seasonEndAt : before.seasonEndAt,
-        params.premiumContent !== undefined ? (params.premiumContent ? 1 : 0) : before.premiumContent ? 1 : 0,
-        JSON.stringify(params.features ?? before.features),
-        (params.termsSummary ?? before.termsSummary).trim(),
-        params.isActive !== undefined ? (params.isActive ? 1 : 0) : before.isActive ? 1 : 0,
-        params.sortOrder ?? before.sortOrder,
-        now,
-        before.id
+           code = $1, name = $2, subtitle = $3, description = $4, product_type = $5,
+           price_amount = $6, currency = $7, price_status = $8, grant_seconds = $9,
+           grant_call_count = $10, validity_days = $11, billing_cycle = $12, season_end_at = $13,
+           premium_content = $14, features_json = $15::jsonb, terms_summary = $16, is_active = $17,
+           sort_order = $18, updated_at = $19
+         WHERE id = $20`,
+        [
+          params.code.trim(),
+          params.name.trim(),
+          (params.subtitle ?? before.subtitle).trim(),
+          (params.description ?? before.description).trim(),
+          params.productType,
+          Math.max(0, Math.round(params.priceAmount)),
+          params.currency || before.currency,
+          params.priceStatus || before.priceStatus,
+          Math.max(0, Math.round(params.grantSeconds)),
+          Math.max(0, Math.round(params.grantCallCount ?? before.grantCallCount)),
+          params.validityDays !== undefined ? params.validityDays : before.validityDays,
+          params.billingCycle || before.billingCycle,
+          params.seasonEndAt !== undefined ? params.seasonEndAt : before.seasonEndAt,
+          params.premiumContent !== undefined ? params.premiumContent : before.premiumContent,
+          JSON.stringify(params.features ?? before.features),
+          (params.termsSummary ?? before.termsSummary).trim(),
+          params.isActive !== undefined ? params.isActive : before.isActive,
+          params.sortOrder ?? before.sortOrder,
+          now,
+          before.id,
+        ]
       );
 
       const after = mapProduct(
-        db.prepare("SELECT * FROM products WHERE id = ?").get(before.id) as Record<
-          string,
-          unknown
-        >
+        (await tx.queryOne("SELECT * FROM products WHERE id = $1", [before.id]))!
       );
-      writeAdminAuditLog(db, {
+      await writeAdminAuditLog(tx, {
         actorId: params.actorId,
         action: "product.update",
         targetType: "product",
@@ -1937,44 +1969,42 @@ export function adminSaveProduct(params: {
     }
 
     const newId = generateId("prod");
-    db.prepare(
+    await tx.execute(
       `INSERT INTO products (
          id, code, name, subtitle, description, product_type,
          price_amount, currency, price_status, grant_seconds, grant_call_count,
          validity_days, billing_cycle, season_end_at, premium_content,
          features_json, terms_summary, is_active, sort_order, created_at, updated_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    ).run(
-      newId,
-      params.code.trim(),
-      params.name.trim(),
-      (params.subtitle || "").trim(),
-      (params.description || "").trim(),
-      params.productType,
-      Math.max(0, Math.round(params.priceAmount)),
-      params.currency || "KRW",
-      params.priceStatus || "tentative",
-      Math.max(0, Math.round(params.grantSeconds)),
-      Math.max(0, Math.round(params.grantCallCount || 0)),
-      params.validityDays ?? null,
-      params.billingCycle || "none",
-      params.seasonEndAt ?? null,
-      params.premiumContent ? 1 : 0,
-      JSON.stringify(params.features || []),
-      (params.termsSummary || "").trim(),
-      params.isActive === false ? 0 : 1,
-      params.sortOrder ?? 100,
-      now,
-      now
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16::jsonb, $17, $18, $19, $20, $21)`,
+      [
+        newId,
+        params.code.trim(),
+        params.name.trim(),
+        (params.subtitle || "").trim(),
+        (params.description || "").trim(),
+        params.productType,
+        Math.max(0, Math.round(params.priceAmount)),
+        params.currency || "KRW",
+        params.priceStatus || "tentative",
+        Math.max(0, Math.round(params.grantSeconds)),
+        Math.max(0, Math.round(params.grantCallCount || 0)),
+        params.validityDays ?? null,
+        params.billingCycle || "none",
+        params.seasonEndAt ?? null,
+        Boolean(params.premiumContent),
+        JSON.stringify(params.features || []),
+        (params.termsSummary || "").trim(),
+        params.isActive !== false,
+        params.sortOrder ?? 100,
+        now,
+        now,
+      ]
     );
 
     const created = mapProduct(
-      db.prepare("SELECT * FROM products WHERE id = ?").get(newId) as Record<
-        string,
-        unknown
-      >
+      (await tx.queryOne("SELECT * FROM products WHERE id = $1", [newId]))!
     );
-    writeAdminAuditLog(db, {
+    await writeAdminAuditLog(tx, {
       actorId: params.actorId,
       action: "product.create",
       targetType: "product",
@@ -1985,82 +2015,69 @@ export function adminSaveProduct(params: {
   });
 }
 
-export function getAdminOverview(dataFilter: "all" | "live" | "test" = "all") {
-  const db = getDb();
-  const isTestClause =
+export async function getAdminOverview(dataFilter: "all" | "live" | "test" = "all") {
+  const db = await getDb();
+  const isTestWhere =
     dataFilter === "live"
-      ? "WHERE is_test = 0"
+      ? "WHERE is_test = FALSE"
       : dataFilter === "test"
-      ? "WHERE is_test = 1"
+      ? "WHERE is_test = TRUE"
       : "";
   const isTestAnd =
     dataFilter === "live"
-      ? "AND s.is_test = 0"
+      ? "AND s.is_test = FALSE"
       : dataFilter === "test"
-      ? "AND s.is_test = 1"
+      ? "AND s.is_test = TRUE"
       : "";
 
-  const products = listProducts(true);
-
-  const users = db
-    .prepare(
-      `SELECT u.id, u.display_name, u.platform, u.country, u.created_at,
-              COALESCE(b.available_seconds, 0) AS available_seconds,
-              COALESCE(b.available_calls, 0) AS available_calls,
-              COALESCE(b.has_premium_content, 0) AS has_premium_content,
-              b.active_season_pass_until
-       FROM users u
-       LEFT JOIN usage_balances b ON b.user_id = u.id
-       ORDER BY u.created_at DESC LIMIT 100`
-    )
-    .all() as Record<string, unknown>[];
-
-  const orders = (
-    db
-      .prepare(`SELECT * FROM orders ${isTestClause} ORDER BY created_at DESC LIMIT 100`)
-      .all() as Record<string, unknown>[]
-  ).map(mapOrder);
-
-  const refunds = (
-    db
-      .prepare(`SELECT * FROM refunds ${isTestClause} ORDER BY created_at DESC LIMIT 100`)
-      .all() as Record<string, unknown>[]
-  ).map(mapRefund);
-
-  const subscriptions = (
-    db
-      .prepare(
-        `SELECT s.*, p.name AS product_name
-         FROM subscriptions s
-         LEFT JOIN products p ON p.id = s.product_id
-         WHERE 1=1 ${isTestAnd}
-         ORDER BY s.created_at DESC LIMIT 100`
-      )
-      .all() as Record<string, unknown>[]
-  ).map(mapSubscription);
-
-  const callSessions = (
-    db
-      .prepare(`SELECT * FROM call_sessions ${isTestClause} ORDER BY created_at DESC LIMIT 100`)
-      .all() as Record<string, unknown>[]
-  ).map(mapCallSession);
-
-  const auditLogs = (
-    db
-      .prepare("SELECT * FROM admin_audit_logs ORDER BY created_at DESC LIMIT 100")
-      .all() as Record<string, unknown>[]
-  ).map(
-    (r): AdminAuditLog => ({
-      id: String(r.id),
-      actorId: String(r.actor_id),
-      action: String(r.action),
-      targetType: String(r.target_type),
-      targetId: String(r.target_id),
-      beforeJson: r.before_json ? String(r.before_json) : null,
-      afterJson: r.after_json ? String(r.after_json) : null,
-      createdAt: String(r.created_at),
-    })
-  );
+  const [products, users, orders, refunds, subscriptions, callSessions, auditLogs] =
+    await Promise.all([
+      listProducts(true),
+      db.query(
+        `SELECT u.id, u.display_name, u.platform, u.country, u.created_at,
+                COALESCE(b.available_seconds, 0) AS available_seconds,
+                COALESCE(b.available_calls, 0) AS available_calls,
+                COALESCE(b.has_premium_content, FALSE) AS has_premium_content,
+                b.active_season_pass_until
+         FROM users u
+         LEFT JOIN usage_balances b ON b.user_id = u.id
+         ORDER BY u.created_at DESC LIMIT 100`
+      ),
+      db
+        .query(`SELECT * FROM orders ${isTestWhere} ORDER BY created_at DESC LIMIT 100`)
+        .then((rows) => rows.map(mapOrder)),
+      db
+        .query(`SELECT * FROM refunds ${isTestWhere} ORDER BY created_at DESC LIMIT 100`)
+        .then((rows) => rows.map(mapRefund)),
+      db
+        .query(
+          `SELECT s.*, p.name AS product_name
+           FROM subscriptions s
+           LEFT JOIN products p ON p.id = s.product_id
+           WHERE 1=1 ${isTestAnd}
+           ORDER BY s.created_at DESC LIMIT 100`
+        )
+        .then((rows) => rows.map(mapSubscription)),
+      db
+        .query(`SELECT * FROM call_sessions ${isTestWhere} ORDER BY created_at DESC LIMIT 100`)
+        .then((rows) => rows.map(mapCallSession)),
+      db
+        .query("SELECT * FROM admin_audit_logs ORDER BY created_at DESC LIMIT 100")
+        .then((rows) =>
+          rows.map(
+            (r): AdminAuditLog => ({
+              id: String(r.id),
+              actorId: String(r.actor_id),
+              action: String(r.action),
+              targetType: String(r.target_type),
+              targetId: String(r.target_id),
+              beforeJson: r.before_json ? JSON.stringify(r.before_json) : null,
+              afterJson: r.after_json ? JSON.stringify(r.after_json) : null,
+              createdAt: toIso(r.created_at),
+            })
+          )
+        ),
+    ]);
 
   const totalRevenueKrw = orders
     .filter((o) => o.status === "paid")
@@ -2093,10 +2110,8 @@ export function getAdminOverview(dataFilter: "all" | "live" | "test" = "all") {
       availableSeconds: Number(u.available_seconds || 0),
       availableCalls: Number(u.available_calls || 0),
       hasPremiumContent: Boolean(u.has_premium_content),
-      activeSeasonPassUntil: u.active_season_pass_until
-        ? String(u.active_season_pass_until)
-        : null,
-      createdAt: String(u.created_at),
+      activeSeasonPassUntil: toIsoOrNull(u.active_season_pass_until),
+      createdAt: toIso(u.created_at),
     })),
     orders,
     refunds,

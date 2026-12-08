@@ -1,7 +1,7 @@
-// 산타 편지 송수신 및 서버 저장 API (구독/시즌 패스 프리미엄 편지지 권한 검증 포함)
+// 산타 편지 송수신 및 PostgreSQL 저장 API (사용자·아이 프로필별 데이터 격리 + 프리미엄 편지지 권한 검증)
 import { NextRequest, NextResponse } from "next/server";
 import { attachSessionCookie, getOrCreateSessionUser } from "@/lib/auth";
-import { getDb, generateId } from "@/lib/db";
+import { DatabaseError, generateId, getDb, lockUserForUpdate, runInTransaction } from "@/lib/db";
 import { recomputeUserBalanceTx } from "@/lib/payments/service";
 import { SantaLetterRecord } from "@/types/commerce";
 
@@ -16,16 +16,30 @@ function buildWarmSantaReply(childName: string, message: string): string {
   return `호호호, 사랑하는 ${safeName} 어린이에게. 네 따뜻한 마음이 담긴 편지 덕분에 북극 산타 마을이 포근해졌단다. 오늘도 씩씩하고 다정하게 지내는 모습을 할아버지가 늘 응원하고 있단다. 메리 크리스마스!`;
 }
 
+function toIso(val: unknown): string {
+  return val instanceof Date ? val.toISOString() : String(val || "");
+}
+
 export async function GET(req: NextRequest) {
   try {
-    const user = getOrCreateSessionUser(req);
-    const db = getDb();
-    const balance = recomputeUserBalanceTx(db, user.id);
-    const rows = db
-      .prepare(
-        "SELECT * FROM santa_letters WHERE user_id = ? ORDER BY created_at DESC LIMIT 30"
-      )
-      .all(user.id) as Record<string, unknown>[];
+    const user = await getOrCreateSessionUser(req);
+    const childProfileId = req.nextUrl.searchParams.get("childProfileId")?.trim();
+
+    const balance = await runInTransaction(async (tx) => {
+      await lockUserForUpdate(tx, user.id);
+      return recomputeUserBalanceTx(tx, user.id);
+    });
+
+    const db = await getDb();
+    const rows = childProfileId
+      ? await db.query(
+          "SELECT * FROM santa_letters WHERE user_id = $1 AND child_profile_id = $2 ORDER BY created_at DESC LIMIT 30",
+          [user.id, childProfileId]
+        )
+      : await db.query(
+          "SELECT * FROM santa_letters WHERE user_id = $1 ORDER BY created_at DESC LIMIT 30",
+          [user.id]
+        );
 
     const letters: SantaLetterRecord[] = rows.map((r) => ({
       id: String(r.id),
@@ -36,7 +50,7 @@ export async function GET(req: NextRequest) {
       santaReply: String(r.santa_reply),
       theme: String(r.theme || "classic"),
       isPremiumTheme: Boolean(r.is_premium_theme),
-      createdAt: String(r.created_at),
+      createdAt: toIso(r.created_at),
     }));
 
     return attachSessionCookie(
@@ -44,6 +58,9 @@ export async function GET(req: NextRequest) {
       user
     );
   } catch (err) {
+    if (err instanceof DatabaseError && err.isConnectionError) {
+      return NextResponse.json({ error: err.message, code: err.code }, { status: 503 });
+    }
     console.error("GET /api/letters error:", err);
     return NextResponse.json({ error: "편지함 조회 실패" }, { status: 500 });
   }
@@ -51,11 +68,10 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
-    const user = getOrCreateSessionUser(req);
-    const db = getDb();
-    const balance = recomputeUserBalanceTx(db, user.id);
+    const user = await getOrCreateSessionUser(req);
 
     const body = (await req.json()) as {
+      childProfileId?: string;
       childName?: string;
       childAge?: string;
       childMessage?: string;
@@ -75,6 +91,13 @@ export async function POST(req: NextRequest) {
 
     const requestedTheme = body.theme || "classic";
     const isPremiumTheme = requestedTheme !== "classic";
+    const childProfileId = (body.childProfileId || "default").slice(0, 64);
+
+    const balance = await runInTransaction(async (tx) => {
+      await lockUserForUpdate(tx, user.id);
+      return recomputeUserBalanceTx(tx, user.id);
+    });
+
     if (isPremiumTheme && !balance.hasPremiumContent) {
       return attachSessionCookie(
         NextResponse.json(
@@ -94,21 +117,24 @@ export async function POST(req: NextRequest) {
     const now = new Date().toISOString();
     const id = generateId("ltr");
 
-    db.prepare(
+    const db = await getDb();
+    await db.execute(
       `INSERT INTO santa_letters (
-         id, user_id, child_name, child_age, child_message, santa_reply,
+         id, user_id, child_profile_id, child_name, child_age, child_message, santa_reply,
          theme, is_premium_theme, created_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    ).run(
-      id,
-      user.id,
-      childName,
-      childAge,
-      childMessage,
-      santaReply,
-      requestedTheme,
-      isPremiumTheme ? 1 : 0,
-      now
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+      [
+        id,
+        user.id,
+        childProfileId,
+        childName,
+        childAge,
+        childMessage,
+        santaReply,
+        requestedTheme,
+        isPremiumTheme,
+        now,
+      ]
     );
 
     const letter: SantaLetterRecord = {
@@ -125,6 +151,9 @@ export async function POST(req: NextRequest) {
 
     return attachSessionCookie(NextResponse.json({ ok: true, letter }, { status: 201 }), user);
   } catch (err) {
+    if (err instanceof DatabaseError && err.isConnectionError) {
+      return NextResponse.json({ error: err.message, code: err.code }, { status: 503 });
+    }
     console.error("POST /api/letters error:", err);
     return NextResponse.json({ error: "편지 전송 실패" }, { status: 500 });
   }

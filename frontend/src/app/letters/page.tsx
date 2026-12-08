@@ -21,7 +21,7 @@ const QUICK_PROMPTS = [
 ];
 
 export default function LettersPage() {
-  const { note } = useSantaSession();
+  const { note, activeProfileId } = useSantaSession();
   const [letters, setLetters] = useState<SantaLetterRecord[]>([]);
   const [hasPremium, setHasPremium] = useState(false);
   const [theme, setTheme] = useState<string>("classic");
@@ -33,14 +33,14 @@ export default function LettersPage() {
     note.childName && note.childName !== "우리 아이" ? note.childName : "우리 아이";
 
   useEffect(() => {
-    fetch("/api/letters")
+    fetch(`/api/letters?childProfileId=${encodeURIComponent(activeProfileId)}`)
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
         if (Array.isArray(data?.letters)) setLetters(data.letters);
         setHasPremium(Boolean(data?.hasPremiumContent));
       })
       .catch(() => {});
-  }, []);
+  }, [activeProfileId]);
 
   const handleSendLetter = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -52,6 +52,7 @@ export default function LettersPage() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          childProfileId: activeProfileId,
           childName,
           childAge: note.childAge || "6",
           childMessage: message.trim(),

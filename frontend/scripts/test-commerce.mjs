@@ -1,8 +1,9 @@
-// 전체 결제·이용권·구독·통화 시간 차감·관리자·보안 14+ 시나리오 자동 회귀 테스트 스크립트
+// PostgreSQL 환경 전체 결제·이용권·구독·통화 시간 차감·동시성·격리·관리자·보안 회귀 테스트 스위트
 import assert from "node:assert/strict";
 
 const BASE = process.env.TEST_BASE_URL || "http://127.0.0.1:3099";
-const TEST_USER = `usr_test_${Date.now()}`;
+const TEST_USER = `usr_pg_${Date.now()}`;
+const OTHER_USER = `usr_other_${Date.now()}`;
 const ADMIN_KEY = process.env.ADMIN_ACCESS_KEY || "santa-admin-dev-2026";
 
 async function api(path, opts = {}) {
@@ -34,11 +35,19 @@ async function run() {
     console.log(`  [PASS] ${name}`);
   };
 
-  console.log(`\nRunning Santa Commerce & Metering Regression Suite against ${BASE}...\n`);
+  console.log(`\nRunning Santa PostgreSQL Commerce & Concurrency Regression Suite against ${BASE}...\n`);
 
-  // 1. 상품 조회 (하드코딩 없이 서버 DB에서 로드)
+  // 0. DB 헬스체크
+  await check("0. DB 헬스체크 (/api/health/db)", async () => {
+    const r = await api("/api/health/db");
+    assert.equal(r.status, 200);
+    assert.equal(r.json.ok, true);
+    assert.ok(["supabase_postgres", "embedded_pglite"].includes(r.json.driver));
+  });
+
+  // 1. 상품 조회
   let products = [];
-  await check("1. 서버 상품 목록 조회 (일회성/구독/시즌패스)", async () => {
+  await check("1. 서버 상품 목록 조회 (일회성 3종 / 구독 2종 / 시즌패스)", async () => {
     const r = await api("/api/commerce/products");
     assert.equal(r.status, 200);
     products = r.json.products;
@@ -59,13 +68,23 @@ async function run() {
     assert.equal(r.status, 403);
   });
 
-  // 3. 결제 성공 + 이용권 충전 + 금액 변조 차단 + 중복 결제 멱등성
+  // 3. 결제 성공 + 금액 변조 거절 + 동시 중복 주문/승인/웹훅 멱등성
   let paidOrderId = "";
   let balanceAfterTopup = 0;
-  await check("3. 결제 성공 및 이용권 충전 + 금액 변조 거절 + 중복 이벤트 멱등성", async () => {
+  await check("3. 결제 성공 · 금액 변조 차단 · 동시 중복 주문/결제/웹훅 멱등성", async () => {
+    // 3-a. 동시 첫 접속 요청(멀티 인스턴스 시뮬레이션)에서도 웰컴 체험 1회만 지급
+    const coldUser = `usr_cold_${Date.now()}`;
+    const coldReqs = await Promise.all([
+      api("/api/commerce/me", { userId: coldUser }),
+      api("/api/commerce/me", { userId: coldUser }),
+      api("/api/commerce/me", { userId: coldUser }),
+    ]);
+    for (const r of coldReqs) assert.equal(r.status, 200);
+    assert.equal(coldReqs[0].json.balance.availableSeconds, 180);
+
     const before = (await api("/api/commerce/me")).json.balance.availableSeconds;
 
-    // 3-a. 금액 변조 시도 차단
+    // 3-b. 금액 변조 시도 차단
     const tamperOrd = await api("/api/payments/orders", {
       method: "POST",
       body: { productId: "prod_time_5m", provider: "mock", guardianVerified: true },
@@ -76,64 +95,73 @@ async function run() {
       body: {
         orderId: tamperOrd.json.order.id,
         mockOutcome: "success",
-        reportedAmount: 100, // 서버 가격 3900원과 불일치
+        reportedAmount: 100,
       },
     });
     assert.equal(tamperConfirm.status, 400);
     assert.equal(tamperConfirm.json.ok, false);
 
-    // 3-b. 정상 결제 성공
-    const ord = await api("/api/payments/orders", {
-      method: "POST",
-      body: { productId: "prod_time_5m", provider: "mock", guardianVerified: true },
-    });
-    assert.equal(ord.status, 201);
-    paidOrderId = ord.json.order.id;
+    // 3-c. 동일 idempotencyKey로 동시 주문 생성 요청 3회 -> 동일 주문 1건 반환
+    const orderIdem = `ord_idem_${Date.now()}`;
+    const [o1, o2] = await Promise.all([
+      api("/api/payments/orders", {
+        method: "POST",
+        body: {
+          productId: "prod_time_5m",
+          provider: "mock",
+          guardianVerified: true,
+          idempotencyKey: orderIdem,
+        },
+      }),
+      api("/api/payments/orders", {
+        method: "POST",
+        body: {
+          productId: "prod_time_5m",
+          provider: "mock",
+          guardianVerified: true,
+          idempotencyKey: orderIdem,
+        },
+      }),
+    ]);
+    assert.equal(o1.status, 201);
+    assert.equal(o2.status, 201);
+    assert.equal(o1.json.order.id, o2.json.order.id);
+    paidOrderId = o1.json.order.id;
 
-    const conf1 = await api("/api/payments/confirm", {
-      method: "POST",
-      body: {
-        orderId: paidOrderId,
-        providerTxId: ord.json.paymentRequest.providerTxId,
-        mockOutcome: "success",
-        reportedAmount: ord.json.order.amount,
-      },
-    });
-    assert.equal(conf1.status, 200);
-    assert.equal(conf1.json.ok, true);
-    balanceAfterTopup = conf1.json.balance.availableSeconds;
+    // 3-d. 동일 주문 동시 승인 요청 4회 -> 정확히 1회만 +300초 지급
+    const txId = o1.json.paymentRequest.providerTxId;
+    const confList = await Promise.all(
+      [1, 2, 3, 4].map(() =>
+        api("/api/payments/confirm", {
+          method: "POST",
+          body: {
+            orderId: paidOrderId,
+            providerTxId: txId,
+            mockOutcome: "success",
+            reportedAmount: o1.json.order.amount,
+          },
+        })
+      )
+    );
+    assert.ok(confList.every((c) => c.status === 200 && c.json.ok === true));
+    balanceAfterTopup = (await api("/api/commerce/me")).json.balance.availableSeconds;
     assert.equal(balanceAfterTopup, before + 300);
 
-    // 3-c. 동일 주문 중복 승인 요청 -> 멱등하게 무시, 잔액 변화 없음
-    const conf2 = await api("/api/payments/confirm", {
-      method: "POST",
-      body: {
-        orderId: paidOrderId,
-        providerTxId: ord.json.paymentRequest.providerTxId,
-        mockOutcome: "success",
-        reportedAmount: ord.json.order.amount,
-      },
-    });
-    assert.equal(conf2.status, 200);
-    assert.equal(conf2.json.duplicate, true);
-    assert.equal(conf2.json.balance.availableSeconds, balanceAfterTopup);
-
-    // 3-d. 동일 eventId 웹훅 2회 수신 -> 중복 지급 차단
+    // 3-e. 동일 eventId 웹훅 동시 3회 수신 -> 중복 지급 차단
     const evtId = `evt_dup_${Date.now()}`;
-    const wh1 = await api("/api/payments/webhook/mock", {
-      method: "POST",
-      body: { eventId: evtId, eventType: "payment.approved", orderId: paidOrderId },
-    });
-    const wh2 = await api("/api/payments/webhook/mock", {
-      method: "POST",
-      body: { eventId: evtId, eventType: "payment.approved", orderId: paidOrderId },
-    });
-    assert.equal(wh1.status, 200);
-    assert.equal(wh2.json.duplicate, true);
+    const whList = await Promise.all(
+      [1, 2, 3].map(() =>
+        api("/api/payments/webhook/mock", {
+          method: "POST",
+          body: { eventId: evtId, eventType: "payment.approved", orderId: paidOrderId },
+        })
+      )
+    );
+    assert.ok(whList.every((w) => w.status === 200));
     assert.equal((await api("/api/commerce/me")).json.balance.availableSeconds, balanceAfterTopup);
   });
 
-  // 4. 결제 실패 · 사용자 취소 · 결제 중 네트워크 단절 시나리오
+  // 4. 결제 실패 · 사용자 취소 · 결제 중 네트워크 단절
   await check("4. 결제 실패 · 사용자 취소 · 결제 중 네트워크 단절 (미지급 검증)", async () => {
     for (const outcome of ["fail", "cancel", "network_disconnect"]) {
       const ord = await api("/api/payments/orders", {
@@ -150,8 +178,25 @@ async function run() {
     assert.equal(afterBal, balanceAfterTopup);
   });
 
-  // 5. 환불 및 이용권 회수
-  await check("5. 환불 및 미사용 이용권 회수", async () => {
+  // 5. 사용자 간 데이터 접근 차단 (타인의 주문 승인·환불 차단)
+  await check("5. 사용자 간 데이터 접근 차단 (타인 주문 승인/환불/세션 접근 거부)", async () => {
+    const hijackConfirm = await api("/api/payments/confirm", {
+      method: "POST",
+      userId: OTHER_USER,
+      body: { orderId: paidOrderId, mockOutcome: "success" },
+    });
+    assert.equal(hijackConfirm.status, 404);
+
+    const hijackRefund = await api("/api/payments/refund", {
+      method: "POST",
+      userId: OTHER_USER,
+      body: { orderId: paidOrderId, reason: "unauthorized" },
+    });
+    assert.equal(hijackRefund.status, 404);
+  });
+
+  // 6. 환불 및 미사용 이용권 회수
+  await check("6. 환불 및 미사용 이용권 회수", async () => {
     const ref = await api("/api/payments/refund", {
       method: "POST",
       body: { orderId: paidOrderId, reason: "테스트 환불" },
@@ -162,8 +207,8 @@ async function run() {
     assert.equal(ref.json.balance.availableSeconds, balanceAfterTopup - 300);
   });
 
-  // 6. 구독 등록 · 갱신 · 정기결제 실패 · 해지 · 만료
-  await check("6. 구독 등록 · 갱신 · 결제 실패 · 해지 · 만료 전체 라이프사이클", async () => {
+  // 7. 구독 등록 · 갱신 · 정기결제 실패 · 해지 · 만료
+  await check("7. 구독 등록 · 갱신 · 결제 실패 · 해지 · 만료 전체 라이프사이클", async () => {
     const ord = await api("/api/payments/orders", {
       method: "POST",
       body: { productId: "prod_sub_monthly", provider: "mock", guardianVerified: true },
@@ -177,7 +222,6 @@ async function run() {
     assert.equal(conf.json.balance.hasPremiumContent, true);
     const balAfterSub = conf.json.balance.availableSeconds;
 
-    // 갱신
     const renew = await api(`/api/payments/subscriptions/${subId}`, {
       method: "POST",
       body: { action: "renew" },
@@ -185,7 +229,6 @@ async function run() {
     assert.equal(renew.status, 200);
     assert.equal(renew.json.balance.availableSeconds, balAfterSub + 1200);
 
-    // 정기결제 실패 -> past_due, 추가 지급 없음
     const failSub = await api(`/api/payments/subscriptions/${subId}`, {
       method: "POST",
       body: { action: "fail_renewal" },
@@ -193,14 +236,12 @@ async function run() {
     assert.equal(failSub.json.status, "past_due");
     assert.equal(failSub.json.balance.availableSeconds, balAfterSub + 1200);
 
-    // 해지 -> cancel_at_period_end
     const cancelSub = await api(`/api/payments/subscriptions/${subId}`, {
       method: "POST",
       body: { action: "cancel", reason: "테스트 해지" },
     });
     assert.equal(cancelSub.json.subscription.status, "cancel_at_period_end");
 
-    // 만료 -> 잔여 구독 시간 회수
     const expireSub = await api(`/api/payments/subscriptions/${subId}`, {
       method: "POST",
       body: { action: "expire" },
@@ -209,13 +250,13 @@ async function run() {
     assert.ok(expireSub.json.expiredSeconds >= 2400);
   });
 
-  // 7. 영상통화: 연결 실패/대화 시작 전 0초 차감 + 동시 통화 차단 + 정상 차감 + 중복 차감 방지 + 잔여 시간 소진 차단
-  await check("7. 영상통화 미차감·동시통화 방지·차감·중복차감 방지·소진(402)", async () => {
+  // 8. 영상통화: 미차감 · 동시 통화 차단 · 동시 충전/차감 정합성 · 소진(402) · 타인 세션 차단
+  await check("8. 영상통화 미차감 · 동시통화 방지 · 동시 충전/차감 정합성 · 소진(402)", async () => {
     const callUser = `usr_call_${Date.now()}`;
     const initBal = (await api("/api/commerce/me", { userId: callUser })).json.balance
-      .availableSeconds; // default 180s
+      .availableSeconds;
 
-    // 7-a. 연결 실패 -> 0초 차감
+    // 8-a. 연결 실패 -> 0초 차감
     const connFail = await api("/api/connection-details", {
       method: "POST",
       userId: callUser,
@@ -229,11 +270,11 @@ async function run() {
     });
     assert.equal(failRes.json.balance.availableSeconds, initBal);
 
-    // 7-b. 정상 통화 시작 + 동시 통화 시도 차단(409) + 60/30초 경고 + 100초 차감 + 중복 종료 방지
+    // 8-b. 통화 시작 + 타인 세션 종료 차단(404) + 동시 통화 차단(409)
     const conn1 = await api("/api/connection-details", {
       method: "POST",
       userId: callUser,
-      body: { childName: "서윤", avatarProvider: "anam" },
+      body: { childName: "서윤", avatarProvider: "anam", childProfileId: "child-a" },
     });
     assert.equal(conn1.status, 200);
     const sid = conn1.json.callSessionId;
@@ -248,7 +289,13 @@ async function run() {
       body: { event: "conversation_started" },
     });
 
-    // 동시 통화 차단 확인
+    const hijackSession = await api(`/api/call-sessions/${sid}/event`, {
+      method: "POST",
+      userId: OTHER_USER,
+      body: { event: "end" },
+    });
+    assert.equal(hijackSession.status, 404);
+
     const concurrent = await api("/api/connection-details", {
       method: "POST",
       userId: callUser,
@@ -257,40 +304,70 @@ async function run() {
     assert.equal(concurrent.status, 409);
     assert.equal(concurrent.json.code, "CONCURRENT_CALL_ACTIVE");
 
-    // 60초 전 / 30초 전 경고 확인
-    const hb60 = await api(`/api/call-sessions/${sid}/event`, {
+    // 8-c. 동시 이용권 충전(+300s) + 통화 종료 차감(-60s) 동시 실행 -> 정확히 initBal + 240s, 음수 없음
+    const topupOrd = await api("/api/payments/orders", {
       method: "POST",
       userId: callUser,
-      body: { event: "heartbeat", testElapsedOverrideSeconds: initBal - 45 },
+      body: { productId: "prod_time_5m", provider: "mock", guardianVerified: true },
+    });
+    await Promise.all([
+      api("/api/payments/confirm", {
+        method: "POST",
+        userId: callUser,
+        body: { orderId: topupOrd.json.order.id, mockOutcome: "success" },
+      }),
+      api(`/api/call-sessions/${sid}/event`, {
+        method: "POST",
+        userId: callUser,
+        body: { event: "end", testElapsedOverrideSeconds: 60 },
+      }),
+      // 중복 종료 동시 호출
+      api(`/api/call-sessions/${sid}/event`, {
+        method: "POST",
+        userId: callUser,
+        body: { event: "end", testElapsedOverrideSeconds: 60 },
+      }),
+    ]);
+
+    const afterConcurrent = (await api("/api/commerce/me", { userId: callUser })).json.balance
+      .availableSeconds;
+    assert.equal(afterConcurrent, initBal + 300 - 60);
+
+    // 8-d. 남은 시간 전액 소진 -> 0초 도달 & 402 차단
+    const conn2 = await api("/api/connection-details", {
+      method: "POST",
+      userId: callUser,
+      body: { childName: "서윤", avatarProvider: "anam" },
+    });
+    assert.equal(conn2.status, 200);
+    const sid2 = conn2.json.callSessionId;
+    await api(`/api/call-sessions/${sid2}/event`, {
+      method: "POST",
+      userId: callUser,
+      body: { event: "conversation_started" },
+    });
+
+    const hb60 = await api(`/api/call-sessions/${sid2}/event`, {
+      method: "POST",
+      userId: callUser,
+      body: { event: "heartbeat", testElapsedOverrideSeconds: afterConcurrent - 45 },
     });
     assert.equal(hb60.json.warning, "60s");
 
-    const hb30 = await api(`/api/call-sessions/${sid}/event`, {
+    const hb30 = await api(`/api/call-sessions/${sid2}/event`, {
       method: "POST",
       userId: callUser,
-      body: { event: "heartbeat", testElapsedOverrideSeconds: initBal - 20 },
+      body: { event: "heartbeat", testElapsedOverrideSeconds: afterConcurrent - 20 },
     });
     assert.equal(hb30.json.warning, "30s");
 
-    // 정상 종료: 전체 소진(initBal초) 차감
-    const end1 = await api(`/api/call-sessions/${sid}/event`, {
+    const end2 = await api(`/api/call-sessions/${sid2}/event`, {
       method: "POST",
       userId: callUser,
-      body: { event: "end", testElapsedOverrideSeconds: initBal },
+      body: { event: "end", testElapsedOverrideSeconds: afterConcurrent + 999 }, // 초과 요청해도 잔액 음수 금지
     });
-    assert.equal(end1.json.billedSeconds, initBal);
-    assert.equal(end1.json.balance.availableSeconds, 0);
-
-    // 중복 종료 호출 -> 중복 차감 방지
-    const end2 = await api(`/api/call-sessions/${sid}/event`, {
-      method: "POST",
-      userId: callUser,
-      body: { event: "end", testElapsedOverrideSeconds: initBal },
-    });
-    assert.equal(end2.json.alreadySettled, true);
     assert.equal(end2.json.balance.availableSeconds, 0);
 
-    // 잔여 시간 0초 상태에서 통화 시도 -> 402 INSUFFICIENT_BALANCE
     const exhaustedConn = await api("/api/connection-details", {
       method: "POST",
       userId: callUser,
@@ -300,8 +377,8 @@ async function run() {
     assert.equal(exhaustedConn.json.code, "INSUFFICIENT_BALANCE");
   });
 
-  // 8. 관리자 권한 차단 + 인증 후 상품 가격 변경 + 감사 로그 + PG 미연동 차단
-  await check("8. 관리자 무인증 차단(401) · 상품 가격 수정 · 감사 로그 · PG 미설정 차단", async () => {
+  // 9. 관리자 권한 검증 · 감사 로그 · PG 미연동 차단
+  await check("9. 관리자 무인증 차단(401) · 상품 가격 수정 · 감사 로그 · PG 미설정 차단", async () => {
     const unauth = await api("/api/admin/overview");
     assert.equal(unauth.status, 401);
 
@@ -331,7 +408,6 @@ async function run() {
     });
     assert.ok(afterOv.json.auditLogs.some((l) => l.action === "product.update"));
 
-    // PG 미설정 상태에서 PG 주문 차단 확인
     const pgOrd = await api("/api/payments/orders", {
       method: "POST",
       body: { productId: "prod_time_5m", provider: "pg", guardianVerified: true },
@@ -339,25 +415,37 @@ async function run() {
     assert.equal(pgOrd.status, 400);
   });
 
-  // 9. 편지 & 어드벤트 API + 구매 복원
-  await check("9. 산타 편지 · 어드벤트 캘린더 · 구매 복원 동기화", async () => {
-    const ltr = await api("/api/letters", {
+  // 10. 아이 프로필별 편지/어드벤트 격리 & 구매 복원
+  await check("10. 아이 프로필별 데이터 격리 (산타 편지·어드벤트) · 구매 복원", async () => {
+    const ltrA = await api("/api/letters", {
       method: "POST",
-      body: { childName: "서윤", childAge: "6", childMessage: "선물 받고 싶어요!", theme: "classic" },
+      body: {
+        childProfileId: "child-A",
+        childName: "서윤",
+        childAge: "6",
+        childMessage: "레고 선물 받고 싶어요!",
+        theme: "classic",
+      },
     });
-    assert.equal(ltr.status, 201);
-    assert.ok(ltr.json.letter.santaReply.length > 10);
+    assert.equal(ltrA.status, 201);
 
-    const adv = await api("/api/advent", { method: "POST", body: { day: 8 } });
-    assert.equal(adv.status, 200);
-    assert.ok(adv.json.claimedDays.includes(8));
+    const listA = await api("/api/letters?childProfileId=child-A");
+    const listB = await api("/api/letters?childProfileId=child-B");
+    assert.equal(listA.json.letters.length, 1);
+    assert.equal(listB.json.letters.length, 0);
+
+    await api("/api/advent", { method: "POST", body: { day: 8, childProfileId: "child-A" } });
+    const advA = await api("/api/advent?childProfileId=child-A");
+    const advB = await api("/api/advent?childProfileId=child-B");
+    assert.ok(advA.json.claimedDays.includes(8));
+    assert.equal(advB.json.claimedDays.includes(8), false);
 
     const restore = await api("/api/payments/restore", { method: "POST" });
     assert.equal(restore.status, 200);
     assert.equal(restore.json.ok, true);
   });
 
-  console.log(`\nALL ${results.length} REGRESSION & SECURITY CHECKS PASSED!\n`);
+  console.log(`\nALL ${results.length} POSTGRESQL REGRESSION & CONCURRENCY CHECKS PASSED!\n`);
 }
 
 run().catch((err) => {

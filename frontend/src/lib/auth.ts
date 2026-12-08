@@ -1,7 +1,7 @@
-// 서버 측 서명된 사용자 세션 쿠키, 관리자 인증, 보호자 확인 토큰 및 민감정보 로그 마스킹
+// 서버 측 서명된 사용자 세션 쿠키(HMAC-SHA256), 관리자 인증, 민감정보 로그 마스킹 (PostgreSQL 비동기 버전)
 import crypto from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
-import { getDb, generateId } from "@/lib/db";
+import { generateId, getDb, runInTransaction } from "@/lib/db";
 import { ClientPlatform } from "@/types/commerce";
 
 const USER_COOKIE_NAME = "santa_uid_session";
@@ -69,18 +69,17 @@ function detectCountry(req: NextRequest): string {
 }
 
 /**
- * 요청 쿠키(또는 테스트 헤더 x-santa-test-user-id - 비프로덕션 전용)에서
- * 서버 검증된 사용자를 로드하거나 신규 생성합니다.
+ * 요청 쿠키(또는 개발/테스트 전용 헤더 x-santa-test-user-id)에서
+ * 서버 검증된 사용자를 비동기로 로드하거나 원자적으로 신규 생성합니다.
  */
-export function getOrCreateSessionUser(req: NextRequest): SessionUser {
-  const db = getDb();
+export async function getOrCreateSessionUser(req: NextRequest): Promise<SessionUser> {
   const platform = detectPlatform(req);
   const country = detectCountry(req);
 
   let userId: string | null = null;
   let isNewCookie = false;
 
-  // 자동화 테스트 편의를 위해 개발/테스트 환경에서만 테스트 헤더 허용
+  // 자동화 테스트 편의를 위해 비프로덕션 환경에서만 테스트 헤더 허용
   if (process.env.NODE_ENV !== "production") {
     const testUser = req.headers.get("x-santa-test-user-id")?.trim();
     if (testUser && /^[a-zA-Z0-9_-]{4,64}$/.test(testUser)) {
@@ -98,88 +97,101 @@ export function getOrCreateSessionUser(req: NextRequest): SessionUser {
     isNewCookie = true;
   }
 
-  const now = new Date().toISOString();
-  const existing = db
-    .prepare("SELECT id, display_name, role, platform, country FROM users WHERE id = ?")
-    .get(userId) as
-    | {
-        id: string;
-        display_name: string;
-        role: "user" | "admin";
-        platform: ClientPlatform;
-        country: string;
-      }
-    | undefined;
+  const db = await getDb();
+  const existing = await db.queryOne<{
+    id: string;
+    display_name: string;
+    role: "user" | "admin";
+    platform: ClientPlatform;
+    country: string;
+  }>(
+    "SELECT id, display_name, role, platform, country FROM users WHERE id = $1",
+    [userId]
+  );
 
-  if (!existing) {
-    db.prepare(
-      `INSERT INTO users (id, display_name, role, platform, country, created_at, updated_at)
-       VALUES (?, '보호자', 'user', ?, ?, ?, ?)`
-    ).run(userId, platform, country, now, now);
-
-    // 신규 사용자에게 웰컴 체험 시간 부여 (환경변수 WELCOME_TRIAL_SECONDS, 기본 180초 = 3분)
-    const trialSeconds = Math.max(
-      0,
-      parseInt(process.env.WELCOME_TRIAL_SECONDS || "180", 10) || 0
-    );
-
-    db.prepare(
-      `INSERT OR IGNORE INTO usage_balances (
-        user_id, available_seconds, available_calls, has_premium_content, active_season_pass_until, updated_at
-      ) VALUES (?, ?, 0, 0, NULL, ?)`
-    ).run(userId, trialSeconds, now);
-
-    if (trialSeconds > 0) {
-      const entId = generateId("ent");
-      db.prepare(
-        `INSERT INTO entitlements (
-          id, user_id, source_type, source_id, product_id, entitlement_type,
-          status, granted_seconds, remaining_seconds, granted_calls, remaining_calls,
-          starts_at, expires_at, is_test, created_at, updated_at
-        ) VALUES (?, ?, 'welcome_trial', ?, NULL, 'call_time', 'active', ?, ?, 0, 0, ?, NULL, ?, ?, ?)`
-      ).run(
-        entId,
-        userId,
-        `welcome:${userId}`,
-        trialSeconds,
-        trialSeconds,
-        now,
-        process.env.NODE_ENV === "production" ? 0 : 1,
-        now,
-        now
-      );
-
-      db.prepare(
-        `INSERT OR IGNORE INTO usage_ledger (
-          id, user_id, delta_seconds, delta_calls, balance_after_seconds, balance_after_calls,
-          reason, reference_type, reference_id, idempotency_key, note, is_test, created_at
-        ) VALUES (?, ?, ?, 0, ?, 0, 'welcome_grant', 'user', ?, ?, '신규 가입 무료 체험 시간 지급', ?, ?)`
-      ).run(
-        generateId("ldg"),
-        userId,
-        trialSeconds,
-        trialSeconds,
-        userId,
-        `welcome:${userId}`,
-        process.env.NODE_ENV === "production" ? 0 : 1,
-        now
-      );
-    }
-
+  if (existing) {
     return {
-      id: userId,
-      displayName: "보호자",
-      role: "user",
+      id: existing.id,
+      displayName: existing.display_name,
+      role: existing.role,
       platform,
       country,
       isNewCookie,
     };
   }
 
+  // 동시 첫 요청 시에도 중복 생성/중복 웰컴 지급이 절대 발생하지 않도록 트랜잭션 + ON CONFLICT DO NOTHING 적용
+  const targetUserId = userId;
+  await runInTransaction(async (tx) => {
+    const now = new Date().toISOString();
+    const isTest = process.env.NODE_ENV !== "production";
+
+    const insertedUser = await tx.execute(
+      `INSERT INTO users (id, display_name, role, platform, country, created_at, updated_at)
+       VALUES ($1, '보호자', 'user', $2, $3, $4, $5)
+       ON CONFLICT (id) DO NOTHING`,
+      [targetUserId, platform, country, now, now]
+    );
+
+    const trialSeconds = Math.max(
+      0,
+      parseInt(process.env.WELCOME_TRIAL_SECONDS || "180", 10) || 0
+    );
+
+    await tx.execute(
+      `INSERT INTO usage_balances (
+         user_id, available_seconds, available_calls, has_premium_content, active_season_pass_until, updated_at
+       ) VALUES ($1, $2, 0, FALSE, NULL, $3)
+       ON CONFLICT (user_id) DO NOTHING`,
+      [targetUserId, trialSeconds, now]
+    );
+
+    if (insertedUser.rowCount > 0 && trialSeconds > 0) {
+      const ledgerInsert = await tx.execute(
+        `INSERT INTO usage_ledger (
+           id, user_id, delta_seconds, delta_calls, balance_after_seconds, balance_after_calls,
+           reason, reference_type, reference_id, idempotency_key, note, is_test, created_at
+         ) VALUES ($1, $2, $3, 0, $4, 0, 'welcome_grant', 'user', $5, $6, '신규 가입 무료 체험 시간 지급', $7, $8)
+         ON CONFLICT (idempotency_key) DO NOTHING`,
+        [
+          generateId("ldg"),
+          targetUserId,
+          trialSeconds,
+          trialSeconds,
+          targetUserId,
+          `welcome:${targetUserId}`,
+          isTest,
+          now,
+        ]
+      );
+
+      if (ledgerInsert.rowCount > 0) {
+        await tx.execute(
+          `INSERT INTO entitlements (
+             id, user_id, source_type, source_id, product_id, entitlement_type,
+             status, granted_seconds, remaining_seconds, granted_calls, remaining_calls,
+             starts_at, expires_at, is_test, created_at, updated_at
+           ) VALUES ($1, $2, 'welcome_trial', $3, NULL, 'call_time', 'active', $4, $5, 0, 0, $6, NULL, $7, $8, $9)`,
+          [
+            generateId("ent"),
+            targetUserId,
+            `welcome:${targetUserId}`,
+            trialSeconds,
+            trialSeconds,
+            now,
+            isTest,
+            now,
+            now,
+          ]
+        );
+      }
+    }
+  });
+
   return {
-    id: existing.id,
-    displayName: existing.display_name,
-    role: existing.role,
+    id: targetUserId,
+    displayName: "보호자",
+    role: "user",
     platform,
     country,
     isNewCookie,
@@ -207,7 +219,6 @@ export function getExpectedAdminKey(): string | null {
   if (configured && configured.length >= 8) {
     return configured;
   }
-  // 개발/테스트 환경 전용 기본 키 (프로덕션에서는 절대 허용하지 않음)
   if (process.env.NODE_ENV !== "production") {
     return "santa-admin-dev-2026";
   }
@@ -278,6 +289,8 @@ const FORBIDDEN_SENSITIVE_KEYS = new Set([
   "authorization",
   "billingkey",
   "billing_key",
+  "databaseurl",
+  "database_url",
 ]);
 
 export function sanitizeForStorageOrLog(
@@ -288,7 +301,7 @@ export function sanitizeForStorageOrLog(
   for (const [k, v] of Object.entries(input)) {
     const lower = k.toLowerCase().replace(/[^a-z0-9_]/g, "");
     if (FORBIDDEN_SENSITIVE_KEYS.has(lower)) {
-      continue; // 카드번호/CVC/시크릿은 아예 저장·로그에서 제거
+      continue;
     }
     if (v && typeof v === "object" && !Array.isArray(v)) {
       result[k] = sanitizeForStorageOrLog(v as Record<string, unknown>);
