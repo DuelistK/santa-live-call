@@ -882,9 +882,10 @@ export async function confirmOrderPayment(params: {
   });
 
   const safeMeta = sanitizeForStorageOrLog(verification.safeMetadata);
+  // 결과 상태까지 넣어, 응답 유실로 보류(pending) 처리된 뒤 다시 승인된 결과가 중복으로 버려지지 않게 한다
   const eventId =
     params.eventId ||
-    `confirm:${initialOrder.provider}:${initialOrder.id}:${verification.providerTxId || Date.now()}`;
+    `confirm:${initialOrder.provider}:${initialOrder.id}:${verification.providerTxId || Date.now()}:${verification.status}`;
 
   return runInTransaction(async (tx) => {
     await lockUserForUpdate(tx, initialOrder.userId);
