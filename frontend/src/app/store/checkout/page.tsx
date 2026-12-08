@@ -186,6 +186,9 @@ function CheckoutContent() {
             failUrl: `${returnUrl}&pg=fail`,
           })
           .catch((err: unknown) => {
+            // 카드사 인증 창만 닫은 경우: 토스 결제창은 그대로 열려 있어 다시 결제할 수 있다
+            // (결제창 자체를 닫으면 cancel 이벤트가 취소 화면을 띄움)
+            if ((err as { code?: string })?.code === "USER_CANCEL") return;
             setStage("failed");
             setResultMessage(err instanceof Error ? err.message : "결제 요청에 실패했습니다.");
           });
