@@ -1,14 +1,17 @@
-// LiveKit Room 접속용 AccessToken 발급 + 서버 이용권·잔여 시간·동시 통화 검증 API 라우트
+// LiveKit Room 접속용 AccessToken 발급 + PostgreSQL 서버 이용권·잔여 시간·동시 통화 방지 검증 API
 import { NextRequest, NextResponse } from "next/server";
 import { AccessToken } from "livekit-server-sdk";
 import { ConnectionDetailsResponse, SecretSantaNote } from "@/types/santa";
 import { attachSessionCookie, getOrCreateSessionUser } from "@/lib/auth";
+import { DatabaseError } from "@/lib/db";
 import { authorizeCallSession } from "@/lib/payments/service";
 
 export async function POST(req: NextRequest) {
   try {
-    const user = getOrCreateSessionUser(req);
-    const body = (await req.json()) as Partial<SecretSantaNote>;
+    const user = await getOrCreateSessionUser(req);
+    const body = (await req.json()) as Partial<SecretSantaNote> & {
+      childProfileId?: string;
+    };
 
     const metadata: SecretSantaNote = {
       childName: (body.childName || "우리 아이").trim(),
@@ -24,11 +27,12 @@ export async function POST(req: NextRequest) {
 
     const roomName = `santa-room-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
 
-    // 1~4. 사용자 인증, 이용권/구독 권한, 잔여 통화 시간, 동시 통화 방지 서버 검증
-    const auth = authorizeCallSession({
+    // 1~4. 사용자 인증, 이용권/구독 권한, 잔여 통화 시간, 멀티 인스턴스 동시 통화 방지(PostgreSQL FOR UPDATE)
+    const auth = await authorizeCallSession({
       userId: user.id,
       roomName,
       avatarProvider: metadata.avatarProvider || "anam",
+      childProfileId: body.childProfileId || "default",
     });
 
     if (!auth.ok) {
@@ -126,6 +130,12 @@ export async function POST(req: NextRequest) {
 
     return attachSessionCookie(NextResponse.json(response), user);
   } catch (error) {
+    if (error instanceof DatabaseError && error.isConnectionError) {
+      return NextResponse.json(
+        { error: error.message, code: error.code },
+        { status: 503 }
+      );
+    }
     console.error("Failed to generate LiveKit connection details:", error);
     return NextResponse.json(
       { error: "Failed to create connection details" },

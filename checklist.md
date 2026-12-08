@@ -1,0 +1,116 @@
+# checklist.md — 회원 로그인(이메일·구글·카카오) 도입
+
+목표: 유료 통화권이 기기·쿠키가 아니라 회원 계정에 묶이도록 Supabase Auth 로그인을 붙이고, 결제는 로그인한 회원만 하게 한다.
+
+## 준비
+- [x] `@supabase/supabase-js`, `@supabase/ssr` 설치
+- [x] 마이그레이션 `004_user_auth_identity.sql` (users.auth_user_id, auth_provider + 유니크 인덱스)
+
+## 서버
+- [x] `lib/supabaseAuth.ts`: 서버 전용 Supabase Auth 클라이언트 (SUPABASE_URL, SUPABASE_ANON_KEY)
+- [x] `lib/auth.ts`: SessionUser에 isMember·email 추가, 세션 쿠키 강제 설정 함수, 계정 연결(linkAuthIdentity), requireMember
+- [x] `POST /api/auth/email`: 이메일 로그인·회원가입
+- [x] `GET /auth/oauth`: 구글·카카오 로그인 시작
+- [x] `GET /auth/callback`: OAuth 코드 교환 → 계정 연결
+- [x] `GET /auth/confirm`: 가입 인증 메일 링크(token_hash) 확인 → 계정 연결
+- [x] `GET /api/auth/session`, `POST /api/auth/logout`
+- [x] `POST /api/auth/test-login`: 비운영 전용 테스트 로그인
+- [x] 결제 API 5종에 회원 확인(401 LOGIN_REQUIRED)
+
+## 화면
+- [x] `/login` 화면 (이메일 로그인/가입, 카카오, 구글)
+- [x] 체크아웃: 비회원이면 로그인 안내
+- [x] 보유 이용권 화면: 로그인 상태·로그아웃
+
+## 검증
+- [x] `npm run build`
+- [x] `test-commerce.mjs` 갱신(테스트 로그인) + 로그인·계정 연결·결제 차단 테스트 추가 후 통과
+- [x] 브라우저로 /login, 체크아웃 안내 화면 확인 (키 미설정 상태)
+
+## 문서
+- [x] `docs/AUTH_SETUP_GUIDE.md` (Supabase·구글·카카오 설정, 인증 메일 템플릿)
+- [x] AGENTS.md, IMPLEMENTATION_PLAN.md(인증 결론) 갱신
+- [ ] `.env.local.example`에 `SUPABASE_URL`, `SUPABASE_ANON_KEY` 추가 (권한 설정상 에이전트가 열 수 없어 사용자가 직접)
+- [x] 이메일 가입·로그인 실제 확인 (2026-12-08, 로그인 후 주문·결제 승인 통과)
+- [ ] Supabase 가입 인증 메일 링크가 앱으로 돌아오지 않음: Site URL·Redirect URLs·메일 템플릿 확인 (가이드 2번)
+- [ ] 구글·카카오: Supabase Providers에서 켜고 실제 로그인 확인 (현재 `provider is not enabled`)
+- [x] 사내망 로컬 개발: `npm run dev`에 `--use-system-ca` 적용 (Supabase 연결 확인)
+- [x] Supabase Auth 요청 제한을 사용자 IP별로: `SUPABASE_SECRET_KEY`(sb_secret_) 있으면 `sb-forwarded-for` 헤더로 사용자 IP 전달
+- [ ] 운영: secret 키를 Vercel 환경변수에 넣고 배포한 뒤 Supabase에서 IP Address Forwarding 켜기 (가이드 2-6)
+- [ ] `.env.local.example`에 `SUPABASE_SECRET_KEY=` 추가 (권한 설정상 에이전트가 열 수 없어 사용자가 직접)
+
+---
+
+# checklist — 토스페이먼츠 결제창형 연동 (2026-12-08)
+
+목표: 웹 결제 모듈(`pg`)을 토스페이먼츠 결제창형(gck/gsk 키)으로 실제 동작하게 한다. 서버가 승인 API를 불러야만 이용권을 지급한다.
+
+## 서버
+- [x] `pgProvider.ts`: 환경변수 확인(`PG_CLIENT_KEY`·`PG_SECRET_KEY` 같은 세트·같은 모드), 테스트 키면 테스트 주문으로 기록
+- [x] `requestPayment`: SDK에 넘길 값(clientKey, customerKey, orderId, orderName, amount) 반환. 구독 상품은 거절
+- [x] `verifyAndApprovePayment`: 금액 확인 → `POST /v1/payments/confirm` (멱등키) → 상태 매핑
+- [x] `fetchPaymentStatus`, `cancelOrRefundPayment`(`POST /v1/payments/{paymentKey}/cancel`)
+- [x] `verifyAndParseWebhook`: `PAYMENT_STATUS_CHANGED` 본문을 믿지 않고 `GET /v1/payments/{paymentKey}`로 다시 조회해 매핑
+- [x] `service.ts` 웹훅 승인 처리: 결제 행(payments) 기록, 이미 끝난 주문은 건드리지 않음
+
+## 화면
+- [x] 체크아웃: `client_sdk` 응답이면 토스 SDK 로드 → setAmount → renderPaymentWindow → requestPayment
+- [x] 성공 URL로 돌아오면 서버 승인 호출, 실패 URL이면 취소/실패 화면
+
+## 문서·검증
+- [x] `PAYMENT_INTEGRATION_GUIDE.md`, AGENTS.md 환경변수 갱신
+- [ ] `.env.local.example`에 `PG_CLIENT_KEY` 추가 (권한 설정상 에이전트가 열 수 없어 사용자가 직접)
+- [x] `npm run build`, `test-commerce.mjs` (12개 통과), 실패 URL 복귀 화면 브라우저 확인
+- [x] 토스 테스트 키로 실제 결제창 → 승인까지 확인 (2026-12-08, 현대카드 앱카드)
+
+---
+
+# checklist — 토스 PG 최초 계약·카드사 심사 대비 (2026-12-08)
+
+목표: 토스 전자결제 계약과 카드사 심사에 필요한 표시·정책·결제 안전장치를 갖춘다. 회원만 결제하고, 단건 카드 결제만 연다.
+
+## 서버 결제
+- [x] 정기 구독 주문을 서버에서도 거절 (`SHOW_SUBSCRIPTIONS=false` → `PRODUCT_NOT_AVAILABLE`)
+- [x] 라이브 키는 `PG_LIVE_ENABLED=true`일 때만 활성화
+- [x] 하루 결제 합계 5만원 미만 (`PRODUCT_DAILY_LIMIT_EXCEEDED`)
+- [x] 남은 이용분 비례 환불, 예상 환불액 조회(GET), 통화 중 환불 거절, 관리자 전액 환불
+- [x] 토스 상점관리자 직접 취소(전액·부분) 웹훅 동기화
+- [x] 승인 전 paymentKey 기록 + 구매 복원 때 토스 재조회로 누락 주문 맞춤
+- [ ] 웹훅 서명 검증 (지금은 결제 조회 API로 재확인만 함)
+
+## 화면
+- [x] 사업자 정보 하단 표시 (환경변수, 모바일 화면 맨 아래 · PC 프레임 바깥 · 인트로 링크 · 통화 화면 제외)
+- [x] 스토어: 상품 이미지, 최종 결제금액, AI 가상 캐릭터 고지
+- [x] 결제 화면: 이용 기간, 지급 시점, 환불 조건, 연결 실패 미차감 안내
+- [x] 구매 내역: 환불 전 예상 금액 확인, 주문 상태 한글 표시
+- [x] 이용약관·개인정보처리방침·환불정책 보강
+
+## 검증
+- [x] `tsc --noEmit`, `next build`(임시 작업 폴더)
+- [x] `test-commerce.mjs` 15개, `test-postgres-advanced.mjs` 3개 통과
+- [x] 브라우저: PC·모바일 하단 정보, 정책 세 탭, 스토어·결제 화면 문구
+
+## 사용자 확인·결정 필요
+- [ ] 판매 가격 확정 (시드 3,900 / 6,900 / 9,900 / 시즌 14,900원, 모두 tentative)
+- [ ] '3회 이용권'은 횟수를 실제로 막지 않음 (초만 차감) → 상품 문구 결정
+- [ ] 시즌 패스 종료 시각 `2026-12-31T23:59:59Z` = 한국 시간 1월 1일 08:59 → 의도 확인
+- [ ] 14세 미만 법정대리인 동의 확인 절차 (미구현, 방식 결정 필요)
+- [ ] 운영 AI 언어 모델 업체 확정 → 처리방침 `PROCESSORS` 채우기
+- [x] Supabase 리전 확인 → 처리방침 채우기 (서울 ap-northeast-2, IMPLEMENTATION_PLAN.md 8번 기록)
+- [ ] 통신판매업 신고 면제 근거 확인 (간이과세자 여부)
+- [ ] 공정위 사업자정보 공개페이지 주소 → `BUSINESS_INFO_CHECK_URL`
+- [ ] Deepgram `mip_opt_out`, ElevenLabs 학습 제외 설정 여부 결정
+- [ ] `.env.local.example`에 `BUSINESS_*`, `PG_LIVE_ENABLED` 추가 (에이전트가 열 수 없어 사용자가 직접)
+- [ ] Vercel 환경변수 입력·재배포, 토스 계약 신청 (`docs/PG_LAUNCH_GUIDE.md` 3장)
+
+---
+
+# checklist — 시즌 패스 '이브 스페셜 산타 추적' (2026-12-08)
+
+목표: 시즌 패스 혜택 문구("이브 스페셜 산타 추적 해금")가 실제로 동작하게 한다. 프리미엄 회원에게 12월 24~25일에만 특별 추적 화면을 연다.
+
+- [x] `EveSpecialTracker` 컴포넌트: 출발 준비(24일 18시 전) · 비행(18시~25일 6시) · 배달 완료(25일 6시 이후)
+- [x] 비행 단계: 시간에 맞춰 움직이는 썰매, 경유지 일정, 관제탑 무전, 배달한 선물 수, 아이 이름, 21시 이후 잠자리 안내
+- [x] 추적 화면 연결: 이브 기간·프리미엄이면 특별 화면, 아니면 예고 또는 잠금 안내 (구매 링크 없음)
+- [x] 개발 환경 전용 `?eveAt=` 미리보기
+- [x] 타입 검사·빌드, 브라우저로 세 단계와 비회원 화면 확인

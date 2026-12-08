@@ -1,7 +1,7 @@
 "use client";
 // 주문 확인 · 보호자 확인 · 결제 진행 · 결제 성공/실패/취소 통합 체크아웃 화면
 
-import React, { Suspense, useEffect, useState } from "react";
+import React, { Suspense, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
@@ -17,8 +17,10 @@ import {
   Lock,
 } from "lucide-react";
 import { NorthPoleBackdrop } from "@/components/NorthPoleBackdrop";
+import { BusinessFooter } from "@/components/BusinessFooter";
 import { ParentGateModal } from "@/components/ParentGateModal";
 import { useSantaSession } from "@/context/SantaSessionContext";
+import { SHOW_SUBSCRIPTIONS } from "@/lib/features";
 import { Order, PaymentProviderId, Product, UsageBalance } from "@/types/commerce";
 
 type CheckoutStage =
@@ -33,6 +35,55 @@ interface ProviderOption {
   label: string;
   configured: boolean;
   isTestOnly: boolean;
+}
+
+/** 서버(pgProvider.requestPayment)가 내려주는 토스 결제창형 호출 값 */
+interface TossSdkPayload {
+  clientKey: string;
+  customerKey: string;
+  orderId: string;
+  orderName: string;
+  amount: number;
+  currency: string;
+}
+
+interface TossPaymentWindow {
+  on(event: "paymentRequest" | "cancel", callback: () => void): void;
+}
+
+interface TossWidgets {
+  setAmount(amount: { currency: string; value: number }): Promise<void>;
+  renderPaymentWindow(params: {
+    orderName: string;
+    variantKey: { paymentMethod: string; agreement: string };
+  }): Promise<TossPaymentWindow>;
+  requestPayment(params: {
+    orderId: string;
+    orderName: string;
+    successUrl: string;
+    failUrl: string;
+  }): Promise<void>;
+}
+
+declare global {
+  interface Window {
+    TossPayments?: (clientKey: string) => {
+      widgets(params: { customerKey: string }): TossWidgets;
+    };
+  }
+}
+
+const TOSS_SDK_URL = "https://js.tosspayments.com/v2/standard";
+
+function loadTossSdk(): Promise<void> {
+  if (window.TossPayments) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = TOSS_SDK_URL;
+    script.onload = () => resolve();
+    script.onerror = () => reject(new Error("토스페이먼츠 결제창을 불러오지 못했습니다."));
+    document.head.appendChild(script);
+  });
 }
 
 function CheckoutContent() {
@@ -51,6 +102,7 @@ function CheckoutContent() {
   const [agreedAutoRenew, setAgreedAutoRenew] = useState(false);
   const [guardianConfirmed, setGuardianConfirmed] = useState(false);
   const [showGate, setShowGate] = useState(false);
+  const [isMember, setIsMember] = useState<boolean | null>(null);
 
   const [stage, setStage] = useState<CheckoutStage>("review");
   const [resultOrder, setResultOrder] = useState<Order | null>(null);
@@ -61,12 +113,107 @@ function CheckoutContent() {
     setGuardianConfirmed(parentUnlocked);
   }, [parentUnlocked]);
 
+  // 토스 결제창에서 성공/실패 URL로 돌아온 경우: 성공이면 서버 승인, 실패면 결과 화면
+  const pgResult = searchParams.get("pg");
+  const pgHandled = useRef(false);
   useEffect(() => {
+    if (!pgResult || pgHandled.current) return;
+    pgHandled.current = true;
+    const clearQuery = () => router.replace(`/store/checkout?productId=${encodeURIComponent(productId)}`);
+
+    if (pgResult === "fail") {
+      const code = searchParams.get("code");
+      setStage(code === "PAY_PROCESS_CANCELED" ? "cancelled" : "failed");
+      setResultMessage(searchParams.get("message") || "결제가 완료되지 않았습니다.");
+      clearQuery();
+      return;
+    }
+
+    const orderId = searchParams.get("orderId");
+    const paymentKey = searchParams.get("paymentKey");
+    if (pgResult !== "success" || !orderId || !paymentKey) return;
+
+    setStage("processing");
+    fetch("/api/payments/confirm", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        orderId,
+        pgPaymentKey: paymentKey,
+        reportedAmount: Number(searchParams.get("amount")),
+      }),
+    })
+      .then(async (res) => {
+        const data = await res.json();
+        if (data.order) setResultOrder(data.order);
+        if (data.balance) setResultBalance(data.balance);
+        if (res.ok && data.ok) {
+          setStage("success");
+          setResultMessage(data.message || "서버 검증 및 이용권 지급이 완료되었습니다.");
+        } else {
+          setStage("failed");
+          setResultMessage(data.failedReason || data.error || "결제 승인에 실패했습니다.");
+        }
+      })
+      .catch(() => {
+        setStage("failed");
+        setResultMessage("네트워크 오류가 발생했습니다. 구매 내역에서 결제 상태를 확인해 주세요.");
+      })
+      .finally(clearQuery);
+  }, [pgResult, productId, router, searchParams]);
+
+  const openTossPaymentWindow = async (payload: TossSdkPayload, productIdForReturn: string) => {
+    try {
+      await loadTossSdk();
+      const widgets = window.TossPayments!(payload.clientKey).widgets({
+        customerKey: payload.customerKey,
+      });
+      await widgets.setAmount({ currency: payload.currency, value: payload.amount });
+      const paymentWindow = await widgets.renderPaymentWindow({
+        orderName: payload.orderName,
+        variantKey: { paymentMethod: "DEFAULT", agreement: "AGREEMENT" },
+      });
+      paymentWindow.on("cancel", () => {
+        setStage("cancelled");
+        setResultMessage("결제창을 닫아 결제가 진행되지 않았습니다.");
+      });
+      paymentWindow.on("paymentRequest", () => {
+        const returnUrl = `${window.location.origin}/store/checkout?productId=${encodeURIComponent(productIdForReturn)}`;
+        widgets
+          .requestPayment({
+            orderId: payload.orderId,
+            orderName: payload.orderName,
+            successUrl: `${returnUrl}&pg=success`,
+            failUrl: `${returnUrl}&pg=fail`,
+          })
+          .catch((err: unknown) => {
+            // 카드사 인증 창만 닫은 경우: 토스 결제창은 그대로 열려 있어 다시 결제할 수 있다
+            // (결제창 자체를 닫으면 cancel 이벤트가 취소 화면을 띄움)
+            if ((err as { code?: string })?.code === "USER_CANCEL") return;
+            setStage("failed");
+            setResultMessage(err instanceof Error ? err.message : "결제 요청에 실패했습니다.");
+          });
+      });
+    } catch (err) {
+      setStage("failed");
+      setResultMessage(err instanceof Error ? err.message : "결제창을 열지 못했습니다.");
+    }
+  };
+
+  useEffect(() => {
+    // 첫 방문자의 세션 쿠키가 두 번 만들어지지 않도록 상품 조회 뒤에 로그인 상태를 확인
     fetch("/api/commerce/products")
       .then((r) => r.json())
       .then((data) => {
         const list = (data?.products || []) as Product[];
-        const found = list.find((p) => p.id === productId) || list[0] || null;
+        // 숨긴 구독 상품을 주소로 직접 열면 다른 상품으로 바꾸지 않고 '찾을 수 없음'으로 처리
+        const visible = SHOW_SUBSCRIPTIONS
+          ? list
+          : list.filter((p) => p.productType !== "subscription");
+        const hiddenRequested = list.some((p) => p.id === productId) && !visible.some((p) => p.id === productId);
+        const found = hiddenRequested
+          ? null
+          : visible.find((p) => p.id === productId) || visible[0] || null;
         setProduct(found);
         const provs = (data?.availableProviders || []) as ProviderOption[];
         setProviders(provs);
@@ -78,6 +225,10 @@ function CheckoutContent() {
           setSelectedProvider(provs[0].id);
         }
       })
+      .then(() => fetch("/api/auth/session"))
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => setIsMember(Boolean(data?.isMember)))
+      .catch(() => setIsMember(false))
       .finally(() => setLoading(false));
   }, [productId]);
 
@@ -85,6 +236,7 @@ function CheckoutContent() {
   const needsAutoRenewConsent = product ? product.billingCycle !== "none" : false;
   const canSubmit =
     Boolean(product) &&
+    isMember === true &&
     Boolean(activeProviderObj?.configured) &&
     guardianConfirmed &&
     agreedTerms &&
@@ -119,6 +271,12 @@ function CheckoutContent() {
 
       const createdOrder = orderData.order as Order;
       const providerTxId = orderData.paymentRequest?.providerTxId as string | undefined;
+
+      // 토스 결제창: 결제를 마치면 성공/실패 URL로 이 화면에 돌아와 서버 승인을 진행
+      if (orderData.paymentRequest?.checkoutAction === "client_sdk") {
+        await openTossPaymentWindow(orderData.paymentRequest.sdkPayload as TossSdkPayload, product.id);
+        return;
+      }
 
       // 2. 서버 결제 검증 및 승인 (클라이언트 단독 지급 금지)
       const confirmRes = await fetch("/api/payments/confirm", {
@@ -242,7 +400,7 @@ function CheckoutContent() {
                     {product.priceAmount.toLocaleString("ko-KR")}원
                   </div>
                   <div className="text-[10px] text-[#C9C1B0]">
-                    {product.priceStatus === "tentative" ? "미확정 테스트가" : "부가세 포함"}
+                    {product.priceStatus === "tentative" ? "미확정 테스트가" : "최종 결제금액"}
                   </div>
                 </div>
               </div>
@@ -256,7 +414,7 @@ function CheckoutContent() {
                   </span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-[#C9C1B0]">결제 주기 / 갱신</span>
+                  <span className="text-[#C9C1B0]">{SHOW_SUBSCRIPTIONS ? "결제 주기 / 갱신" : "결제 방식"}</span>
                   <span className="font-semibold text-[#F7F2E7]">
                     {product.billingCycle === "monthly"
                       ? "매월 자동 갱신"
@@ -266,14 +424,35 @@ function CheckoutContent() {
                   </span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-[#C9C1B0]">해지 · 환불 조건</span>
+                  <span className="text-[#C9C1B0]">이용 기간</span>
+                  <span className="font-semibold text-[#F7F2E7]">
+                    {product.seasonEndAt
+                      ? `${new Date(product.seasonEndAt).toLocaleDateString("ko-KR", { timeZone: "Asia/Seoul" })}까지`
+                      : product.validityDays
+                      ? `구매일로부터 ${product.validityDays}일`
+                      : "기간 제한 없음"}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-[#C9C1B0]">지급 시점</span>
+                  <span className="font-semibold text-[#F7F2E7]">결제 승인 즉시 계정에 지급</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-[#C9C1B0]">{SHOW_SUBSCRIPTIONS ? "해지 · 환불 조건" : "환불 조건"}</span>
                   <span className="font-medium text-[#F2DA9A] text-right max-w-[190px]">
                     {product.billingCycle !== "none"
                       ? "언제든 다음 결제일 전 해지 가능"
-                      : "미사용 시 7일 내 청약철회 가능"}
+                      : "미사용 시 7일 내 전액 · 이후 남은 이용분 비례 환불"}
                   </span>
                 </div>
               </div>
+
+              <ul className="text-[11px] leading-relaxed text-[#C9C1B0] space-y-1 list-disc pl-4">
+                <li>홈에서 영상통화를 시작하면 산타와 실제로 대화한 시간만 초 단위로 차감돼요.</li>
+                <li>연결에 실패하거나 대화가 시작되기 전에 끝나면 시간이 차감되지 않아요.</li>
+                <li>남은 시간은 같은 계정으로 로그인하면 다른 기기에서도 그대로 쓸 수 있어요.</li>
+                <li>산타는 AI 기술로 만든 가상 캐릭터이며, 실제 사람이 통화하지 않아요.</li>
+              </ul>
             </section>
 
             {/* 결제 수단(플랫폼 정책 기반 노출) */}
@@ -297,9 +476,11 @@ function CheckoutContent() {
                       </div>
                       <div className="text-[10px] text-[#C9C1B0] mt-0.5">
                         {p.configured
-                          ? p.isTestOnly
+                          ? p.id === "mock"
                             ? "실제 과금 없음 · 개발/테스트 전용 시뮬레이터"
-                            : "사용 가능"
+                            : p.isTestOnly
+                            ? "토스페이먼츠 테스트 결제 · 실제 과금 없음"
+                            : "신용·체크카드 등 토스페이먼츠 결제"
                           : "PG/스토어 계약 및 API 키 설정 후 활성화됩니다"}
                       </div>
                     </div>
@@ -316,6 +497,22 @@ function CheckoutContent() {
                 ))}
               </div>
             </section>
+
+            {/* 회원 로그인 확인 (구매한 시간을 계정에 보관하기 위해 결제는 회원만 가능) */}
+            {isMember === false && (
+              <section className="rounded-[20px] bg-[#121C30]/95 border border-[#DFBC68]/45 p-4 space-y-3">
+                <p className="text-xs font-semibold text-[#F7F2E7]">결제하려면 보호자 로그인이 필요해요</p>
+                <p className="text-[11px] leading-relaxed text-[#C9C1B0]">
+                  구매한 통화 시간은 로그인한 계정에 보관돼서, 기기를 바꿔도 그대로 쓸 수 있어요.
+                </p>
+                <Link
+                  href={`/login?next=${encodeURIComponent(`/store/checkout?productId=${product.id}`)}`}
+                  className="block w-full py-2.5 rounded-full bg-[#DFBC68] text-[#0E1628] text-xs font-bold text-center"
+                >
+                  로그인하고 결제하기
+                </Link>
+              </section>
+            )}
 
             {/* 보호자 확인 단계 */}
             <section className="rounded-[20px] bg-[#121C30]/95 border border-[#F6E8C6]/10 p-4 space-y-3">
@@ -588,6 +785,7 @@ function CheckoutContent() {
             </div>
           </div>
         )}
+        <BusinessFooter />
       </div>
 
       <ParentGateModal

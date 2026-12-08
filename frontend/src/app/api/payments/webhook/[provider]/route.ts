@@ -1,5 +1,6 @@
-// PG / Apple App Store / Google Play / Mock 웹훅 수신 및 멱등 처리 엔드포인트
+// PG / Apple App Store / Google Play / Mock 웹훅 수신 및 PostgreSQL 멱등 처리 엔드포인트
 import { NextRequest, NextResponse } from "next/server";
+import { DatabaseError } from "@/lib/db";
 import { processPaymentWebhook } from "@/lib/payments/service";
 import { PaymentProviderId } from "@/types/commerce";
 
@@ -35,6 +36,9 @@ export async function POST(
     );
     return NextResponse.json(result);
   } catch (err) {
+    if (err instanceof DatabaseError && err.isConnectionError) {
+      return NextResponse.json({ error: err.message, code: err.code }, { status: 503 });
+    }
     const msg = err instanceof Error ? err.message : "WEBHOOK_ERROR";
     const status = msg.startsWith("MOCK_BLOCKED")
       ? 403

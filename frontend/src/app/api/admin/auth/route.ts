@@ -1,4 +1,4 @@
-// 관리자 로그인/로그아웃 인증 API (프로덕션에서는 ADMIN_ACCESS_KEY 환경변수 필수)
+// 관리자 로그인/로그아웃 인증 API (PostgreSQL 감사 로그 기록, 프로덕션 ADMIN_ACCESS_KEY 필수)
 import crypto from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import {
@@ -7,7 +7,7 @@ import {
   setAdminCookie,
   verifyAdminRequest,
 } from "@/lib/auth";
-import { getDb } from "@/lib/db";
+import { DatabaseError, getDb } from "@/lib/db";
 import { writeAdminAuditLog } from "@/lib/payments/service";
 
 export async function GET(req: NextRequest) {
@@ -39,7 +39,8 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    writeAdminAuditLog(getDb(), {
+    const db = await getDb();
+    await writeAdminAuditLog(db, {
       actorId: "admin:console",
       action: "admin.login",
       targetType: "session",
@@ -48,7 +49,10 @@ export async function POST(req: NextRequest) {
 
     const res = NextResponse.json({ ok: true });
     return setAdminCookie(res, "admin:console");
-  } catch {
+  } catch (err) {
+    if (err instanceof DatabaseError && err.isConnectionError) {
+      return NextResponse.json({ error: err.message, code: err.code }, { status: 503 });
+    }
     return NextResponse.json({ error: "인증 처리 실패" }, { status: 400 });
   }
 }

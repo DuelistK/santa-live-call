@@ -1,11 +1,14 @@
-// 서버 측 결제 검증 및 승인 API (클라이언트 성공 화면만으로 절대 이용권을 지급하지 않음)
+// 서버 측 결제 검증 및 승인 API (PostgreSQL 행 잠금 + 멱등 지급)
 import { NextRequest, NextResponse } from "next/server";
-import { attachSessionCookie, getOrCreateSessionUser } from "@/lib/auth";
+import { attachSessionCookie, getOrCreateSessionUser, requireMember } from "@/lib/auth";
+import { DatabaseError } from "@/lib/db";
 import { confirmOrderPayment } from "@/lib/payments/service";
 
 export async function POST(req: NextRequest) {
   try {
-    const user = getOrCreateSessionUser(req);
+    const user = await getOrCreateSessionUser(req);
+    const loginRequired = requireMember(user);
+    if (loginRequired) return loginRequired;
     const body = (await req.json()) as {
       orderId?: string;
       providerTxId?: string;
@@ -43,6 +46,9 @@ export async function POST(req: NextRequest) {
     const httpStatus = result.ok ? 200 : 400;
     return attachSessionCookie(NextResponse.json(result, { status: httpStatus }), user);
   } catch (err) {
+    if (err instanceof DatabaseError && err.isConnectionError) {
+      return NextResponse.json({ error: err.message, code: err.code }, { status: 503 });
+    }
     const msg = err instanceof Error ? err.message : "PAYMENT_CONFIRM_FAILED";
     const status = msg.startsWith("MOCK_BLOCKED")
       ? 403

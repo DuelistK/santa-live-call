@@ -500,7 +500,8 @@ function LiveKitActiveStage({
 
 export default function CallPage() {
   const router = useRouter();
-  const { note, setReport, appendReportToHistory, setRecordedVideo } = useSantaSession();
+  const { note, activeProfileId, setReport, appendReportToHistory, setRecordedVideo } =
+    useSantaSession();
 
   const displayName =
     note.childName && note.childName !== "우리 아이" ? note.childName : "";
@@ -712,7 +713,7 @@ export default function CallPage() {
       const res = await fetch("/api/connection-details", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(note),
+        body: JSON.stringify({ ...note, childProfileId: activeProfileId }),
       });
       if (res.status === 402 || res.status === 409) {
         const errData = (await res.json()) as {

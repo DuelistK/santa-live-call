@@ -1,10 +1,13 @@
 "use client";
-// 하단 탭 3: 산타 추적 (북극 썰매 레이더 · 경로 단계 · 루돌프 상태 · 이브 준비 체크리스트)
+// 하단 탭 3: 산타 추적 (북극 썰매 레이더 · 경로 단계 · 루돌프 상태 · 이브 준비 체크리스트 · 프리미엄 이브 스페셜)
 
 import React, { useEffect, useState } from "react";
-import { Compass, Sparkles, Check, MapPin, Wind, ThermometerSnowflake } from "lucide-react";
+import { Compass, Sparkles, Check, MapPin, Wind, ThermometerSnowflake, Lock, Star } from "lucide-react";
 import { NorthPoleBackdrop } from "@/components/NorthPoleBackdrop";
 import { BottomTabNav } from "@/components/BottomTabNav";
+import { EveSpecialTracker, isEveWindow } from "@/components/EveSpecialTracker";
+import { useSantaSession } from "@/context/SantaSessionContext";
+import { SHOW_SUBSCRIPTIONS } from "@/lib/features";
 
 const SLEIGH_STOPS = [
   { id: 1, name: "북극 산타 마을 공방", status: "선물 포장 및 썰매 점검 중", progress: 25 },
@@ -24,18 +27,33 @@ export default function TrackerPage() {
   const [now, setNow] = useState<Date | null>(null);
   const [checkedItems, setCheckedItems] = useState<string[]>([]);
   const [hasPremium, setHasPremium] = useState(false);
+  const [premiumLoaded, setPremiumLoaded] = useState(false);
+  const { note } = useSantaSession();
 
   useEffect(() => {
-    setNow(new Date());
-    const timer = setInterval(() => setNow(new Date()), 1000);
+    // 개발 환경 전용: ?eveAt=2026-12-24T21:30 으로 이브 시각을 미리 볼 수 있다 (운영 빌드에서는 제거됨)
+    let offsetMs = 0;
+    if (process.env.NODE_ENV !== "production") {
+      const eveAt = new URLSearchParams(window.location.search).get("eveAt");
+      const parsed = eveAt ? new Date(eveAt).getTime() : NaN;
+      if (!Number.isNaN(parsed)) offsetMs = parsed - Date.now();
+    }
+    const tick = () => setNow(new Date(Date.now() + offsetMs));
+    tick();
+    const timer = setInterval(tick, 1000);
     fetch("/api/commerce/me")
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
         if (data?.balance?.hasPremiumContent) setHasPremium(true);
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => setPremiumLoaded(true));
     return () => clearInterval(timer);
   }, []);
+
+  const eveSpecialOpen = Boolean(now && hasPremium && isEveWindow(now));
+  // 이브 스페셜 예고는 올해 이브가 끝나기 전까지만 보인다
+  const eveNotOverYet = now ? !(now.getMonth() === 11 && now.getDate() > 25) : false;
 
   const currentYear = now ? now.getFullYear() : 2026;
   const target = new Date(currentYear, 11, 25, 0, 0, 0);
@@ -74,6 +92,12 @@ export default function TrackerPage() {
           </p>
         </header>
 
+        {eveSpecialOpen && now && (
+          <EveSpecialTracker now={now} childName={note.childName} giftHint={note.giftHint} />
+        )}
+
+        {!eveSpecialOpen && (
+        <>
         {/* 실시간 레이더 맵 카드 */}
         <section className="rounded-[24px] bg-gradient-to-b from-[#13203A] to-[#0D1628] border border-[#DFBC68]/35 p-4 space-y-4 shadow-xl">
           <div className="relative h-44 rounded-2xl bg-[#080F1E] border border-white/10 overflow-hidden flex items-center justify-center">
@@ -152,6 +176,23 @@ export default function TrackerPage() {
               <strong>[프리미엄 관제탑 스페셜]</strong> 요정 관제사가 우리 집 굴뚝 좌표를 최우선 황금 항로에 등록했어요!
             </div>
           )}
+
+          {premiumLoaded && eveNotOverYet && (
+            <div className="rounded-xl bg-[#0A1120]/80 border border-white/10 p-3 text-[11px] text-[#C9C1B0] flex items-start gap-2">
+              {hasPremium ? (
+                <Star className="w-4 h-4 text-[#DFBC68] shrink-0" />
+              ) : (
+                <Lock className="w-4 h-4 text-[#9B9384] shrink-0" />
+              )}
+              <span>
+                {hasPremium
+                  ? "이브 스페셜 추적이 12월 24일에 열려요. 썰매가 지도 위를 실시간으로 날아가는 모습을 볼 수 있어요."
+                  : SHOW_SUBSCRIPTIONS
+                  ? "이브 스페셜 추적은 보호자 구독 또는 시즌 패스 이용 시 12월 24일에 열려요."
+                  : "이브 스페셜 추적은 시즌 패스 이용 시 12월 24일에 열려요."}
+              </span>
+            </div>
+          )}
         </section>
 
         {/* 이동 경로 타임라인 */}
@@ -187,6 +228,8 @@ export default function TrackerPage() {
             })}
           </div>
         </section>
+        </>
+        )}
 
         {/* 산타 맞이 체크리스트 */}
         <section className="rounded-[20px] bg-[#121C30]/90 border border-[#F6E8C6]/10 p-4 space-y-2.5">

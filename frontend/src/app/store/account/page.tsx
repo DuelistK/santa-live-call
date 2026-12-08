@@ -15,7 +15,18 @@ import {
   X,
 } from "lucide-react";
 import { NorthPoleBackdrop } from "@/components/NorthPoleBackdrop";
+import { BusinessFooter } from "@/components/BusinessFooter";
+import { SHOW_SUBSCRIPTIONS } from "@/lib/features";
 import { SubscriptionRecord, UserCommerceSummary } from "@/types/commerce";
+
+const ORDER_STATUS_LABEL: Record<string, string> = {
+  created: "결제 대기",
+  pending: "승인 확인 중",
+  paid: "결제 완료",
+  failed: "결제 실패",
+  cancelled: "결제 취소",
+  refunded: "환불 완료",
+};
 
 function formatDate(iso: string | null | undefined): string {
   if (!iso) return "-";
@@ -32,6 +43,9 @@ export default function StoreAccountPage() {
     null
   );
   const [cancelReason, setCancelReason] = useState("당분간 이용 계획이 없어서");
+  const [authState, setAuthState] = useState<{ isMember: boolean; email: string | null } | null>(
+    null
+  );
 
   const loadSummary = useCallback(async () => {
     try {
@@ -39,10 +53,29 @@ export default function StoreAccountPage() {
       if (res.ok) {
         setSummary((await res.json()) as UserCommerceSummary);
       }
+      // 첫 방문자의 세션 쿠키가 두 번 만들어지지 않도록 이용권 조회 뒤에 로그인 상태를 확인
+      const authRes = await fetch("/api/auth/session");
+      if (authRes.ok) {
+        setAuthState(await authRes.json());
+      }
     } finally {
       setLoading(false);
     }
   }, []);
+
+  const handleLogout = async () => {
+    setBusyMsg("로그아웃 중...");
+    try {
+      await fetch("/api/auth/logout", { method: "POST" });
+      setSummary(null);
+      setAuthState(null);
+      setLoading(true);
+      await loadSummary();
+      showToast("로그아웃했어요.");
+    } finally {
+      setBusyMsg(null);
+    }
+  };
 
   useEffect(() => {
     loadSummary();
@@ -91,6 +124,24 @@ export default function StoreAccountPage() {
   };
 
   const handleRefundOrder = async (orderId: string) => {
+    // 실제 환불 전에 남은 이용분 기준 예상 환불액을 보여 주고 확인을 받는다
+    const preview = await fetch(`/api/payments/refund?orderId=${encodeURIComponent(orderId)}`)
+      .then((r) => r.json())
+      .catch(() => null);
+    if (!preview || typeof preview.refundAmount !== "number") {
+      showToast(preview?.error || "환불 예정 금액을 확인하지 못했습니다.");
+      return;
+    }
+    if (preview.refundAmount <= 0) {
+      showToast("남은 이용분이 없어 환불할 금액이 없어요.");
+      return;
+    }
+    const percent = Math.round(preview.unusedRatio * 100);
+    const ok = window.confirm(
+      `남은 이용분 ${percent}% 기준으로 ${preview.refundAmount.toLocaleString("ko-KR")}원이 환불되고, 남은 이용권은 회수됩니다. 진행할까요?`
+    );
+    if (!ok) return;
+
     setBusyMsg("환불 및 미사용 이용권 회수 처리 중...");
     try {
       const res = await fetch("/api/payments/refund", {
@@ -101,7 +152,9 @@ export default function StoreAccountPage() {
       const data = await res.json();
       if (res.ok && data.ok) {
         showToast(
-          `환불 완료 · 미사용 ${data.revokedSeconds || 0}초가 안전하게 회수되었습니다.`
+          data.duplicate
+            ? "이미 환불이 처리된 주문입니다."
+            : `${(data.refundAmount || 0).toLocaleString("ko-KR")}원 환불 완료 · 남은 ${data.revokedSeconds || 0}초가 회수되었습니다.`
         );
       } else {
         showToast(data?.error || "환불을 처리하지 못했습니다.");
@@ -137,12 +190,45 @@ export default function StoreAccountPage() {
 
         <section className="space-y-1">
           <h1 className="font-story text-2xl font-bold text-[#F7F2E7]">
-            보유 이용권 · 구독 관리
+            {SHOW_SUBSCRIPTIONS ? "보유 이용권 · 구독 관리" : "보유 이용권 · 구매 내역"}
           </h1>
           <p className="text-xs text-[#C9C1B0]">
-            서버 원장 기준으로 남은 통화 시간, 구독 상태, 결제·환불 내역을 관리합니다.
+            {SHOW_SUBSCRIPTIONS
+              ? "서버 원장 기준으로 남은 통화 시간, 구독 상태, 결제·환불 내역을 관리합니다."
+              : "서버 원장 기준으로 남은 통화 시간과 결제·환불 내역을 관리합니다."}
           </p>
         </section>
+
+        {authState && (
+          <section className="rounded-[20px] bg-[#121C30]/95 border border-[#F6E8C6]/10 px-4 py-3 flex items-center justify-between gap-3">
+            <p className="text-xs text-[#C9C1B0] min-w-0">
+              {authState.isMember ? (
+                <>
+                  <span className="block text-[10px] font-semibold text-[#DFBC68]">로그인 계정</span>
+                  <span className="block truncate text-[#F7F2E7]">{authState.email || "회원"}</span>
+                </>
+              ) : (
+                "로그인하지 않았어요. 구매하려면 보호자 로그인이 필요해요."
+              )}
+            </p>
+            {authState.isMember ? (
+              <button
+                type="button"
+                onClick={handleLogout}
+                className="shrink-0 px-3 py-1.5 rounded-full glass-pill text-[11px] font-semibold text-[#F7F2E7]/90 cursor-pointer"
+              >
+                로그아웃
+              </button>
+            ) : (
+              <Link
+                href="/login?next=%2Fstore%2Faccount"
+                className="shrink-0 px-3 py-1.5 rounded-full bg-[#DFBC68] text-[#0E1628] text-[11px] font-bold"
+              >
+                로그인
+              </Link>
+            )}
+          </section>
+        )}
 
         {toast && (
           <div className="rounded-2xl bg-[#DFBC68]/20 border border-[#DFBC68]/50 px-4 py-3 text-xs text-[#F7F2E7]">
@@ -202,7 +288,8 @@ export default function StoreAccountPage() {
               </button>
             </section>
 
-            {/* 2. 구독 관리 */}
+            {/* 2. 구독 관리 (SHOW_SUBSCRIPTIONS가 false면 숨김) */}
+            {SHOW_SUBSCRIPTIONS && (
             <section className="rounded-[22px] bg-[#121C30]/95 border border-[#F6E8C6]/10 p-4 space-y-3">
               <div className="flex items-center justify-between">
                 <h2 className="text-xs font-bold text-[#F7F2E7] flex items-center gap-1.5">
@@ -323,6 +410,7 @@ export default function StoreAccountPage() {
                 </div>
               )}
             </section>
+            )}
 
             {/* 3. 구매 내역 및 환불 */}
             <section className="rounded-[22px] bg-[#121C30]/95 border border-[#F6E8C6]/10 p-4 space-y-3">
@@ -354,7 +442,7 @@ export default function StoreAccountPage() {
                           {ord.isTest ? " · 테스트" : ""}
                         </span>
                         <span className="font-semibold text-[#F2DA9A]">
-                          {ord.status}
+                          {ORDER_STATUS_LABEL[ord.status] || ord.status}
                         </span>
                       </div>
                       {ord.status === "paid" &&
@@ -365,7 +453,7 @@ export default function StoreAccountPage() {
                               onClick={() => handleRefundOrder(ord.id)}
                               className="px-2.5 py-1 rounded-lg bg-white/[0.06] hover:bg-red-500/20 border border-white/10 text-[10px] text-red-200 cursor-pointer"
                             >
-                              환불 요청 및 미사용 이용권 회수
+                              환불 신청 (남은 이용분 기준)
                             </button>
                           </div>
                         )}
@@ -412,6 +500,7 @@ export default function StoreAccountPage() {
             </section>
           </>
         )}
+        <BusinessFooter />
       </div>
 
       {/* 구독 해지 확인 모달 */}

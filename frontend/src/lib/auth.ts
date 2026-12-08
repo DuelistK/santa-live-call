@@ -1,7 +1,7 @@
-// 서버 측 서명된 사용자 세션 쿠키, 관리자 인증, 보호자 확인 토큰 및 민감정보 로그 마스킹
+// 서버 측 서명된 사용자 세션 쿠키(HMAC-SHA256), 관리자 인증, 민감정보 로그 마스킹 (PostgreSQL 비동기 버전)
 import crypto from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
-import { getDb, generateId } from "@/lib/db";
+import { DbClient, generateId, getDb, runInTransaction } from "@/lib/db";
 import { ClientPlatform } from "@/types/commerce";
 
 const USER_COOKIE_NAME = "santa_uid_session";
@@ -47,6 +47,9 @@ export interface SessionUser {
   platform: ClientPlatform;
   country: string;
   isNewCookie: boolean;
+  /** Supabase Auth 계정과 연결된 회원인지 (결제는 회원만 가능) */
+  isMember: boolean;
+  email: string | null;
 }
 
 function detectPlatform(req: NextRequest): ClientPlatform {
@@ -69,132 +72,280 @@ function detectCountry(req: NextRequest): string {
 }
 
 /**
- * 요청 쿠키(또는 테스트 헤더 x-santa-test-user-id - 비프로덕션 전용)에서
- * 서버 검증된 사용자를 로드하거나 신규 생성합니다.
+ * 요청 쿠키(또는 개발/테스트 전용 헤더 x-santa-test-user-id)에서 서명이 검증된 사용자 ID만 읽습니다.
+ * 사용자를 새로 만들지 않습니다.
  */
-export function getOrCreateSessionUser(req: NextRequest): SessionUser {
-  const db = getDb();
-  const platform = detectPlatform(req);
-  const country = detectCountry(req);
-
-  let userId: string | null = null;
-  let isNewCookie = false;
-
-  // 자동화 테스트 편의를 위해 개발/테스트 환경에서만 테스트 헤더 허용
+export function readSessionUserId(req: NextRequest): string | null {
+  // 자동화 테스트 편의를 위해 비프로덕션 환경에서만 테스트 헤더 허용
   if (process.env.NODE_ENV !== "production") {
     const testUser = req.headers.get("x-santa-test-user-id")?.trim();
     if (testUser && /^[a-zA-Z0-9_-]{4,64}$/.test(testUser)) {
-      userId = testUser;
+      return testUser;
     }
   }
+  return verifyToken(req.cookies.get(USER_COOKIE_NAME)?.value);
+}
 
-  if (!userId) {
-    const rawCookie = req.cookies.get(USER_COOKIE_NAME)?.value;
-    userId = verifyToken(rawCookie);
-  }
+/**
+ * 요청 쿠키(또는 개발/테스트 전용 헤더 x-santa-test-user-id)에서
+ * 서버 검증된 사용자를 비동기로 로드하거나 원자적으로 신규 생성합니다.
+ */
+export async function getOrCreateSessionUser(req: NextRequest): Promise<SessionUser> {
+  const platform = detectPlatform(req);
+  const country = detectCountry(req);
+
+  let userId = readSessionUserId(req);
+  let isNewCookie = false;
 
   if (!userId) {
     userId = generateId("usr");
     isNewCookie = true;
   }
 
-  const now = new Date().toISOString();
-  const existing = db
-    .prepare("SELECT id, display_name, role, platform, country FROM users WHERE id = ?")
-    .get(userId) as
-    | {
-        id: string;
-        display_name: string;
-        role: "user" | "admin";
-        platform: ClientPlatform;
-        country: string;
-      }
-    | undefined;
+  const db = await getDb();
+  const existing = await db.queryOne<{
+    id: string;
+    display_name: string;
+    role: "user" | "admin";
+    platform: ClientPlatform;
+    country: string;
+    auth_user_id: string | null;
+    email: string | null;
+  }>(
+    "SELECT id, display_name, role, platform, country, auth_user_id, email FROM users WHERE id = $1",
+    [userId]
+  );
 
-  if (!existing) {
-    db.prepare(
-      `INSERT INTO users (id, display_name, role, platform, country, created_at, updated_at)
-       VALUES (?, '보호자', 'user', ?, ?, ?, ?)`
-    ).run(userId, platform, country, now, now);
+  if (existing) {
+    return {
+      id: existing.id,
+      displayName: existing.display_name,
+      role: existing.role,
+      platform,
+      country,
+      isNewCookie,
+      isMember: Boolean(existing.auth_user_id),
+      email: existing.email,
+    };
+  }
 
-    // 신규 사용자에게 웰컴 체험 시간 부여 (환경변수 WELCOME_TRIAL_SECONDS, 기본 180초 = 3분)
+  const targetUserId = userId;
+  await runInTransaction((tx) =>
+    insertUserWithWelcomeTrialTx(tx, targetUserId, platform, country, null)
+  );
+
+  return {
+    id: targetUserId,
+    displayName: "보호자",
+    role: "user",
+    platform,
+    country,
+    isNewCookie,
+    isMember: false,
+    email: null,
+  };
+}
+
+interface AuthIdentity {
+  authUserId: string;
+  email: string | null;
+  provider: string;
+}
+
+// 동시 첫 요청 시에도 중복 생성/중복 웰컴 지급이 절대 발생하지 않도록 ON CONFLICT DO NOTHING 적용
+async function insertUserWithWelcomeTrialTx(
+  tx: DbClient,
+  targetUserId: string,
+  platform: ClientPlatform,
+  country: string,
+  identity: AuthIdentity | null
+): Promise<void> {
+    const now = new Date().toISOString();
+    const isTest = process.env.NODE_ENV !== "production";
+
+    const insertedUser = await tx.execute(
+      `INSERT INTO users (
+         id, display_name, role, platform, country, email, auth_user_id, auth_provider, linked_at, created_at, updated_at
+       )
+       VALUES ($1, '보호자', 'user', $2, $3, $4, $5, $6, $7, $8, $9)
+       ON CONFLICT (id) DO NOTHING`,
+      [
+        targetUserId,
+        platform,
+        country,
+        identity?.email ?? null,
+        identity?.authUserId ?? null,
+        identity?.provider ?? null,
+        identity ? now : null,
+        now,
+        now,
+      ]
+    );
+
     const trialSeconds = Math.max(
       0,
       parseInt(process.env.WELCOME_TRIAL_SECONDS || "180", 10) || 0
     );
 
-    db.prepare(
-      `INSERT OR IGNORE INTO usage_balances (
-        user_id, available_seconds, available_calls, has_premium_content, active_season_pass_until, updated_at
-      ) VALUES (?, ?, 0, 0, NULL, ?)`
-    ).run(userId, trialSeconds, now);
+    await tx.execute(
+      `INSERT INTO usage_balances (
+         user_id, available_seconds, available_calls, has_premium_content, active_season_pass_until, updated_at
+       ) VALUES ($1, $2, 0, FALSE, NULL, $3)
+       ON CONFLICT (user_id) DO NOTHING`,
+      [targetUserId, trialSeconds, now]
+    );
 
-    if (trialSeconds > 0) {
-      const entId = generateId("ent");
-      db.prepare(
-        `INSERT INTO entitlements (
-          id, user_id, source_type, source_id, product_id, entitlement_type,
-          status, granted_seconds, remaining_seconds, granted_calls, remaining_calls,
-          starts_at, expires_at, is_test, created_at, updated_at
-        ) VALUES (?, ?, 'welcome_trial', ?, NULL, 'call_time', 'active', ?, ?, 0, 0, ?, NULL, ?, ?, ?)`
-      ).run(
-        entId,
-        userId,
-        `welcome:${userId}`,
-        trialSeconds,
-        trialSeconds,
-        now,
-        process.env.NODE_ENV === "production" ? 0 : 1,
-        now,
-        now
+    if (insertedUser.rowCount > 0 && trialSeconds > 0) {
+      const ledgerInsert = await tx.execute(
+        `INSERT INTO usage_ledger (
+           id, user_id, delta_seconds, delta_calls, balance_after_seconds, balance_after_calls,
+           reason, reference_type, reference_id, idempotency_key, note, is_test, created_at
+         ) VALUES ($1, $2, $3, 0, $4, 0, 'welcome_grant', 'user', $5, $6, '신규 가입 무료 체험 시간 지급', $7, $8)
+         ON CONFLICT (idempotency_key) DO NOTHING`,
+        [
+          generateId("ldg"),
+          targetUserId,
+          trialSeconds,
+          trialSeconds,
+          targetUserId,
+          `welcome:${targetUserId}`,
+          isTest,
+          now,
+        ]
       );
 
-      db.prepare(
-        `INSERT OR IGNORE INTO usage_ledger (
-          id, user_id, delta_seconds, delta_calls, balance_after_seconds, balance_after_calls,
-          reason, reference_type, reference_id, idempotency_key, note, is_test, created_at
-        ) VALUES (?, ?, ?, 0, ?, 0, 'welcome_grant', 'user', ?, ?, '신규 가입 무료 체험 시간 지급', ?, ?)`
-      ).run(
-        generateId("ldg"),
-        userId,
-        trialSeconds,
-        trialSeconds,
-        userId,
-        `welcome:${userId}`,
-        process.env.NODE_ENV === "production" ? 0 : 1,
-        now
-      );
+      if (ledgerInsert.rowCount > 0) {
+        await tx.execute(
+          `INSERT INTO entitlements (
+             id, user_id, source_type, source_id, product_id, entitlement_type,
+             status, granted_seconds, remaining_seconds, granted_calls, remaining_calls,
+             starts_at, expires_at, is_test, created_at, updated_at
+           ) VALUES ($1, $2, 'welcome_trial', $3, NULL, 'call_time', 'active', $4, $5, 0, 0, $6, NULL, $7, $8, $9)`,
+          [
+            generateId("ent"),
+            targetUserId,
+            `welcome:${targetUserId}`,
+            trialSeconds,
+            trialSeconds,
+            now,
+            isTest,
+            now,
+            now,
+          ]
+        );
+      }
     }
+}
 
-    return {
-      id: userId,
-      displayName: "보호자",
-      role: "user",
-      platform,
-      country,
-      isNewCookie,
-    };
+/**
+ * Supabase Auth로 확인된 계정을 앱 사용자(users 행)와 연결하고, 세션 쿠키에 쓸 사용자 ID를 돌려줍니다.
+ * 1) 이미 연결된 users 행이 있으면 그 사용자로 전환 (현재 기기의 비로그인 체험 시간은 버림)
+ * 2) 없고 현재 쿠키 사용자가 미연결이면 현재 사용자에 연결 (가입 전 체험 잔여 시간 유지)
+ * 3) 현재 사용자가 이미 다른 계정과 연결돼 있거나 없으면 새 회원을 만듦 (신규 체험 시간 지급)
+ */
+export async function linkAuthIdentity(params: {
+  currentUserId: string | null;
+  identity: AuthIdentity;
+  platform: ClientPlatform;
+  country: string;
+}): Promise<{ userId: string; outcome: "existing" | "linked_current" | "created" }> {
+  const { identity } = params;
+  const email = identity.email?.trim().toLowerCase().slice(0, 320) || null;
+  const normalized: AuthIdentity = { ...identity, email };
+
+  const attempt = () =>
+    runInTransaction(async (tx) => {
+      const linked = await tx.queryOne<{ id: string }>(
+        "SELECT id FROM users WHERE auth_user_id = $1",
+        [identity.authUserId]
+      );
+      if (linked) {
+        await tx.execute("UPDATE users SET email = COALESCE($2, email), updated_at = $3 WHERE id = $1", [
+          linked.id,
+          email,
+          new Date().toISOString(),
+        ]);
+        return { userId: linked.id, outcome: "existing" as const };
+      }
+
+      if (params.currentUserId) {
+        const current = await tx.queryOne<{ id: string; auth_user_id: string | null }>(
+          "SELECT id, auth_user_id FROM users WHERE id = $1 FOR UPDATE",
+          [params.currentUserId]
+        );
+        if (current && !current.auth_user_id) {
+          const now = new Date().toISOString();
+          await tx.execute(
+            `UPDATE users
+             SET auth_user_id = $2, auth_provider = $3, email = $4, linked_at = $5, updated_at = $5
+             WHERE id = $1`,
+            [current.id, identity.authUserId, identity.provider, email, now]
+          );
+          return { userId: current.id, outcome: "linked_current" as const };
+        }
+      }
+
+      const newUserId = generateId("usr");
+      await insertUserWithWelcomeTrialTx(tx, newUserId, params.platform, params.country, normalized);
+      return { userId: newUserId, outcome: "created" as const };
+    });
+
+  try {
+    return await attempt();
+  } catch (err) {
+    // 같은 계정의 동시 로그인으로 auth_user_id 유니크 인덱스가 충돌하면, 먼저 연결된 행을 다시 찾습니다.
+    const db = await getDb();
+    const linked = await db.queryOne<{ id: string }>(
+      "SELECT id FROM users WHERE auth_user_id = $1",
+      [identity.authUserId]
+    );
+    if (linked) return { userId: linked.id, outcome: "existing" };
+    throw err;
   }
+}
 
-  return {
-    id: existing.id,
-    displayName: existing.display_name,
-    role: existing.role,
-    platform,
-    country,
-    isNewCookie,
-  };
+/** 로그인 요청의 기기 정보를 계정 연결에 넘기기 위한 헬퍼 */
+export function detectClientContext(req: NextRequest): { platform: ClientPlatform; country: string } {
+  return { platform: detectPlatform(req), country: detectCountry(req) };
+}
+
+/** 결제 관련 API에서 비회원이면 401 응답을, 회원이면 null을 돌려줍니다. */
+export function requireMember(user: SessionUser): NextResponse | null {
+  if (user.isMember) return null;
+  return attachSessionCookie(
+    NextResponse.json(
+      { error: "결제는 로그인한 보호자 회원만 할 수 있어요.", code: "LOGIN_REQUIRED" },
+      { status: 401 }
+    ),
+    user
+  );
+}
+
+export function setUserSessionCookie(res: NextResponse, userId: string): NextResponse {
+  res.cookies.set(USER_COOKIE_NAME, signToken(userId), {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: process.env.NODE_ENV === "production",
+    path: "/",
+    maxAge: 60 * 60 * 24 * 180,
+  });
+  return res;
+}
+
+export function clearUserSessionCookie(res: NextResponse): NextResponse {
+  res.cookies.set(USER_COOKIE_NAME, "", {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: process.env.NODE_ENV === "production",
+    path: "/",
+    maxAge: 0,
+  });
+  return res;
 }
 
 export function attachSessionCookie(res: NextResponse, user: SessionUser): NextResponse {
   if (user.isNewCookie) {
-    res.cookies.set(USER_COOKIE_NAME, signToken(user.id), {
-      httpOnly: true,
-      sameSite: "lax",
-      secure: process.env.NODE_ENV === "production",
-      path: "/",
-      maxAge: 60 * 60 * 24 * 180,
-    });
+    setUserSessionCookie(res, user.id);
   }
   return res;
 }
@@ -207,7 +358,6 @@ export function getExpectedAdminKey(): string | null {
   if (configured && configured.length >= 8) {
     return configured;
   }
-  // 개발/테스트 환경 전용 기본 키 (프로덕션에서는 절대 허용하지 않음)
   if (process.env.NODE_ENV !== "production") {
     return "santa-admin-dev-2026";
   }
@@ -278,6 +428,8 @@ const FORBIDDEN_SENSITIVE_KEYS = new Set([
   "authorization",
   "billingkey",
   "billing_key",
+  "databaseurl",
+  "database_url",
 ]);
 
 export function sanitizeForStorageOrLog(
@@ -288,7 +440,7 @@ export function sanitizeForStorageOrLog(
   for (const [k, v] of Object.entries(input)) {
     const lower = k.toLowerCase().replace(/[^a-z0-9_]/g, "");
     if (FORBIDDEN_SENSITIVE_KEYS.has(lower)) {
-      continue; // 카드번호/CVC/시크릿은 아예 저장·로그에서 제거
+      continue;
     }
     if (v && typeof v === "object" && !Array.isArray(v)) {
       result[k] = sanitizeForStorageOrLog(v as Record<string, unknown>);

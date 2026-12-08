@@ -1,6 +1,7 @@
-// 서버 DB 기반 상품 목록 조회 API (하드코딩 없이 관리자 설정값을 그대로 제공)
+// 서버 DB 기반 상품 목록 조회 API (PostgreSQL 비동기)
 import { NextRequest, NextResponse } from "next/server";
 import { attachSessionCookie, getOrCreateSessionUser } from "@/lib/auth";
+import { DatabaseError } from "@/lib/db";
 import { listProducts } from "@/lib/payments/service";
 import {
   getAvailableProvidersForClient,
@@ -9,8 +10,8 @@ import {
 
 export async function GET(req: NextRequest) {
   try {
-    const user = getOrCreateSessionUser(req);
-    const products = listProducts(false);
+    const user = await getOrCreateSessionUser(req);
+    const products = await listProducts(false);
     const availableProviders = getAvailableProvidersForClient(
       user.platform,
       user.country
@@ -25,6 +26,9 @@ export async function GET(req: NextRequest) {
     });
     return attachSessionCookie(res, user);
   } catch (err) {
+    if (err instanceof DatabaseError && err.isConnectionError) {
+      return NextResponse.json({ error: err.message, code: err.code }, { status: 503 });
+    }
     console.error("GET /api/commerce/products error:", err);
     return NextResponse.json(
       { error: "상품 목록을 불러오지 못했습니다." },
