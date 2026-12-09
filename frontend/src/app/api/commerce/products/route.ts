@@ -1,6 +1,6 @@
 // 서버 DB 기반 상품 목록 조회 API (PostgreSQL 비동기)
 import { NextRequest, NextResponse } from "next/server";
-import { attachSessionCookie, getOrCreateSessionUser } from "@/lib/auth";
+import { detectClientContext } from "@/lib/auth";
 import { DatabaseError } from "@/lib/db";
 import { listProducts } from "@/lib/payments/service";
 import {
@@ -10,7 +10,8 @@ import {
 
 export async function GET(req: NextRequest) {
   try {
-    const user = await getOrCreateSessionUser(req);
+    // 상품 목록은 사용자와 무관하므로 사용자를 만들지 않고 플랫폼·국가만 판별
+    const user = detectClientContext(req);
     const products = await listProducts(false);
     const availableProviders = getAvailableProvidersForClient(
       user.platform,
@@ -24,7 +25,7 @@ export async function GET(req: NextRequest) {
       platform: user.platform,
       country: user.country,
     });
-    return attachSessionCookie(res, user);
+    return res;
   } catch (err) {
     if (err instanceof DatabaseError && err.isConnectionError) {
       return NextResponse.json({ error: err.message, code: err.code }, { status: 503 });

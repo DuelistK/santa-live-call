@@ -37,10 +37,14 @@ export async function POST(req: NextRequest) {
 
     if (!auth.ok) {
       const status = auth.code === "CONCURRENT_CALL_ACTIVE" ? 409 : 402;
+      // 이용권은 회원만 살 수 있으므로, 시간이 없는 비로그인 사용자는 결제 대신 로그인부터 안내
+      const loginForCall = auth.code === "INSUFFICIENT_BALANCE" && !user.isMember;
       const errRes = NextResponse.json(
         {
-          error: auth.message,
-          code: auth.code,
+          error: loginForCall
+            ? "보호자 로그인 후 이용권을 준비하면 산타와 통화할 수 있어요."
+            : auth.message,
+          code: loginForCall ? "LOGIN_REQUIRED_FOR_CALL" : auth.code,
           balance: auth.balance,
           activeSessionId: auth.activeSessionId,
         },

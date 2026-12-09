@@ -87,52 +87,48 @@ export function readSessionUserId(req: NextRequest): string | null {
 }
 
 /**
- * 요청 쿠키(또는 개발/테스트 전용 헤더 x-santa-test-user-id)에서
- * 서버 검증된 사용자를 비동기로 로드하거나 원자적으로 신규 생성합니다.
+ * 요청 쿠키(또는 개발/테스트 전용 헤더 x-santa-test-user-id)의 사용자가 DB에 있으면 돌려주고, 없으면 null.
+ * 사용자를 새로 만들지 않으므로 로그인 상태·상품 목록 같은 단순 조회에 씁니다 (방문만으로 사용자가 쌓이지 않게).
  */
-export async function getOrCreateSessionUser(req: NextRequest): Promise<SessionUser> {
-  const platform = detectPlatform(req);
-  const country = detectCountry(req);
-
-  let userId = readSessionUserId(req);
-  let isNewCookie = false;
-
-  if (!userId) {
-    userId = generateId("usr");
-    isNewCookie = true;
-  }
-
+export async function getExistingSessionUser(req: NextRequest): Promise<SessionUser | null> {
+  const userId = readSessionUserId(req);
+  if (!userId) return null;
   const db = await getDb();
   const existing = await db.queryOne<{
     id: string;
     display_name: string;
     role: "user" | "admin";
-    platform: ClientPlatform;
-    country: string;
     auth_user_id: string | null;
     email: string | null;
-  }>(
-    "SELECT id, display_name, role, platform, country, auth_user_id, email FROM users WHERE id = $1",
-    [userId]
-  );
+  }>("SELECT id, display_name, role, auth_user_id, email FROM users WHERE id = $1", [userId]);
+  if (!existing) return null;
+  return {
+    id: existing.id,
+    displayName: existing.display_name,
+    role: existing.role,
+    platform: detectPlatform(req),
+    country: detectCountry(req),
+    isNewCookie: false,
+    isMember: Boolean(existing.auth_user_id),
+    email: existing.email,
+  };
+}
 
-  if (existing) {
-    return {
-      id: existing.id,
-      displayName: existing.display_name,
-      role: existing.role,
-      platform,
-      country,
-      isNewCookie,
-      isMember: Boolean(existing.auth_user_id),
-      email: existing.email,
-    };
-  }
+/**
+ * 요청 쿠키(또는 개발/테스트 전용 헤더 x-santa-test-user-id)에서
+ * 서버 검증된 사용자를 비동기로 로드하거나 원자적으로 신규 생성합니다.
+ * 비로그인 사용자에게는 체험 시간을 주지 않습니다. 체험 시간을 켜 두면 첫 로그인 때 계정당 한 번 지급합니다 (linkAuthIdentity).
+ */
+export async function getOrCreateSessionUser(req: NextRequest): Promise<SessionUser> {
+  const existing = await getExistingSessionUser(req);
+  if (existing) return existing;
 
-  const targetUserId = userId;
-  await runInTransaction((tx) =>
-    insertUserWithWelcomeTrialTx(tx, targetUserId, platform, country, null)
-  );
+  const platform = detectPlatform(req);
+  const country = detectCountry(req);
+  const cookieUserId = readSessionUserId(req);
+  const targetUserId = cookieUserId || generateId("usr");
+
+  await runInTransaction((tx) => insertUserTx(tx, targetUserId, platform, country, null));
 
   return {
     id: targetUserId,
@@ -140,7 +136,7 @@ export async function getOrCreateSessionUser(req: NextRequest): Promise<SessionU
     role: "user",
     platform,
     country,
-    isNewCookie,
+    isNewCookie: !cookieUserId,
     isMember: false,
     email: null,
   };
@@ -152,96 +148,89 @@ interface AuthIdentity {
   provider: string;
 }
 
-// 동시 첫 요청 시에도 중복 생성/중복 웰컴 지급이 절대 발생하지 않도록 ON CONFLICT DO NOTHING 적용
-async function insertUserWithWelcomeTrialTx(
+// 동시 첫 요청 시에도 중복 생성이 발생하지 않도록 ON CONFLICT DO NOTHING 적용 (체험 시간은 여기서 주지 않음)
+async function insertUserTx(
   tx: DbClient,
   targetUserId: string,
   platform: ClientPlatform,
   country: string,
   identity: AuthIdentity | null
 ): Promise<void> {
-    const now = new Date().toISOString();
-    const isTest = process.env.NODE_ENV !== "production";
+  const now = new Date().toISOString();
+  await tx.execute(
+    `INSERT INTO users (
+       id, display_name, role, platform, country, email, auth_user_id, auth_provider, linked_at, created_at, updated_at
+     )
+     VALUES ($1, '보호자', 'user', $2, $3, $4, $5, $6, $7, $8, $9)
+     ON CONFLICT (id) DO NOTHING`,
+    [
+      targetUserId,
+      platform,
+      country,
+      identity?.email ?? null,
+      identity?.authUserId ?? null,
+      identity?.provider ?? null,
+      identity ? now : null,
+      now,
+      now,
+    ]
+  );
+  await tx.execute(
+    `INSERT INTO usage_balances (
+       user_id, available_seconds, available_calls, has_premium_content, active_season_pass_until, updated_at
+     ) VALUES ($1, 0, 0, FALSE, NULL, $2)
+     ON CONFLICT (user_id) DO NOTHING`,
+    [targetUserId, now]
+  );
+}
 
-    const insertedUser = await tx.execute(
-      `INSERT INTO users (
-         id, display_name, role, platform, country, email, auth_user_id, auth_provider, linked_at, created_at, updated_at
-       )
-       VALUES ($1, '보호자', 'user', $2, $3, $4, $5, $6, $7, $8, $9)
-       ON CONFLICT (id) DO NOTHING`,
-      [
-        targetUserId,
-        platform,
-        country,
-        identity?.email ?? null,
-        identity?.authUserId ?? null,
-        identity?.provider ?? null,
-        identity ? now : null,
-        now,
-        now,
-      ]
-    );
+/**
+ * 무료 체험 시간을 계정당 한 번 지급합니다. 기본값은 0초(체험 없음)이고, WELCOME_TRIAL_SECONDS를 넣으면 켜집니다.
+ * 멱등 키 welcome:<userId>가 이미 있으면
+ * (예: 이 변경 전에 비로그인 방문으로 이미 받은 사용자) 다시 주지 않습니다.
+ */
+async function grantWelcomeTrialTx(tx: DbClient, userId: string): Promise<void> {
+  const trialSeconds = Math.max(0, parseInt(process.env.WELCOME_TRIAL_SECONDS || "0", 10) || 0);
+  if (trialSeconds <= 0) return;
+  const now = new Date().toISOString();
+  const isTest = process.env.NODE_ENV !== "production";
 
-    const trialSeconds = Math.max(
-      0,
-      parseInt(process.env.WELCOME_TRIAL_SECONDS || "180", 10) || 0
-    );
+  const bal = await tx.queryOne<{ available_seconds: number; available_calls: number }>(
+    "SELECT available_seconds, available_calls FROM usage_balances WHERE user_id = $1 FOR UPDATE",
+    [userId]
+  );
+  const before = Number(bal?.available_seconds ?? 0);
+  const calls = Number(bal?.available_calls ?? 0);
 
-    await tx.execute(
-      `INSERT INTO usage_balances (
-         user_id, available_seconds, available_calls, has_premium_content, active_season_pass_until, updated_at
-       ) VALUES ($1, $2, 0, FALSE, NULL, $3)
-       ON CONFLICT (user_id) DO NOTHING`,
-      [targetUserId, trialSeconds, now]
-    );
+  const ledgerInsert = await tx.execute(
+    `INSERT INTO usage_ledger (
+       id, user_id, delta_seconds, delta_calls, balance_after_seconds, balance_after_calls,
+       reason, reference_type, reference_id, idempotency_key, note, is_test, created_at
+     ) VALUES ($1, $2, $3, 0, $4, $5, 'welcome_grant', 'user', $6, $7, '첫 로그인 무료 체험 시간 지급', $8, $9)
+     ON CONFLICT (idempotency_key) DO NOTHING`,
+    [generateId("ldg"), userId, trialSeconds, before + trialSeconds, calls, userId, `welcome:${userId}`, isTest, now]
+  );
+  if (ledgerInsert.rowCount === 0) return;
 
-    if (insertedUser.rowCount > 0 && trialSeconds > 0) {
-      const ledgerInsert = await tx.execute(
-        `INSERT INTO usage_ledger (
-           id, user_id, delta_seconds, delta_calls, balance_after_seconds, balance_after_calls,
-           reason, reference_type, reference_id, idempotency_key, note, is_test, created_at
-         ) VALUES ($1, $2, $3, 0, $4, 0, 'welcome_grant', 'user', $5, $6, '신규 가입 무료 체험 시간 지급', $7, $8)
-         ON CONFLICT (idempotency_key) DO NOTHING`,
-        [
-          generateId("ldg"),
-          targetUserId,
-          trialSeconds,
-          trialSeconds,
-          targetUserId,
-          `welcome:${targetUserId}`,
-          isTest,
-          now,
-        ]
-      );
-
-      if (ledgerInsert.rowCount > 0) {
-        await tx.execute(
-          `INSERT INTO entitlements (
-             id, user_id, source_type, source_id, product_id, entitlement_type,
-             status, granted_seconds, remaining_seconds, granted_calls, remaining_calls,
-             starts_at, expires_at, is_test, created_at, updated_at
-           ) VALUES ($1, $2, 'welcome_trial', $3, NULL, 'call_time', 'active', $4, $5, 0, 0, $6, NULL, $7, $8, $9)`,
-          [
-            generateId("ent"),
-            targetUserId,
-            `welcome:${targetUserId}`,
-            trialSeconds,
-            trialSeconds,
-            now,
-            isTest,
-            now,
-            now,
-          ]
-        );
-      }
-    }
+  await tx.execute(
+    `INSERT INTO entitlements (
+       id, user_id, source_type, source_id, product_id, entitlement_type,
+       status, granted_seconds, remaining_seconds, granted_calls, remaining_calls,
+       starts_at, expires_at, is_test, created_at, updated_at
+     ) VALUES ($1, $2, 'welcome_trial', $3, NULL, 'call_time', 'active', $4, $5, 0, 0, $6, NULL, $7, $8, $9)`,
+    [generateId("ent"), userId, `welcome:${userId}`, trialSeconds, trialSeconds, now, isTest, now, now]
+  );
+  await tx.execute(
+    "UPDATE usage_balances SET available_seconds = available_seconds + $2, updated_at = $3 WHERE user_id = $1",
+    [userId, trialSeconds, now]
+  );
 }
 
 /**
  * Supabase Auth로 확인된 계정을 앱 사용자(users 행)와 연결하고, 세션 쿠키에 쓸 사용자 ID를 돌려줍니다.
- * 1) 이미 연결된 users 행이 있으면 그 사용자로 전환 (현재 기기의 비로그인 체험 시간은 버림)
- * 2) 없고 현재 쿠키 사용자가 미연결이면 현재 사용자에 연결 (가입 전 체험 잔여 시간 유지)
- * 3) 현재 사용자가 이미 다른 계정과 연결돼 있거나 없으면 새 회원을 만듦 (신규 체험 시간 지급)
+ * 1) 이미 연결된 users 행이 있으면 그 사용자로 전환 (체험 시간은 이미 받았으므로 다시 주지 않음)
+ * 2) 없고 현재 쿠키 사용자가 미연결이면 현재 사용자에 연결하고 체험 시간 지급 (계정당 1회)
+ * 3) 현재 사용자가 이미 다른 계정과 연결돼 있거나 없으면 새 회원을 만들고 체험 시간 지급
  */
 export async function linkAuthIdentity(params: {
   currentUserId: string | null;
@@ -281,12 +270,14 @@ export async function linkAuthIdentity(params: {
              WHERE id = $1`,
             [current.id, identity.authUserId, identity.provider, email, now]
           );
+          await grantWelcomeTrialTx(tx, current.id);
           return { userId: current.id, outcome: "linked_current" as const };
         }
       }
 
       const newUserId = generateId("usr");
-      await insertUserWithWelcomeTrialTx(tx, newUserId, params.platform, params.country, normalized);
+      await insertUserTx(tx, newUserId, params.platform, params.country, normalized);
+      await grantWelcomeTrialTx(tx, newUserId);
       return { userId: newUserId, outcome: "created" as const };
     });
 

@@ -1,5 +1,5 @@
 "use client";
-// 보호자용 이용권 · 정기 구독 · 크리스마스 시즌 패스 스토어 및 상품 상세/혜택 비교 화면
+// 보호자용 이용권(5분·10분·30분, 10분 이상은 이브 특전 포함) · 정기 구독 스토어 및 상품 상세/혜택 비교 화면
 
 import React, { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
@@ -45,6 +45,19 @@ function formatPrice(amount: number, currency: string) {
   return `${currency} ${amount.toLocaleString()}`;
 }
 
+/** 출시 시즌 동안 일회성 이용권에 붙이는 안내 문구 (정가 대비 할인 표시는 쓰지 않음) */
+const LAUNCH_PROMO_LABEL = "크리스마스 출시 특가";
+/** 일회성 이용권 중 처음에 골라 두는 추천 상품 */
+const RECOMMENDED_PRODUCT_ID = "prod_time_10m";
+
+/** 분당 가격: 나누어떨어지지 않으면 반올림하고 '약'을 붙인다 */
+function formatPerMinute(p: Product) {
+  const mins = p.grantSeconds / 60;
+  if (!mins || p.grantCallCount > 0) return null;
+  const per = p.priceAmount / mins;
+  return `분당 ${Number.isInteger(per) ? "" : "약 "}${Math.round(per).toLocaleString("ko-KR")}원`;
+}
+
 function formatGrantLabel(p: Product) {
   const mins = Math.floor(p.grantSeconds / 60);
   if (p.grantCallCount > 0) {
@@ -60,7 +73,7 @@ function StoreContent() {
 
   const initialTab = (searchParams.get("tab") as StoreTab) || "one_time";
   const [activeTab, setActiveTab] = useState<StoreTab>(
-    ["one_time", "season_pass", ...(SHOW_SUBSCRIPTIONS ? ["subscription"] : [])].includes(initialTab)
+    ["one_time", ...(SHOW_SUBSCRIPTIONS ? ["subscription"] : [])].includes(initialTab)
       ? initialTab
       : "one_time"
   );
@@ -69,6 +82,7 @@ function StoreContent() {
   const [mockAllowed, setMockAllowed] = useState(false);
   const [loading, setLoading] = useState(true);
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
+  const [pickedOneTimeId, setPickedOneTimeId] = useState<string>(RECOMMENDED_PRODUCT_ID);
   const [showCompare, setShowCompare] = useState(false);
   const [showGate, setShowGate] = useState(false);
   const [pendingProductId, setPendingProductId] = useState<string | null>(null);
@@ -102,6 +116,17 @@ function StoreContent() {
     if (activeTab === "subscription") return p.productType === "subscription";
     return p.productType === "season_pass";
   });
+
+  // 일회성 탭은 3칸 카드에서 고른 상품 하나만 아래에 자세히 보여 준다
+  const pickedOneTime =
+    activeTab === "one_time"
+      ? filteredProducts.find((p) => p.id === pickedOneTimeId) || filteredProducts[0] || null
+      : null;
+  const detailProducts = activeTab === "one_time" ? (pickedOneTime ? [pickedOneTime] : []) : filteredProducts;
+  // 비교표: 판매 중인 일회성 이용권
+  const compareProducts = products.filter(
+    (p) => p.productType === "one_time_time" || p.productType === "one_time_count" || p.productType === "one_time_split"
+  );
 
   const handleStartCheckout = (productId: string) => {
     if (!parentUnlocked) {
@@ -172,19 +197,15 @@ function StoreContent() {
           )}
         </section>
 
-        {/* 3종 상품 유형 탭 */}
-        <div
-          className={`grid ${SHOW_SUBSCRIPTIONS ? "grid-cols-3" : "grid-cols-2"} gap-1.5 p-1 rounded-2xl bg-[#121C30]/90 border border-[#F6E8C6]/10`}
-        >
+        {/* 상품 유형 탭: 시즌 패스는 판매 중지(혜택은 10분·30분권 특전으로 이동), 정기 구독을 숨기면 탭 바 자체를 숨김 */}
+        {SHOW_SUBSCRIPTIONS && (
+        <div className="grid grid-cols-2 gap-1.5 p-1 rounded-2xl bg-[#121C30]/90 border border-[#F6E8C6]/10">
           {(
             [
               { id: "one_time", label: "일회성 이용권" },
               { id: "subscription", label: "정기 구독" },
-              { id: "season_pass", label: "시즌 패스" },
             ] as const
-          )
-            .filter((tab) => SHOW_SUBSCRIPTIONS || tab.id !== "subscription")
-            .map((tab) => (
+          ).map((tab) => (
             <button
               key={tab.id}
               type="button"
@@ -199,6 +220,7 @@ function StoreContent() {
             </button>
             ))}
         </div>
+        )}
 
         {/* 서비스 성격 고지: AI 기반 가상 캐릭터 */}
         <p className="rounded-2xl bg-[#121C30]/70 border border-[#F6E8C6]/10 px-3.5 py-2.5 text-[11px] leading-relaxed text-[#C9C1B0]">
@@ -217,7 +239,48 @@ function StoreContent() {
           </div>
         ) : (
           <div className="space-y-3">
-            {filteredProducts.map((product) => (
+            {activeTab === "one_time" && filteredProducts.length > 0 && (
+              <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label="일회성 이용권 선택">
+                {filteredProducts.map((p) => {
+                  const picked = p.id === pickedOneTime?.id;
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={picked}
+                      onClick={() => setPickedOneTimeId(p.id)}
+                      className={`text-left rounded-2xl p-3 border transition cursor-pointer ${
+                        picked
+                          ? "bg-[#1A2640] border-[#DFBC68] shadow-[0_0_18px_rgba(223,188,104,0.18)]"
+                          : "bg-[#121C30]/95 border-[#F6E8C6]/12 hover:border-[#F6E8C6]/30"
+                      }`}
+                    >
+                      <p className="text-[10px] text-[#C9C1B0] truncate">{p.subtitle}</p>
+                      <p className="mt-1 text-lg font-extrabold text-[#F7F2E7]">
+                        {Math.floor(p.grantSeconds / 60)}분
+                      </p>
+                      <span className="mt-1 block w-full rounded-xl bg-[#9E1B20]/35 border border-[#DFBC68]/40 px-1 py-0.5 text-center text-[9px] leading-tight font-semibold text-[#F2DA9A] break-keep">
+                        {LAUNCH_PROMO_LABEL}
+                      </span>
+                      <p className="mt-1.5 text-sm font-extrabold text-[#EDD18B] tabular-nums">
+                        {formatPrice(p.priceAmount, p.currency)}
+                      </p>
+                      {/* 프리미엄 특전 표시 (없는 상품은 자리만 맞춤) */}
+                      <p className={`mt-0.5 text-[10px] font-semibold text-[#F2DA9A] ${p.premiumContent ? "" : "invisible"}`}>
+                        + 이브 특전
+                      </p>
+                      {formatPerMinute(p) && (
+                        <p className="mt-2 pt-2 border-t border-white/10 text-[10px] text-[#C9C1B0] tabular-nums">
+                          {formatPerMinute(p)}
+                        </p>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+            {detailProducts.map((product) => (
               <article
                 key={product.id}
                 className="rounded-[22px] bg-[#121C30]/95 border border-[#F6E8C6]/12 p-4 space-y-3 shadow-lg"
@@ -246,6 +309,11 @@ function StoreContent() {
                       {product.productType === "season_pass" && (
                         <span className="px-2 py-0.5 rounded-full bg-[#9E1B20]/30 border border-[#DFBC68]/40 text-[10px] font-semibold text-[#F2DA9A]">
                           시즌 기간제
+                        </span>
+                      )}
+                      {activeTab === "one_time" && (
+                        <span className="px-2 py-0.5 rounded-full bg-[#9E1B20]/30 border border-[#DFBC68]/40 text-[10px] font-semibold text-[#F2DA9A]">
+                          {LAUNCH_PROMO_LABEL}
                         </span>
                       )}
                     </div>
@@ -326,7 +394,7 @@ function StoreContent() {
           >
             <Info className="w-4 h-4 text-[#DFBC68]" />
             <span>
-              {SHOW_SUBSCRIPTIONS ? "일회성 · 정기 구독 · 시즌 패스 한눈에 비교" : "일회성 · 시즌 패스 한눈에 비교"}
+              이용권 한눈에 비교
             </span>
           </button>
 
@@ -461,35 +529,51 @@ function StoreContent() {
                 <thead>
                   <tr className="border-b border-white/10 text-[#EDD18B]">
                     <th className="py-2 pr-2">구분</th>
-                    <th className="py-2 px-2">일회성</th>
-                    {SHOW_SUBSCRIPTIONS && <th className="py-2 px-2">정기 구독</th>}
-                    <th className="py-2 pl-2">시즌 패스</th>
+                    {compareProducts.map((p) => (
+                      <th key={p.id} className="py-2 px-2">
+                        {Math.floor(p.grantSeconds / 60)}분
+                      </th>
+                    ))}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-white/[0.06] text-[#F7F2E7]/85">
                   <tr>
-                    <td className="py-2 pr-2 text-[#C9C1B0]">결제 방식</td>
-                    <td className="py-2 px-2">단건</td>
-                    {SHOW_SUBSCRIPTIONS && <td className="py-2 px-2">월간/연간</td>}
-                    <td className="py-2 pl-2">시즌 1회</td>
+                    <td className="py-2 pr-2 text-[#C9C1B0]">가격</td>
+                    {compareProducts.map((p) => (
+                      <td key={p.id} className="py-2 px-2 tabular-nums whitespace-nowrap">{formatPrice(p.priceAmount, p.currency)}</td>
+                    ))}
+                  </tr>
+                  <tr>
+                    <td className="py-2 pr-2 text-[#C9C1B0]">분당 가격</td>
+                    {compareProducts.map((p) => (
+                      <td key={p.id} className="py-2 px-2 tabular-nums whitespace-nowrap">{formatPerMinute(p)?.replace("분당 ", "") ?? "-"}</td>
+                    ))}
+                  </tr>
+                  <tr>
+                    <td className="py-2 pr-2 text-[#C9C1B0]">유효기간</td>
+                    {compareProducts.map((p) => (
+                      <td key={p.id} className="py-2 px-2">{p.validityDays ? `${p.validityDays}일` : "-"}</td>
+                    ))}
+                  </tr>
+                  <tr>
+                    <td className="py-2 pr-2 text-[#C9C1B0]">오로라 편지지 · 이브 산타 추적</td>
+                    {compareProducts.map((p) => (
+                      <td key={p.id} className={`py-2 px-2 ${p.premiumContent ? "text-[#EDD18B]" : ""}`}>
+                        {p.premiumContent ? "포함" : "-"}
+                      </td>
+                    ))}
                   </tr>
                   <tr>
                     <td className="py-2 pr-2 text-[#C9C1B0]">자동 갱신</td>
-                    <td className="py-2 px-2">없음</td>
-                    {SHOW_SUBSCRIPTIONS && <td className="py-2 px-2">있음(언제든 해지)</td>}
-                    <td className="py-2 pl-2">없음</td>
+                    {compareProducts.map((p) => (
+                      <td key={p.id} className="py-2 px-2">없음</td>
+                    ))}
                   </tr>
                   <tr>
-                    <td className="py-2 pr-2 text-[#C9C1B0]">프리미엄 편지</td>
-                    <td className="py-2 px-2">기본</td>
-                    {SHOW_SUBSCRIPTIONS && <td className="py-2 px-2 text-[#EDD18B]">포함</td>}
-                    <td className="py-2 pl-2 text-[#EDD18B]">시즌 한정 포함</td>
-                  </tr>
-                  <tr>
-                    <td className="py-2 pr-2 text-[#C9C1B0]">미연결 미차감</td>
-                    <td className="py-2 px-2">보장</td>
-                    {SHOW_SUBSCRIPTIONS && <td className="py-2 px-2">보장</td>}
-                    <td className="py-2 pl-2">보장</td>
+                    <td className="py-2 pr-2 text-[#C9C1B0]">연결 실패 시 차감</td>
+                    {compareProducts.map((p) => (
+                      <td key={p.id} className="py-2 px-2">없음</td>
+                    ))}
                   </tr>
                 </tbody>
               </table>

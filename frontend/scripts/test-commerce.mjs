@@ -31,6 +31,9 @@ async function api(path, opts = {}) {
 }
 
 // 비운영 전용 테스트 로그인으로 기존 사용자를 회원 계정과 연결 (결제 API는 회원만 허용)
+// 서버의 WELCOME_TRIAL_SECONDS와 같은 값 (기본 0 = 무료 체험 없음)
+const TRIAL = Number(process.env.TEST_WELCOME_TRIAL_SECONDS || 0);
+
 async function loginAsMember(userId, authUserId = `auth_${userId}`) {
   await api("/api/commerce/me", { userId });
   const r = await api("/api/auth/test-login", {
@@ -62,16 +65,27 @@ async function run() {
 
   // 1. 상품 조회
   let products = [];
-  await check("1. 서버 상품 목록 조회 (일회성 3종 / 구독 2종 / 시즌패스)", async () => {
+  await check("1. 서버 상품 목록 조회 (출시 가격 일회성 3종 / 구독 2종 / 시즌 패스 판매 중지)", async () => {
     const r = await api("/api/commerce/products");
     assert.equal(r.status, 200);
     products = r.json.products;
-    assert.ok(products.length >= 6);
-    assert.ok(products.some((p) => p.productType === "one_time_time"));
-    assert.ok(products.some((p) => p.productType === "one_time_count"));
-    assert.ok(products.some((p) => p.productType === "one_time_split"));
+    assert.ok(products.length >= 5); // 일회성 3종 + 구독 2종 (구독은 화면에서만 숨김)
+    // 005 출시 가격표: 5분 5,900 · 10분 9,900 · 30분 23,900원, 3회권·15분권은 판매 중지
+    const lineup = { prod_time_5m: [5900, 300], prod_time_10m: [9900, 600], prod_time_30m: [23900, 1800] };
+    for (const [id, [price, seconds]] of Object.entries(lineup)) {
+      const p = products.find((x) => x.id === id);
+      assert.ok(p, `${id} 판매 중`);
+      assert.equal(p.priceAmount, price);
+      assert.equal(p.grantSeconds, seconds);
+      assert.equal(p.productType, "one_time_time");
+    }
+    assert.ok(!products.some((p) => p.id === "prod_count_3" || p.id === "prod_split_15m"));
     assert.ok(products.some((p) => p.productType === "subscription"));
-    assert.ok(products.some((p) => p.productType === "season_pass"));
+    // 시즌 패스는 판매 중지, 그 혜택(프리미엄)은 10분·30분권 특전으로 이동
+    assert.ok(!products.some((p) => p.productType === "season_pass"));
+    assert.equal(products.find((p) => p.id === "prod_time_5m").premiumContent, false);
+    assert.equal(products.find((p) => p.id === "prod_time_10m").premiumContent, true);
+    assert.equal(products.find((p) => p.id === "prod_time_30m").premiumContent, true);
   });
 
   // 1-b. 회원 로그인 · 계정 연결 · 비회원 결제 차단
@@ -92,8 +106,29 @@ async function run() {
     assert.equal(blocked.status, 401);
     assert.equal(blocked.json.code, "LOGIN_REQUIRED");
 
-    // 첫 로그인: 현재 비로그인 사용자를 그대로 회원으로 연결 (체험 잔액 유지)
+    // 비로그인 사용자는 체험 시간이 없고, 통화를 시도하면 로그인 안내(LOGIN_REQUIRED_FOR_CALL)를 받음
     const balBefore = (await api("/api/commerce/me", { userId: anonA })).json.balance.availableSeconds;
+    assert.equal(balBefore, 0);
+    const guestCall = await api("/api/connection-details", {
+      method: "POST",
+      userId: anonA,
+      body: { childName: "체험", childAge: "6", childProfileId: "default" },
+    });
+    assert.equal(guestCall.status, 402);
+    assert.equal(guestCall.json.code, "LOGIN_REQUIRED_FOR_CALL");
+
+    // 로그인 상태·상품 목록 조회만으로는 사용자가 생기지 않음 (로그인하면 기존 행 연결이 아니라 새로 생성)
+    const ghost = `usr_ghost_${stamp}`;
+    assert.equal((await api("/api/auth/session", { userId: ghost })).status, 200);
+    assert.equal((await api("/api/commerce/products", { userId: ghost })).status, 200);
+    const ghostLogin = await api("/api/auth/test-login", {
+      method: "POST",
+      userId: ghost,
+      body: { authUserId: `auth_ghost_${stamp}` },
+    });
+    assert.equal(ghostLogin.json.outcome, "created");
+
+    // 첫 로그인: 현재 비로그인 사용자를 그대로 회원으로 연결하고 체험 시간(설정 시)을 계정당 한 번 지급
     const first = await loginAsMember(anonA, `auth_shared_${stamp}`);
     assert.equal(first.outcome, "linked_current");
     assert.equal(first.userId, anonA);
@@ -102,7 +137,7 @@ async function run() {
     assert.equal(after.json.email, `${anonA}@example.test`.toLowerCase());
     assert.equal(
       (await api("/api/commerce/me", { userId: anonA })).json.balance.availableSeconds,
-      balBefore
+      TRIAL
     );
 
     // 다른 기기에서 같은 계정으로 로그인: 기존 회원으로 전환
@@ -114,6 +149,11 @@ async function run() {
     });
     assert.equal(second.json.outcome, "existing");
     assert.equal(second.json.userId, anonA);
+    // 같은 계정으로 다시 로그인해도 체험 시간은 다시 주지 않음
+    assert.equal(
+      (await api("/api/commerce/me", { userId: anonA })).json.balance.availableSeconds,
+      TRIAL
+    );
 
     // 이미 회원인 상태에서 다른 계정으로 로그인: 새 회원 생성
     const third = await api("/api/auth/test-login", {
@@ -123,6 +163,10 @@ async function run() {
     });
     assert.equal(third.json.outcome, "created");
     assert.notEqual(third.json.userId, anonA);
+    assert.equal(
+      (await api("/api/commerce/me", { userId: third.json.userId })).json.balance.availableSeconds,
+      TRIAL
+    );
 
     // 이후 회귀 테스트에서 결제 API를 쓰는 사용자들을 회원으로 연결
     await loginAsMember(TEST_USER);
@@ -187,7 +231,8 @@ async function run() {
   let paidOrderId = "";
   let balanceAfterTopup = 0;
   await check("3. 결제 성공 · 금액 변조 차단 · 동시 중복 주문/결제/웹훅 멱등성", async () => {
-    // 3-a. 동시 첫 접속 요청(멀티 인스턴스 시뮬레이션)에서도 웰컴 체험 1회만 지급
+    // 3-a. 동시 첫 접속 요청(멀티 인스턴스 시뮬레이션)에서도 사용자는 하나만 생기고 체험 시간은 없음.
+    //      이어서 같은 계정으로 동시에 로그인해도 체험 시간은 한 번만 지급
     const coldUser = `usr_cold_${Date.now()}`;
     const coldReqs = await Promise.all([
       api("/api/commerce/me", { userId: coldUser }),
@@ -195,7 +240,20 @@ async function run() {
       api("/api/commerce/me", { userId: coldUser }),
     ]);
     for (const r of coldReqs) assert.equal(r.status, 200);
-    assert.equal(coldReqs[0].json.balance.availableSeconds, 180);
+    assert.equal(coldReqs[0].json.balance.availableSeconds, 0);
+    await Promise.all(
+      [1, 2, 3].map(() =>
+        api("/api/auth/test-login", {
+          method: "POST",
+          userId: coldUser,
+          body: { authUserId: `auth_${coldUser}` },
+        })
+      )
+    );
+    assert.equal(
+      (await api("/api/commerce/me", { userId: coldUser })).json.balance.availableSeconds,
+      TRIAL
+    );
 
     const before = (await api("/api/commerce/me")).json.balance.availableSeconds;
 
@@ -390,6 +448,46 @@ async function run() {
     assert.equal((await api("/api/commerce/me", { userId: syncUser })).json.balance.availableSeconds, paidBal - 300);
   });
 
+  // 6-c. 10분 이상 이용권의 프리미엄 특전: 구매하면 열리고, 환불하면 통화 시간과 함께 회수
+  await check("6-c. 10분권 프리미엄 특전 지급 · 5분권 미지급 · 환불 시 특전 회수", async () => {
+    const u = `usr_prem_${Date.now()}`;
+    await loginAsMember(u);
+    const buy = async (productId) => {
+      const ord = await api("/api/payments/orders", {
+        method: "POST",
+        userId: u,
+        body: { productId, provider: "mock", guardianVerified: true },
+      });
+      assert.equal(ord.status, 201);
+      const paid = await api("/api/payments/confirm", {
+        method: "POST",
+        userId: u,
+        body: { orderId: ord.json.order.id, mockOutcome: "success" },
+      });
+      assert.equal(paid.status, 200);
+      return ord.json.order.id;
+    };
+    await buy("prod_time_5m");
+    let me = (await api("/api/commerce/me", { userId: u })).json.balance;
+    assert.equal(me.hasPremiumContent, false);
+
+    const orderId = await buy("prod_time_10m");
+    me = (await api("/api/commerce/me", { userId: u })).json.balance;
+    assert.equal(me.hasPremiumContent, true);
+    assert.equal(me.availableSeconds, TRIAL + 300 + 600);
+
+    const ref = await api("/api/payments/refund", {
+      method: "POST",
+      userId: u,
+      body: { orderId, reason: "특전 회수 테스트" },
+    });
+    assert.equal(ref.status, 200);
+    assert.equal(ref.json.refundAmount, 9900);
+    me = (await api("/api/commerce/me", { userId: u })).json.balance;
+    assert.equal(me.hasPremiumContent, false);
+    assert.equal(me.availableSeconds, TRIAL + 300);
+  });
+
   // 7. 정기 구독은 빌링 계약 전까지 서버에서 주문 자체를 막는다 (lib/features.ts SHOW_SUBSCRIPTIONS=false)
   //    구독 라이프사이클 테스트는 스위치를 다시 켤 때 git 기록(이 커밋 이전)에서 되살린다.
   await check("7. 정기 구독 상품 주문 서버 차단 (빌링 계약 전)", async () => {
@@ -407,18 +505,19 @@ async function run() {
   await check("7-b. 1인 1일 결제 합계 5만원 미만 한도", async () => {
     const limitUser = `usr_limit_${Date.now()}`;
     await loginAsMember(limitUser);
-    for (let i = 0; i < 3; i += 1) {
+    // 30분권(23,900원) 2건 = 47,800원까지 허용, 3건째는 5만원을 넘어 거절
+    for (let i = 0; i < 2; i += 1) {
       const ord = await api("/api/payments/orders", {
         method: "POST",
         userId: limitUser,
-        body: { productId: "prod_season_xmas", provider: "mock", guardianVerified: true },
+        body: { productId: "prod_time_30m", provider: "mock", guardianVerified: true },
       });
       assert.equal(ord.status, 201);
     }
     const fourth = await api("/api/payments/orders", {
       method: "POST",
       userId: limitUser,
-      body: { productId: "prod_season_xmas", provider: "mock", guardianVerified: true },
+      body: { productId: "prod_time_30m", provider: "mock", guardianVerified: true },
     });
     assert.equal(fourth.status, 400);
     assert.equal(fourth.json.code, "PRODUCT_DAILY_LIMIT_EXCEEDED");
@@ -427,9 +526,22 @@ async function run() {
   // 8. 영상통화: 미차감 · 동시 통화 차단 · 동시 충전/차감 정합성 · 소진(402) · 타인 세션 차단
   await check("8. 영상통화 미차감 · 동시통화 방지 · 동시 충전/차감 정합성 · 소진(402)", async () => {
     const callUser = `usr_call_${Date.now()}`;
+    await loginAsMember(callUser);
+    // 무료 체험이 없으므로 통화 전에 5분 이용권을 먼저 산다 (체험을 켠 설정에서도 같은 흐름)
+    const firstOrd = await api("/api/payments/orders", {
+      method: "POST",
+      userId: callUser,
+      body: { productId: "prod_time_5m", provider: "mock", guardianVerified: true },
+    });
+    const firstPaid = await api("/api/payments/confirm", {
+      method: "POST",
+      userId: callUser,
+      body: { orderId: firstOrd.json.order.id, mockOutcome: "success" },
+    });
+    assert.equal(firstPaid.status, 200);
+    // 첫 로그인 체험 시간(설정 시)과 첫 구매가 반영된 뒤의 잔액을 기준으로 삼음
     const initBal = (await api("/api/commerce/me", { userId: callUser })).json.balance
       .availableSeconds;
-    await loginAsMember(callUser);
 
     // 8-a. 연결 실패 -> 0초 차감
     const connFail = await api("/api/connection-details", {

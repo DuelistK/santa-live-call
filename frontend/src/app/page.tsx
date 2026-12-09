@@ -465,7 +465,7 @@ export default function HomePage() {
     } else if (target === "store") {
       router.push("/store");
     } else if (target === "subscription") {
-      router.push(SHOW_SUBSCRIPTIONS ? "/store?tab=subscription" : "/store?tab=season_pass");
+      router.push(SHOW_SUBSCRIPTIONS ? "/store?tab=subscription" : "/store");
     } else if (target === "account") {
       router.push("/store/account");
     }
@@ -712,15 +712,15 @@ export default function HomePage() {
                   ? "북극 패밀리 프리미엄 이용 중"
                   : SHOW_SUBSCRIPTIONS
                   ? "보호자 전용 · 북극 패밀리 멤버십"
-                  : "보호자 전용 · 크리스마스 시즌 패스"}
+                  : "보호자 전용 · 크리스마스 이브 특전"}
               </span>
             </div>
             <p className="text-xs text-[#F7F2E7]/90 font-medium mt-1 leading-snug">
               {balance?.hasPremiumContent
                 ? "프리미엄 편지 테마와 시즌 혜택이 활성화되어 있어요"
                 : SHOW_SUBSCRIPTIONS
-                ? "정기 구독 · 크리스마스 시즌 패스 혜택 보기"
-                : "크리스마스 시즌 패스 혜택 보기"}
+                ? "정기 구독 · 이브 특전 이용권 보기"
+                : "10분 이상 이용권에 오로라 편지지 · 이브 산타 추적 특전"}
             </p>
           </div>
           <button
@@ -929,7 +929,7 @@ export default function HomePage() {
                 <span className="flex items-center gap-2.5 text-xs font-semibold text-[#EDD18B]">
                   <CreditCard className="w-4 h-4 text-[#DFBC68]" />
                   <span>
-                    {SHOW_SUBSCRIPTIONS ? "이용권 충전 · 정기 구독 · 시즌 패스 구매" : "이용권 충전 · 시즌 패스 구매"}
+                    {SHOW_SUBSCRIPTIONS ? "이용권 충전 · 정기 구독" : "이용권 충전"}
                   </span>
                 </span>
                 <ChevronRight className="w-4 h-4 text-[#DFBC68]" />

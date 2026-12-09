@@ -111,8 +111,8 @@ export default function LettersPage() {
                     if (locked) {
                       setFeedback(
                         SHOW_SUBSCRIPTIONS
-                          ? "황금/오로라 편지지는 보호자 구독 또는 시즌 패스 이용 시 열려요."
-                          : "황금/오로라 편지지는 시즌 패스 이용 시 열려요."
+                          ? "황금/오로라 편지지는 보호자 구독 또는 10분 이상 이용권 구매 시 열려요."
+                          : "황금/오로라 편지지는 10분 이상 이용권 구매 시 열려요."
                       );
                       return;
                     }
