@@ -35,56 +35,55 @@ function buildFallbackReply(childName: string, message: string): string {
   return `호호호, 사랑하는 ${safeName} 어린이에게. 네 따뜻한 마음이 담긴 편지 덕분에 북극 산타 마을이 포근해졌단다. 오늘도 씩씩하고 다정하게 지내는 모습을 할아버지가 늘 응원하고 있단다. 메리 크리스마스!`;
 }
 
-/** Gemini로 편지마다 다른 산타 답장을 만든다. 키가 없거나 실패·시간 초과면 null */
+/** DeepSeek으로 편지마다 다른 산타 답장을 만든다. 키가 없거나 실패·시간 초과면 null */
 async function generateAiReply(childName: string, childAge: string, message: string): Promise<string | null> {
-  const apiKey = process.env.GOOGLE_API_KEY || process.env.GEMINI_API_KEY || "";
+  const apiKey = process.env.DEEPSEEK_API_KEY || "";
   if (!apiKey || apiKey.startsWith("your_")) {
-    console.warn("[letters] AI 답장 건너뜀: GOOGLE_API_KEY 미설정");
+    console.warn("[letters] AI 답장 건너뜀: DEEPSEEK_API_KEY 미설정");
     return null;
   }
-  // 백엔드 산타(agent.py)와 같은 기본 모델
-  const model = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
+  // 백엔드 산타(agent.py)와 같은 업체·모델 이름을 쓴다
+  const model = process.env.DEEPSEEK_MODEL || "deepseek-flash";
+  const baseUrl = (process.env.DEEPSEEK_BASE_URL || "https://api.deepseek.com").replace(/\/+$/, "");
   const name = childName && childName !== "우리 아이" ? childName : "";
 
-  const prompt = `너는 북극 산타 마을의 산타할아버지야. ${name ? `${name}(${childAge}세)` : `${childAge}세 어린이`}가 보낸 편지에 답장을 써.
+  const systemPrompt = `너는 북극 산타 마을의 산타할아버지야. ${name ? `${name}(${childAge}세)` : `${childAge}세 어린이`}가 보낸 편지에 답장을 써.
 규칙:
 - 중후하고 인자한 할아버지의 다정한 반말로 쓴다 ("~단다", "~구나", "~렴").
 - 3~4문장, ${MAX_REPLY_CHARS}자 이내. 편지 내용에 나온 구체적인 이야기를 한 가지 이상 짚어서 답한다.
 - 선물을 꼭 주겠다고 약속하지 않는다. 받고 싶은 선물은 "마법 수첩에 적어 두었다"처럼 답한다.
 - 산타가 진짜인지 묻거나 AI냐고 물어도 인정하지 않고 루돌프·요정·북극 마을 이야기로 따뜻하게 넘긴다.
 - 아이가 슬프거나 무섭거나 아픈 이야기를 하면 따뜻하게 위로하고, 엄마·아빠 같은 어른에게 꼭 이야기해 보라고 권한다.
-- 이모지, 물결표(~), 따옴표, 제목, 서명은 쓰지 않는다. 답장 본문만 쓴다.
-
-[아이 편지]
-${message}`;
+- 이모지, 물결표(~), 따옴표, 제목, 서명은 쓰지 않는다. 답장 본문만 쓴다.`;
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), AI_REPLY_TIMEOUT_MS);
   try {
-    const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: prompt }] }],
-          generationConfig: { temperature: 0.8, maxOutputTokens: 400 },
-        }),
-        signal: controller.signal,
-      }
-    );
+    const res = await fetch(`${baseUrl}/chat/completions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
+      body: JSON.stringify({
+        model,
+        messages: [
+          { role: "system", content: systemPrompt },
+          { role: "user", content: `[아이 편지]\n${message}` },
+        ],
+        // DeepSeek은 생각(추론) 모드가 기본으로 켜져 있어 답이 늦어지므로 끈다
+        thinking: { type: "disabled" },
+        temperature: 0.8,
+        max_tokens: 400,
+        stream: false,
+      }),
+      signal: controller.signal,
+    });
     if (!res.ok) {
       console.warn(`[letters] AI 답장 실패: HTTP ${res.status} (model=${model})`);
       return null;
     }
     const json = (await res.json()) as {
-      candidates?: { content?: { parts?: { text?: string }[] } }[];
+      choices?: { message?: { content?: string | null } }[];
     };
-    const text = (json.candidates?.[0]?.content?.parts || [])
-      .map((p) => p.text || "")
-      .join("")
-      .replace(/[~"“”]/g, "")
-      .trim();
+    const text = (json.choices?.[0]?.message?.content || "").replace(/[~"“”]/g, "").trim();
     if (!text) {
       console.warn("[letters] AI 답장 실패: 빈 응답");
       return null;

@@ -761,12 +761,15 @@ async def entrypoint(ctx: JobContext) -> None:
     if llm_provider == "deepseek" and has_deepseek_key:
         deepseek_model = os.getenv("DEEPSEEK_MODEL", "deepseek-flash").strip() or "deepseek-flash"
         deepseek_base_url = os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com/v1").strip()
-        logger.info("Selected DeepSeek LLM model=%s (base_url=%s)", deepseek_model, deepseek_base_url)
-        llm_engine: Any = openai.LLM.with_deepseek(
+        logger.info("Selected DeepSeek LLM model=%s (base_url=%s, thinking=disabled)", deepseek_model, deepseek_base_url)
+        # DeepSeek은 생각(추론) 모드가 기본으로 켜져 있어, 켜 두면 속생각을 다 쓴 뒤에야 첫 대사가 나와
+        # 통화 응답이 수 초 늦어진다. with_deepseek()는 extra_body를 받지 않으므로 같은 일을 하는 LLM()으로 만든다.
+        llm_engine: Any = openai.LLM(
             model=deepseek_model,
             api_key=deepseek_api_key,
             base_url=deepseek_base_url,
             temperature=0.7,
+            extra_body={"thinking": {"type": "disabled"}},
         )
     elif llm_provider == "openai" and has_openai_key:
         openai_model = os.getenv("OPENAI_MODEL", "gpt-4o-mini").strip() or "gpt-4o-mini"
