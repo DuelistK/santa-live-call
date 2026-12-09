@@ -51,6 +51,7 @@ type PaymentProviderWithOrderLookup = PaymentProvider & {
   >;
 };
 import { SHOW_SUBSCRIPTIONS } from "@/lib/features";
+import { kstDay } from "@/lib/funnel";
 
 // =========================================================================
 // PostgreSQL Row -> 도메인 객체 매퍼 (TIMESTAMPTZ Date/String & JSONB 양방향 호환)
@@ -2463,6 +2464,77 @@ export async function adminSaveProduct(params: {
   });
 }
 
+/**
+ * 가입·결제 흐름 단계별 수 (오늘·어제·최근 7일·최근 14일, KST).
+ * 화면 단계는 funnel_daily(브라우저당 하루 1회), 나머지는 실제 데이터에서 하루 단위 사용자 수로 센다.
+ */
+export async function getFunnelSummary(dataFilter: "all" | "live" | "test" = "all") {
+  const db = await getDb();
+  const DAYS = 14;
+  const today = kstDay();
+  const startDay = kstDay(new Date(Date.now() - (DAYS - 1) * 86_400_000));
+  const sinceIso = new Date(`${startDay}T00:00:00+09:00`).toISOString();
+  const testAnd =
+    dataFilter === "live" ? "AND is_test = FALSE" : dataFilter === "test" ? "AND is_test = TRUE" : "";
+  const kst = (col: string) => `to_char((${col} AT TIME ZONE 'UTC') + INTERVAL '9 hours', 'YYYY-MM-DD')`;
+  type Row = { day: string; n: number | string };
+  const perDay = (table: string, col: string, distinctUsers: boolean, extra = "") =>
+    db.query<Row>(
+      `SELECT ${kst(col)} AS day, ${distinctUsers ? "COUNT(DISTINCT user_id)" : "COUNT(*)"} AS n
+       FROM ${table} WHERE ${col} >= $1 ${extra} GROUP BY 1`,
+      [sinceIso]
+    );
+
+  const [clientRows, signups, orders, paid, calls, letters] = await Promise.all([
+    db.query<Row & { step: string }>(
+      "SELECT to_char(day, 'YYYY-MM-DD') AS day, step, count AS n FROM funnel_daily WHERE day >= $1",
+      [startDay]
+    ),
+    perDay("users", "linked_at", false),
+    perDay("orders", "created_at", true, testAnd),
+    perDay("payments", "approved_at", true, testAnd),
+    perDay("call_sessions", "conversation_started_at", true, testAnd),
+    perDay("santa_letters", "created_at", true),
+  ]);
+
+  const byStep: Record<string, Row[]> = {
+    signup: signups,
+    order: orders,
+    paid,
+    call_started: calls,
+    letter: letters,
+  };
+  for (const r of clientRows) (byStep[r.step] ||= []).push(r);
+
+  const yesterday = kstDay(new Date(Date.now() - 86_400_000));
+  const day7 = kstDay(new Date(Date.now() - 6 * 86_400_000));
+  const STEPS: Array<{ key: string; label: string }> = [
+    { key: "visit", label: "방문" },
+    { key: "login_view", label: "로그인 화면" },
+    { key: "signup", label: "회원 가입" },
+    { key: "store_view", label: "상점" },
+    { key: "checkout_view", label: "결제 화면" },
+    { key: "order", label: "주문 생성" },
+    { key: "paid", label: "결제 완료" },
+    { key: "call_view", label: "통화 화면" },
+    { key: "call_started", label: "통화 시작" },
+    { key: "letter", label: "편지 쓰기" },
+  ];
+  return STEPS.map(({ key, label }) => {
+    const rows = byStep[key] || [];
+    const sum = (from: string, to = today) =>
+      rows.filter((r) => r.day >= from && r.day <= to).reduce((acc, r) => acc + Number(r.n || 0), 0);
+    return {
+      key,
+      label,
+      today: sum(today),
+      yesterday: sum(yesterday, yesterday),
+      last7: sum(day7),
+      last14: sum(startDay),
+    };
+  });
+}
+
 export async function getAdminOverview(dataFilter: "all" | "live" | "test" = "all") {
   const db = await getDb();
   const isTestWhere =
@@ -2536,10 +2608,12 @@ export async function getAdminOverview(dataFilter: "all" | "live" | "test" = "al
   const totalCallSeconds = callSessions.reduce((acc, c) => acc + c.billedSeconds, 0);
   const totalApiCostKrw = callSessions.reduce((acc, c) => acc + c.estimatedApiCostKrw, 0);
   const liveCalls = { active: await countLiveCalls(db), max: getMaxConcurrentCalls() };
+  const funnel = await getFunnelSummary(dataFilter);
 
   return {
     filter: dataFilter,
     liveCalls,
+    funnel,
     mockPaymentAllowed: isMockPaymentAllowed(),
     metrics: {
       totalUsers: users.length,
