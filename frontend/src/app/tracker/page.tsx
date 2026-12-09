@@ -148,7 +148,7 @@ export default function TrackerPage() {
                 <span>{SLEIGH_STOPS[activeStageIndex].name}</span>
               </span>
               <span className="font-mono text-[#F7F2E7] tabular-nums">
-                D-{days} {String(hours).padStart(2, "0")}:{String(mins).padStart(2, "0")}:{String(secs).padStart(2, "0")}
+                {days}일 {String(hours).padStart(2, "0")}:{String(mins).padStart(2, "0")}:{String(secs).padStart(2, "0")}
               </span>
             </div>
           </div>
