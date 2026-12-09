@@ -28,12 +28,6 @@ function parseChildAgeNum(raw: string): number {
   return Math.min(MAX_CHILD_AGE, Math.max(MIN_CHILD_AGE, parsed));
 }
 
-function getAgeToneLabel(raw: string): string {
-  const n = parseChildAgeNum(raw);
-  if (n <= 4) return "영유아 맞춤 · 쉽고 다정한 말투";
-  if (n <= 7) return "유치원 맞춤 · 따뜻한 동화 눈높이";
-  return "초등 맞춤 · 존중하는 산타 말투";
-}
 
 const QUICK_PRAISES = [
   {
@@ -102,7 +96,7 @@ const STORY_CHAPTERS = [
   {
     id: "living-santa",
     headlineTop: "아이의 평생에 남을",
-    headlineAccent: "마법 같은 1분이 시작됩니다",
+    headlineAccent: "마법 같은 시간이 시작됩니다",
     description:
       "산타할아버지가 아이의 이름을 직접 부르며 다정하게 말을 걸어줄 거예요. 먼저 부모님만 몰래 준비해 볼까요?",
     ctaLabel: "비밀 수첩 적고 시작하기",
@@ -629,7 +623,7 @@ export function SantaStoryIntro({
                 먼저 메인 화면 둘러보기
               </button>
             ) : (
-              <div className="flex items-center justify-center gap-3 text-[11px] text-[#C9C1B0]/65 pt-0.5">
+              <div className="flex items-center justify-center gap-3 min-h-5 text-[11px] text-[#C9C1B0]/65 pt-0.5">
                 {chapterIdx > 0 && (
                   <button
                     type="button"
@@ -639,7 +633,6 @@ export function SantaStoryIntro({
                     이전 장면
                   </button>
                 )}
-                <span>화면을 밀어 다음 장면을 볼 수 있어요</span>
               </div>
             )}
           </div>
@@ -673,9 +666,6 @@ export function SantaStoryIntro({
                     <span className="text-[#EDD18B]">우리 아이 이름</span>을
                     알려주세요
                   </h2>
-                  <p className="text-xs text-[#C9C1B0] mt-1.5">
-                    통화가 연결되면 산타가 아이 이름을 다정하게 먼저 불러줍니다.
-                  </p>
                 </div>
 
                 <div className="space-y-3.5">
@@ -691,12 +681,9 @@ export function SantaStoryIntro({
                   />
 
                   <div className="space-y-1.5">
-                    <div className="flex items-center justify-between px-0.5">
+                    <div className="px-0.5">
                       <span className="text-xs font-medium text-[#C9C1B0]">
                         아이 나이 (0~15세)
-                      </span>
-                      <span className="text-[11px] font-medium text-[#DFBC68]">
-                        {getAgeToneLabel(draft.childAge)}
                       </span>
                     </div>
                     <div className="flex items-center gap-2">
@@ -968,8 +955,7 @@ export function SantaStoryIntro({
               수첩이 도착했어요
             </h2>
             <p className="text-[13px] text-[#C9C1B0] leading-[1.65] max-w-[295px] mx-auto">
-              이제 아이에게 스마트폰을 건네주시거나, 메인 화면에서 원하는
-              순간에 통화를 시작해 보세요.
+              이제 아이에게 스마트폰을 건네주세요.
             </p>
           </div>
 
