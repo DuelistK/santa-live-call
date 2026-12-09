@@ -49,6 +49,31 @@
    - 승인된 리디렉션 URI: `https://<project-ref>.supabase.co/auth/v1/callback`
 3. 발급된 클라이언트 ID·보안 비밀을 **Supabase → Authentication → Sign In / Providers → Google**에 넣고 켭니다.
 
+### 3-1. 브랜드 인증 (구글 로그인 화면에 앱 이름·로고 표시)
+
+브랜드 인증 전에는 구글 계정 선택 화면에 앱 이름 대신 `<project-ref>.supabase.co`가 보입니다. 구글은 외부 사용자용으로 게시된 앱의 이름·로고를 브랜드 인증을 마친 뒤에만 보여 줍니다. 기본 범위(`openid`, `email`, `profile`)만 쓰므로 무거운 앱 심사는 필요 없고, 가벼운 브랜드 인증만 받으면 됩니다.
+
+준비물 (사이트 쪽은 반영 완료)
+- 홈페이지 `https://santaring.app/`: 로그인 없이 열리고, 하단에 앱 이름 "산타링(SantaRing)"과 서비스 소개, 개인정보처리방침 링크가 있습니다.
+- 개인정보처리방침 `https://santaring.app/legal?tab=privacy`: 홈페이지와 같은 도메인이고, 구글·카카오 로그인으로 받는 정보의 사용 범위를 적어 두었습니다.
+- 서비스 약관 `https://santaring.app/legal?tab=terms`
+- 로고 `frontend/public/images/santaring-logo-120.png` (120×120 PNG, 1MB 이하, 정사각형)
+
+순서
+1. **Google Search Console**에서 `santaring.app` 도메인 소유를 확인합니다 (DNS TXT 레코드). Google Cloud 프로젝트의 소유자·편집자 계정으로 확인해야 합니다.
+2. Google Cloud Console → **Google 인증 플랫폼 → 브랜딩**에 입력합니다.
+   - 앱 이름: `산타링(SantaRing)` (홈페이지에 보이는 이름과 같게. "Google"이 들어간 이름은 안 됩니다)
+   - 사용자 지원 이메일, 개발자 연락처 이메일
+   - 앱 로고: 위 PNG
+   - 앱 홈페이지·개인정보처리방침·서비스 약관: 위 주소 그대로 (홈페이지의 개인정보처리방침 링크와 같은 주소여야 합니다)
+   - 승인된 도메인: `santaring.app` (먼저 추가한 뒤 주소들을 넣습니다. `supabase.co`는 우리가 소유 확인을 할 수 없으니 넣지 않습니다)
+3. **대상(Audience)**에서 게시 상태를 **프로덕션(In production)**으로 바꿉니다. 테스트 상태에서는 등록한 테스트 사용자만 로그인됩니다.
+4. 브랜딩 화면에서 인증을 신청합니다. 자동 검사는 보통 몇 분, 수동 검토로 넘어가면 영업일 2~3일 걸립니다. 검사 중에는 브랜딩을 고칠 수 없습니다.
+5. 통과하면 **7일 안에 "브랜딩 게시(Publish branding)"**를 눌러야 실제 로그인 화면에 반영됩니다.
+6. 실제 로그인 화면을 다시 확인합니다. 브랜드 인증 뒤에도 `supabase.co` 주소가 남으면 Supabase 커스텀 도메인(유료, Pro 플랜 + 월 $10)이나 구글 로그인 버튼 직접 연동(`signInWithIdToken`)을 검토합니다.
+
+로고를 바꾸면 인증을 다시 받아야 합니다.
+
 ## 4. 카카오 로그인
 
 1. Kakao Developers에서 애플리케이션을 추가합니다.
