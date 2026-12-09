@@ -14,7 +14,6 @@ import {
   Receipt,
   X,
   Info,
-  FileText,
 } from "lucide-react";
 import { NorthPoleBackdrop } from "@/components/NorthPoleBackdrop";
 import { BusinessFooter } from "@/components/BusinessFooter";
@@ -206,7 +205,7 @@ function StoreContent() {
             산타와 더 오래 이야기해요
           </h1>
           <p className="text-xs text-[#C9C1B0] leading-relaxed">
-            모든 상품 가격과 혜택은 서버 설정 기준으로 적용되며, 연결 실패나 대화 시작 전 종료 시에는 시간이 차감되지 않아요.
+            연결 실패나 대화 시작 전 종료는 시간이 차감되지 않아요.
           </p>
 
           {balance && (
@@ -429,20 +428,6 @@ function StoreContent() {
             </span>
           </button>
 
-          <div className="flex items-center justify-center gap-3 text-[11px] text-[#C9C1B0]/80 pt-1">
-            <Link href="/legal?tab=terms" className="hover:text-[#EDD18B] inline-flex items-center gap-1">
-              <FileText className="w-3 h-3" />
-              <span>이용약관</span>
-            </Link>
-            <span>·</span>
-            <Link href="/legal?tab=privacy" className="hover:text-[#EDD18B]">
-              개인정보처리방침
-            </Link>
-            <span>·</span>
-            <Link href="/legal?tab=refund" className="hover:text-[#EDD18B]">
-              {SHOW_SUBSCRIPTIONS ? "환불 및 해지 정책" : "환불 정책"}
-            </Link>
-          </div>
         </div>
         <BusinessFooter />
       </div>

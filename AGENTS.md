@@ -66,7 +66,8 @@ santa/
     │       ├── 003_seed_default_products.sql     # 기본 상품 6종 시드
     │       ├── 004_user_auth_identity.sql        # users.auth_user_id(Supabase Auth 계정 연결) + 유니크 인덱스
     │       ├── 005_launch_price_lineup.sql       # 크리스마스 출시 가격표: 일회성 5분 5,900 · 10분 9,900 · 30분 23,900원 (10분·30분은 프리미엄 특전, 3회권·15분권·시즌 패스 판매 중지)
-    │       └── 006_upsell_30m_validity.sql       # 30분권 판매 유도: 10분권 유효기간 90일(30분권 180일), 30분권 '매일 산타와 통화' 문구
+    │       ├── 006_upsell_30m_validity.sql       # 30분권 판매 유도: 10분권 유효기간 90일(30분권 180일), 30분권 '매일 산타와 통화' 문구
+    │       └── 007_trim_10m_features.sql         # 10분권 혜택 문구에서 상점 상단과 겹치는 '연결 실패 시 차감 없음' 제거
     ├── scripts/                        # `node`로 직접 실행 (package.json scripts에 미등록)
     │   ├── migrate-postgres.mjs              # 마이그레이션 적용 (DIRECT_URL, IPv4 환경은 Session Pooler 폴백)
     │   ├── migrate-sqlite-to-postgres.mjs    # 기존 SQLite 데이터 → PostgreSQL 이전 + 체크섬 검증

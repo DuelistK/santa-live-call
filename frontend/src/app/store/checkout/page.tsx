@@ -447,16 +447,14 @@ function CheckoutContent() {
                 </div>
               </div>
 
-              <ul className="text-[11px] leading-relaxed text-[#C9C1B0] space-y-1 list-disc pl-4">
-                <li>홈에서 영상통화를 시작하면 산타와 실제로 대화한 시간만 초 단위로 차감돼요.</li>
-                <li>연결에 실패하거나 대화가 시작되기 전에 끝나면 시간이 차감되지 않아요.</li>
-                <li>남은 시간은 같은 계정으로 로그인하면 다른 기기에서도 그대로 쓸 수 있어요.</li>
-              </ul>
+              <p className="text-[11px] leading-relaxed text-[#C9C1B0]">
+                산타와 실제로 대화한 시간만 초 단위로 차감돼요.
+              </p>
             </section>
 
             {/* 결제 수단(플랫폼 정책 기반 노출) */}
             <section className="rounded-[20px] bg-[#121C30]/95 border border-[#F6E8C6]/10 p-4 space-y-2.5">
-              <h2 className="text-xs font-semibold text-[#F7F2E7]">결제 모듈 선택</h2>
+              <h2 className="text-xs font-semibold text-[#F7F2E7]">결제 수단</h2>
               <div className="space-y-2">
                 {providers.map((p) => (
                   <button
@@ -583,10 +581,8 @@ function CheckoutContent() {
               <div className="rounded-2xl bg-amber-500/10 border border-amber-400/35 p-4 text-xs text-amber-200 flex items-start gap-2.5">
                 <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
                 <span>
-                  선택한 결제 모듈은 PG사/앱스토어 연동 완료 후 활성화됩니다.
-                  {mockAllowed
-                    ? " 개발·테스트 검증을 위해 '테스트 결제' 모듈을 선택해 주세요."
-                    : ""}
+                  이 결제 수단은 아직 준비 중이에요.
+                  {mockAllowed ? " 테스트 결제를 선택해 주세요." : ""}
                 </span>
               </div>
             ) : (
@@ -654,11 +650,8 @@ function CheckoutContent() {
             <Loader2 className="w-10 h-10 text-[#DFBC68] animate-spin" />
             <div className="space-y-1">
               <h2 className="font-story text-xl font-bold">
-                서버에서 결제를 안전하게 검증하고 있어요
+                결제를 확인하고 있어요
               </h2>
-              <p className="text-xs text-[#C9C1B0]">
-                결제 금액 일치 여부 및 중복 지급 방지 검증이 끝나면 이용권이 바로 충전됩니다.
-              </p>
             </div>
           </div>
         )}
@@ -746,7 +739,7 @@ function CheckoutContent() {
                 onClick={() => router.push("/store/account")}
                 className="w-full h-11 rounded-full bg-[#121C30] border border-white/10 text-xs font-semibold text-[#C9C1B0] cursor-pointer"
               >
-                결제 내역 동기화 / 복원 확인
+                구매 내역 확인하기
               </button>
             </div>
           </div>

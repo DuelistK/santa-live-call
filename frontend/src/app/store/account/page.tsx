@@ -87,11 +87,11 @@ export default function StoreAccountPage() {
   };
 
   const handleRestore = async () => {
-    setBusyMsg("구매 복원 및 잔액 동기화 중...");
+    setBusyMsg("구매 내역을 다시 불러오는 중...");
     try {
       const res = await fetch("/api/payments/restore", { method: "POST" });
       const data = await res.json();
-      showToast(data?.message || "동기화를 완료했습니다.");
+      showToast(data?.message || "구매 내역을 다시 불러왔어요.");
       await loadSummary();
     } finally {
       setBusyMsg(null);
@@ -192,11 +192,6 @@ export default function StoreAccountPage() {
           <h1 className="font-story text-2xl font-bold text-[#F7F2E7]">
             {SHOW_SUBSCRIPTIONS ? "보유 이용권 · 구독 관리" : "보유 이용권 · 구매 내역"}
           </h1>
-          <p className="text-xs text-[#C9C1B0]">
-            {SHOW_SUBSCRIPTIONS
-              ? "서버 원장 기준으로 남은 통화 시간, 구독 상태, 결제·환불 내역을 관리합니다."
-              : "서버 원장 기준으로 남은 통화 시간과 결제·환불 내역을 관리합니다."}
-          </p>
         </section>
 
         {authState && (
@@ -284,7 +279,7 @@ export default function StoreAccountPage() {
                 className="w-full h-10 rounded-xl bg-[#0A1120] hover:bg-[#17233B] border border-[#F6E8C6]/15 text-xs font-semibold text-[#EDD18B] flex items-center justify-center gap-1.5 cursor-pointer"
               >
                 <RefreshCw className="w-3.5 h-3.5" />
-                <span>구매 복원 및 결제 내역 동기화</span>
+                <span>구매 내역 다시 불러오기</span>
               </button>
             </section>
 
@@ -466,7 +461,7 @@ export default function StoreAccountPage() {
             {/* 4. 최근 충전·차감 원장 */}
             <section className="rounded-[22px] bg-[#121C30]/95 border border-[#F6E8C6]/10 p-4 space-y-2.5">
               <h2 className="text-xs font-bold text-[#F7F2E7]">
-                시간 충전 · 차감 내역 (원장)
+                통화 시간 사용 내역
               </h2>
               {summary.ledger.length === 0 ? (
                 <p className="text-xs text-[#C9C1B0]">기록이 없습니다.</p>
