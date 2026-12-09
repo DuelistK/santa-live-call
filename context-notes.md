@@ -188,5 +188,5 @@
 - DeepSeek은 생각(추론) 모드가 기본으로 켜져 있다. 끄지 않으면 같은 편지에 3.7초가 걸렸고 추론에 399토큰을 다 써서 답장 본문이 비었다. `thinking: {type: "disabled"}`로 끄면 약 1.4초, 추론 토큰 0.
 - 환경변수 이름은 백엔드와 같게(`DEEPSEEK_API_KEY`, `DEEPSEEK_MODEL` 기본 `deepseek-flash`, `DEEPSEEK_BASE_URL` 기본 `https://api.deepseek.com`).
 - 약관 처리위탁 표의 AI 모델 제공사 줄은 사용자 결정으로 지웠다: 아직 실제 판매 전이고 여러 모델을 겸해 쓸 가능성이 높아서. 출시 전 실제 쓰는 업체를 다시 적어야 한다(PRODUCTION_READINESS에 P1로 남김).
-- 백엔드 `agent.py`의 DeepSeek 호출도 생각 모드를 끄지 않고 있어, 통화 응답 지연의 원인일 수 있다(이번 변경에는 포함하지 않음).
+- 백엔드 `agent.py`의 통화용 DeepSeek 호출도 생각 모드를 껐다(사용자 승인). `openai.LLM.with_deepseek()`는 `extra_body`를 받지 않아 같은 일을 하는 `openai.LLM(..., extra_body={"thinking": {"type": "disabled"}})`로 바꿨다. 같은 플러그인으로 짧은 대사 2개를 재 보니 첫 글자까지 켬 2.2~2.4초 → 끔 0.5~0.8초.
 
