@@ -84,6 +84,12 @@ function savingsVsSmaller(p: Product, list: Product[]) {
   };
 }
 
+/** 이용권에 든 산타 편지 수와 프리미엄 편지지 */
+const LETTER_THEME_NAMES = ["", "황금 왁스실", "황금 왁스실·오로라 특급"];
+function formatLetterThemes(p: Product) {
+  return LETTER_THEME_NAMES[p.letterThemeRank] || "";
+}
+
 function formatGrantLabel(p: Product) {
   const mins = Math.floor(p.grantSeconds / 60);
   if (p.grantCallCount > 0) {
@@ -489,9 +495,19 @@ function StoreContent() {
                 </span>
               </div>
               <div className="flex justify-between">
-                <span className="text-[#C9C1B0]">프리미엄 콘텐츠</span>
+                <span className="text-[#C9C1B0]">산타 편지</span>
                 <span className="font-semibold text-[#F7F2E7]">
-                  {selectedProduct.premiumContent ? "포함 (황금 편지지·시즌 혜택)" : "기본 이용"}
+                  {selectedProduct.grantLetterCount > 0
+                    ? [`${selectedProduct.grantLetterCount}통`, formatLetterThemes(selectedProduct)]
+                        .filter(Boolean)
+                        .join(" · ")
+                    : "-"}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-[#C9C1B0]">이브 산타 추적</span>
+                <span className="font-semibold text-[#F7F2E7]">
+                  {selectedProduct.premiumContent ? "포함" : "-"}
                 </span>
               </div>
             </div>
@@ -580,7 +596,23 @@ function StoreContent() {
                     ))}
                   </tr>
                   <tr>
-                    <td className="py-2 pr-2 text-[#C9C1B0]">오로라 편지지 · 이브 산타 추적</td>
+                    <td className="py-2 pr-2 text-[#C9C1B0]">산타 편지</td>
+                    {compareProducts.map((p) => (
+                      <td key={p.id} className="py-2 px-2 tabular-nums">
+                        {p.grantLetterCount > 0 ? `${p.grantLetterCount}통` : "-"}
+                      </td>
+                    ))}
+                  </tr>
+                  <tr>
+                    <td className="py-2 pr-2 text-[#C9C1B0]">프리미엄 편지지</td>
+                    {compareProducts.map((p) => (
+                      <td key={p.id} className={`py-2 px-2 ${p.letterThemeRank > 0 ? "text-[#EDD18B]" : ""}`}>
+                        {p.letterThemeRank >= 2 ? "황금·오로라" : p.letterThemeRank === 1 ? "황금 왁스실" : "-"}
+                      </td>
+                    ))}
+                  </tr>
+                  <tr>
+                    <td className="py-2 pr-2 text-[#C9C1B0]">이브 산타 추적</td>
                     {compareProducts.map((p) => (
                       <td key={p.id} className={`py-2 px-2 ${p.premiumContent ? "text-[#EDD18B]" : ""}`}>
                         {p.premiumContent ? "포함" : "-"}

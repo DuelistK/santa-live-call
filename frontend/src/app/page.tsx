@@ -717,10 +717,10 @@ export default function HomePage() {
             </div>
             <p className="text-xs text-[#F7F2E7]/90 font-medium mt-1 leading-snug">
               {balance?.hasPremiumContent
-                ? "프리미엄 편지 테마와 시즌 혜택이 활성화되어 있어요"
+                ? "프리미엄 편지지와 이브 산타 추적이 열려 있어요"
                 : SHOW_SUBSCRIPTIONS
                 ? "정기 구독 · 이브 특전 이용권 보기"
-                : "10분 이상 이용권에 오로라 편지지 · 이브 산타 추적 특전"}
+                : "10분 이상 이용권에 프리미엄 편지지 · 이브 산타 추적 특전"}
             </p>
           </div>
           <button
