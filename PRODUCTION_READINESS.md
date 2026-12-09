@@ -39,6 +39,7 @@
 | **P0** | **Supabase SSL 서버 측 강제 활성화 및 `DIRECT_URL` 전환** | 권장 | Supabase Dashboard `Settings → Database → Enforce SSL on incoming connections` 활성화; IPv4 환경 CI/로컬은 `DIRECT_URL`을 Session Pooler(`:5432`)로 설정 |
 | **P0** | **Vercel 운영 환경변수 등록 및 Root Directory(`frontend`) 확인** | 미실시 | `DATABASE_URL`(:6543), `SANTA_SESSION_SECRET`(32B+), `ADMIN_ACCESS_KEY`(강력 난수), `SANTA_AUTO_MIGRATE=false`, `NEXT_PUBLIC_ALLOW_MOCK_PAYMENT=false`, LiveKit/Gemini 키 등록 |
 | **P0** | **실제 PG사 계약 및 어댑터 구현** | 대기 | PG 계약 및 공식 API 문서 수령 후 `pgProvider.ts` + `store/checkout/page.tsx` 구현 |
+| **P0** | **12/24 전 동시 통화 상한(`MAX_CONCURRENT_CALLS`) 설정** | 미실시 | Anam·ElevenLabs·LiveKit·LLM 요금제의 동시 접속 한도를 확인해 가장 작은 값보다 조금 낮게 Vercel 환경변수로 등록. 비우면 제한 없음 |
 | **P1** | **운영/개발 Supabase 프로젝트 분리 및 PITR 백업 활성화** | 권장 | 유료 결제 오픈 시 개발 검증용 DB와 별도의 Production Supabase 프로젝트 분리 및 Pro + PITR 활성화 |
 | **P1** | **상품 최종 가격 확정** | 미확정 | 관리자 콘솔(`/admin`)에서 가격 확정 및 `price_status='confirmed'` 전환 |
 | **P1** | **법무·사업자 정보 기재** | 대기 | `/legal` 페이지에 실제 상호·사업자번호·통신판매업번호·고객센터 정보 반영 |

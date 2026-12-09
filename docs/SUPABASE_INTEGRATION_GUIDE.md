@@ -72,6 +72,7 @@ node --env-file=.env.local scripts/cleanup-test-data.mjs
 6. `frontend/db/migrations/postgres/006_upsell_30m_validity.sql` (10분권 유효기간 90일, 30분권 문구)
 7. `frontend/db/migrations/postgres/007_trim_10m_features.sql` (10분권 혜택 문구 정리)
 8. `frontend/db/migrations/postgres/008_trim_5m_features.sql` (5분권 혜택 문구 정리)
+10. `frontend/db/migrations/postgres/010_funnel_daily.sql` (가입·결제 흐름 이탈 측정 집계 테이블, RLS 적용)
 
 ### 연결 정상 확인
 앱 실행 후 `GET /api/health/db` 호출 시 다음 응답이 반환되면 성공입니다:
