@@ -45,6 +45,19 @@ function formatPrice(amount: number, currency: string) {
   return `${currency} ${amount.toLocaleString()}`;
 }
 
+/** 출시 시즌 동안 일회성 이용권에 붙이는 안내 문구 (정가 대비 할인 표시는 쓰지 않음) */
+const LAUNCH_PROMO_LABEL = "크리스마스 출시 특가";
+/** 일회성 이용권 중 처음에 골라 두는 추천 상품 */
+const RECOMMENDED_PRODUCT_ID = "prod_time_10m";
+
+/** 분당 가격: 나누어떨어지지 않으면 반올림하고 '약'을 붙인다 */
+function formatPerMinute(p: Product) {
+  const mins = p.grantSeconds / 60;
+  if (!mins || p.grantCallCount > 0) return null;
+  const per = p.priceAmount / mins;
+  return `분당 ${Number.isInteger(per) ? "" : "약 "}${Math.round(per).toLocaleString("ko-KR")}원`;
+}
+
 function formatGrantLabel(p: Product) {
   const mins = Math.floor(p.grantSeconds / 60);
   if (p.grantCallCount > 0) {
@@ -69,6 +82,7 @@ function StoreContent() {
   const [mockAllowed, setMockAllowed] = useState(false);
   const [loading, setLoading] = useState(true);
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
+  const [pickedOneTimeId, setPickedOneTimeId] = useState<string>(RECOMMENDED_PRODUCT_ID);
   const [showCompare, setShowCompare] = useState(false);
   const [showGate, setShowGate] = useState(false);
   const [pendingProductId, setPendingProductId] = useState<string | null>(null);
@@ -102,6 +116,13 @@ function StoreContent() {
     if (activeTab === "subscription") return p.productType === "subscription";
     return p.productType === "season_pass";
   });
+
+  // 일회성 탭은 3칸 카드에서 고른 상품 하나만 아래에 자세히 보여 준다
+  const pickedOneTime =
+    activeTab === "one_time"
+      ? filteredProducts.find((p) => p.id === pickedOneTimeId) || filteredProducts[0] || null
+      : null;
+  const detailProducts = activeTab === "one_time" ? (pickedOneTime ? [pickedOneTime] : []) : filteredProducts;
 
   const handleStartCheckout = (productId: string) => {
     if (!parentUnlocked) {
@@ -217,7 +238,44 @@ function StoreContent() {
           </div>
         ) : (
           <div className="space-y-3">
-            {filteredProducts.map((product) => (
+            {activeTab === "one_time" && filteredProducts.length > 0 && (
+              <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label="일회성 이용권 선택">
+                {filteredProducts.map((p) => {
+                  const picked = p.id === pickedOneTime?.id;
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={picked}
+                      onClick={() => setPickedOneTimeId(p.id)}
+                      className={`text-left rounded-2xl p-3 border transition cursor-pointer ${
+                        picked
+                          ? "bg-[#1A2640] border-[#DFBC68] shadow-[0_0_18px_rgba(223,188,104,0.18)]"
+                          : "bg-[#121C30]/95 border-[#F6E8C6]/12 hover:border-[#F6E8C6]/30"
+                      }`}
+                    >
+                      <p className="text-[10px] text-[#C9C1B0] truncate">{p.subtitle}</p>
+                      <p className="mt-1 text-lg font-extrabold text-[#F7F2E7]">
+                        {Math.floor(p.grantSeconds / 60)}분
+                      </p>
+                      <span className="mt-1 block w-full rounded-xl bg-[#9E1B20]/35 border border-[#DFBC68]/40 px-1 py-0.5 text-center text-[9px] leading-tight font-semibold text-[#F2DA9A] break-keep">
+                        {LAUNCH_PROMO_LABEL}
+                      </span>
+                      <p className="mt-1.5 text-sm font-extrabold text-[#EDD18B] tabular-nums">
+                        {formatPrice(p.priceAmount, p.currency)}
+                      </p>
+                      {formatPerMinute(p) && (
+                        <p className="mt-2 pt-2 border-t border-white/10 text-[10px] text-[#C9C1B0] tabular-nums">
+                          {formatPerMinute(p)}
+                        </p>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+            {detailProducts.map((product) => (
               <article
                 key={product.id}
                 className="rounded-[22px] bg-[#121C30]/95 border border-[#F6E8C6]/12 p-4 space-y-3 shadow-lg"
@@ -246,6 +304,11 @@ function StoreContent() {
                       {product.productType === "season_pass" && (
                         <span className="px-2 py-0.5 rounded-full bg-[#9E1B20]/30 border border-[#DFBC68]/40 text-[10px] font-semibold text-[#F2DA9A]">
                           시즌 기간제
+                        </span>
+                      )}
+                      {activeTab === "one_time" && (
+                        <span className="px-2 py-0.5 rounded-full bg-[#9E1B20]/30 border border-[#DFBC68]/40 text-[10px] font-semibold text-[#F2DA9A]">
+                          {LAUNCH_PROMO_LABEL}
                         </span>
                       )}
                     </div>

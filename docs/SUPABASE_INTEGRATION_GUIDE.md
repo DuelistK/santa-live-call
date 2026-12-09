@@ -67,6 +67,8 @@ node --env-file=.env.local scripts/cleanup-test-data.mjs
 1. `frontend/db/migrations/postgres/001_postgres_commerce_schema.sql`
 2. `frontend/db/migrations/postgres/002_supabase_rls_security.sql`
 3. `frontend/db/migrations/postgres/003_seed_default_products.sql`
+4. `frontend/db/migrations/postgres/004_user_auth_identity.sql`
+5. `frontend/db/migrations/postgres/005_launch_price_lineup.sql` (출시 가격표. 실행 후 `schema_migrations`에 기록하려면 방법 A를 쓰세요)
 
 ### 연결 정상 확인
 앱 실행 후 `GET /api/health/db` 호출 시 다음 응답이 반환되면 성공입니다:

@@ -64,7 +64,8 @@ santa/
     │       ├── 001_postgres_commerce_schema.sql  # 15개 테이블, CHECK(>=0)·UNIQUE 제약
     │       ├── 002_supabase_rls_security.sql     # 전 테이블 RLS + anon/authenticated 권한 회수
     │       ├── 003_seed_default_products.sql     # 기본 상품 6종 시드
-    │       └── 004_user_auth_identity.sql        # users.auth_user_id(Supabase Auth 계정 연결) + 유니크 인덱스
+    │       ├── 004_user_auth_identity.sql        # users.auth_user_id(Supabase Auth 계정 연결) + 유니크 인덱스
+    │       └── 005_launch_price_lineup.sql       # 크리스마스 출시 가격표: 일회성 5분 5,900 · 10분 9,900 · 30분 23,900원 (3회권·15분권 판매 중지)
     ├── scripts/                        # `node`로 직접 실행 (package.json scripts에 미등록)
     │   ├── migrate-postgres.mjs              # 마이그레이션 적용 (DIRECT_URL, IPv4 환경은 Session Pooler 폴백)
     │   ├── migrate-sqlite-to-postgres.mjs    # 기존 SQLite 데이터 → PostgreSQL 이전 + 체크섬 검증
@@ -170,11 +171,12 @@ santa/
    - 아이가 한 번도 말하지 않은 채 18초가 지나면 1회 긴장을 풀어주는 말을 건넵니다. 통화 2분 이후 45초 이상 아무 말이 없으면 썰매 종 효과와 함께 작별 인사로 마무리합니다. 대화 자체에는 시간 제한이 없고, 길이는 잔여 통화 시간(6번)으로만 제한됩니다.
 
 6. **커머스·통화 과금 (Commerce & Call Metering)**
-   - 무료 체험 시간(`WELCOME_TRIAL_SECONDS`, 기본 180초)은 **첫 로그인 때 계정당 한 번**만 줍니다 (`grantWelcomeTrialTx`, 멱등 키 `welcome:<userId>`). 쿠키만 지우면 체험을 무한히 다시 받던 남용을 막기 위해서입니다. 비로그인 사용자는 체험 시간이 0초이고, 통화를 시도하면 `LOGIN_REQUIRED_FOR_TRIAL`(402)로 로그인 안내를 받습니다. 이 변경 전에 비로그인으로 이미 받은 시간은 그대로 둡니다.
+   - 무료 체험은 없습니다 (`WELCOME_TRIAL_SECONDS` 기본 0초). 쿠키만 지우면 체험을 무한히 다시 받는 남용과 체험 원가(계정당 약 600원) 때문입니다. 값을 넣으면 첫 로그인 때 계정당 한 번만 지급합니다 (`grantWelcomeTrialTx`, 멱등 키 `welcome:<userId>`). 비로그인 사용자가 시간 없이 통화를 시도하면 `LOGIN_REQUIRED_FOR_CALL`(402)로 로그인 안내를 받습니다. 예전에 비로그인으로 이미 받은 체험 시간은 그대로 둡니다.
    - 로그인 상태(`/api/auth/session`)·상품 목록(`/api/commerce/products`) 조회는 사용자를 만들지 않습니다 (`getExistingSessionUser`). 방문만으로 사용자 행이 쌓이지 않게 하기 위해서입니다.
    - **결제는 로그인한 회원만 합니다.** 구매한 시간을 기기가 아니라 계정에 보관하기 위해서입니다. 주문·결제 승인·환불·구매 복원·구독 해지 API는 비회원이면 401(`LOGIN_REQUIRED`)을 돌려줍니다 (`requireMember`).
    - 로그인은 Supabase Auth(이메일·구글·카카오)를 서버에서만 호출해 신원을 확인하고, `linkAuthIdentity()`로 `users.auth_user_id`에 연결합니다. 세션의 기준은 계속 HMAC 쿠키입니다. 처음 로그인하면 현재 비로그인 사용자를 그대로 회원으로 바꾸고, 다른 기기에서 기존 계정으로 로그인하면 그 계정으로 전환합니다 (그 기기의 비로그인 사용 기록은 버림). 설정 방법은 `docs/AUTH_SETUP_GUIDE.md`, 결정 이유는 `context-notes.md`를 참고하세요.
    - PG 심사용 예외 로그인: `REVIEW_LOGIN_EMAIL`·`REVIEW_LOGIN_PASSWORD`가 둘 다 있으면 그 이메일은 Supabase를 거치지 않고 서버가 직접 확인해 `review:<email>` 계정으로 연결합니다. 운영에서도 켜지므로 심사가 끝나면 환경변수를 지웁니다.
+   - 일회성 이용권은 5분 5,900원 · 10분 9,900원 · 30분 23,900원 3종이고, 상점은 3칸 카드로 보여 주며 '크리스마스 출시 특가' 표시만 붙입니다. 실제로 판 적 없는 정가에 취소선을 긋는 할인 표시는 표시광고법상 허위 할인으로 볼 수 있어 쓰지 않습니다.
    - 정기 구독(`subscription` 상품)은 지금 화면에서 숨겨 둡니다 (`lib/features.ts`의 `SHOW_SUBSCRIPTIONS`). 서버 API·DB 상품·관리자 콘솔은 그대로이며, 스위치를 `true`로 바꾸면 스토어 탭·비교 표·구독 관리·환불 정책 문구가 다시 보입니다.
    - 통화 시간은 서버가 잽니다. 프론트가 `call-sessions/[id]/event`로 `connected` → `conversation_started` → `heartbeat` → `end`(또는 `failed`)를 보내고, 남은 시간이 60초·30초일 때와 소진됐을 때 `warning`을 돌려줍니다.
    - 차감은 `conversation_started` 이후 시간만 합니다. 대화 시작 전에 끝나거나 연결에 실패하면 0초 차감입니다. 하트비트가 45초 넘게 끊긴 세션은 다음 통화 권한 확인 때 자동 정산됩니다.
