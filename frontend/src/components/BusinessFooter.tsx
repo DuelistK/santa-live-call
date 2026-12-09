@@ -73,9 +73,6 @@ function FooterBody({ align }: { align: "center" | "left" }) {
       )}
 
       <p className="text-[#8E8877]">
-        산타 영상통화는 AI 기술로 만든 가상 산타 캐릭터와 대화하는 서비스로, 실제 사람이 통화하지 않습니다.
-      </p>
-      <p className="text-[#8E8877]">
         © {year} {info?.name || "SantaRing"}. All rights reserved.
       </p>
     </div>
