@@ -65,7 +65,7 @@ santa/
     │       ├── 002_supabase_rls_security.sql     # 전 테이블 RLS + anon/authenticated 권한 회수
     │       ├── 003_seed_default_products.sql     # 기본 상품 6종 시드
     │       ├── 004_user_auth_identity.sql        # users.auth_user_id(Supabase Auth 계정 연결) + 유니크 인덱스
-    │       └── 005_launch_price_lineup.sql       # 크리스마스 출시 가격표: 일회성 5분 5,900 · 10분 9,900 · 30분 23,900원 (3회권·15분권 판매 중지)
+    │       └── 005_launch_price_lineup.sql       # 크리스마스 출시 가격표: 일회성 5분 5,900 · 10분 9,900 · 30분 23,900원 (10분·30분은 프리미엄 특전, 3회권·15분권·시즌 패스 판매 중지)
     ├── scripts/                        # `node`로 직접 실행 (package.json scripts에 미등록)
     │   ├── migrate-postgres.mjs              # 마이그레이션 적용 (DIRECT_URL, IPv4 환경은 Session Pooler 폴백)
     │   ├── migrate-sqlite-to-postgres.mjs    # 기존 SQLite 데이터 → PostgreSQL 이전 + 체크섬 검증
@@ -176,7 +176,7 @@ santa/
    - **결제는 로그인한 회원만 합니다.** 구매한 시간을 기기가 아니라 계정에 보관하기 위해서입니다. 주문·결제 승인·환불·구매 복원·구독 해지 API는 비회원이면 401(`LOGIN_REQUIRED`)을 돌려줍니다 (`requireMember`).
    - 로그인은 Supabase Auth(이메일·구글·카카오)를 서버에서만 호출해 신원을 확인하고, `linkAuthIdentity()`로 `users.auth_user_id`에 연결합니다. 세션의 기준은 계속 HMAC 쿠키입니다. 처음 로그인하면 현재 비로그인 사용자를 그대로 회원으로 바꾸고, 다른 기기에서 기존 계정으로 로그인하면 그 계정으로 전환합니다 (그 기기의 비로그인 사용 기록은 버림). 설정 방법은 `docs/AUTH_SETUP_GUIDE.md`, 결정 이유는 `context-notes.md`를 참고하세요.
    - PG 심사용 예외 로그인: `REVIEW_LOGIN_EMAIL`·`REVIEW_LOGIN_PASSWORD`가 둘 다 있으면 그 이메일은 Supabase를 거치지 않고 서버가 직접 확인해 `review:<email>` 계정으로 연결합니다. 운영에서도 켜지므로 심사가 끝나면 환경변수를 지웁니다.
-   - 일회성 이용권은 5분 5,900원 · 10분 9,900원 · 30분 23,900원 3종이고, 상점은 3칸 카드로 보여 주며 '크리스마스 출시 특가' 표시만 붙입니다. 실제로 판 적 없는 정가에 취소선을 긋는 할인 표시는 표시광고법상 허위 할인으로 볼 수 있어 쓰지 않습니다.
+   - 일회성 이용권은 5분 5,900원 · 10분 9,900원 · 30분 23,900원 3종이고, 상점은 3칸 카드로 보여 주며 '크리스마스 출시 특가' 표시만 붙입니다. 10분·30분권은 `premium_content`라서 사면 오로라 편지지·이브 스페셜 산타 추적(프리미엄)이 같은 유효기간으로 열리고, 환불하면 함께 회수됩니다. 시즌 패스는 이 특전과 가격이 겹쳐 판매를 멈췄습니다 (이미 산 사람의 혜택은 유지). 실제로 판 적 없는 정가에 취소선을 긋는 할인 표시는 표시광고법상 허위 할인으로 볼 수 있어 쓰지 않습니다.
    - 정기 구독(`subscription` 상품)은 지금 화면에서 숨겨 둡니다 (`lib/features.ts`의 `SHOW_SUBSCRIPTIONS`). 서버 API·DB 상품·관리자 콘솔은 그대로이며, 스위치를 `true`로 바꾸면 스토어 탭·비교 표·구독 관리·환불 정책 문구가 다시 보입니다.
    - 통화 시간은 서버가 잽니다. 프론트가 `call-sessions/[id]/event`로 `connected` → `conversation_started` → `heartbeat` → `end`(또는 `failed`)를 보내고, 남은 시간이 60초·30초일 때와 소진됐을 때 `warning`을 돌려줍니다.
    - 차감은 `conversation_started` 이후 시간만 합니다. 대화 시작 전에 끝나거나 연결에 실패하면 0초 차감입니다. 하트비트가 45초 넘게 끊긴 세션은 다음 통화 권한 확인 때 자동 정산됩니다.

@@ -1,5 +1,5 @@
 "use client";
-// 시즌 패스 혜택: 크리스마스 이브(12/24~25) 전용 실시간 산타 썰매 추적 화면
+// 프리미엄 특전(10분 이상 이용권·예전 시즌 패스): 크리스마스 이브(12/24~25) 전용 실시간 산타 썰매 추적 화면
 
 import React, { useEffect, useRef, useState } from "react";
 import { Gift, Moon, Radio, Sparkles, Star } from "lucide-react";

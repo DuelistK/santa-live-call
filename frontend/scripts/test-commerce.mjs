@@ -65,11 +65,11 @@ async function run() {
 
   // 1. 상품 조회
   let products = [];
-  await check("1. 서버 상품 목록 조회 (출시 가격 일회성 3종 / 구독 2종 / 시즌패스)", async () => {
+  await check("1. 서버 상품 목록 조회 (출시 가격 일회성 3종 / 구독 2종 / 시즌 패스 판매 중지)", async () => {
     const r = await api("/api/commerce/products");
     assert.equal(r.status, 200);
     products = r.json.products;
-    assert.ok(products.length >= 6);
+    assert.ok(products.length >= 5); // 일회성 3종 + 구독 2종 (구독은 화면에서만 숨김)
     // 005 출시 가격표: 5분 5,900 · 10분 9,900 · 30분 23,900원, 3회권·15분권은 판매 중지
     const lineup = { prod_time_5m: [5900, 300], prod_time_10m: [9900, 600], prod_time_30m: [23900, 1800] };
     for (const [id, [price, seconds]] of Object.entries(lineup)) {
@@ -81,7 +81,11 @@ async function run() {
     }
     assert.ok(!products.some((p) => p.id === "prod_count_3" || p.id === "prod_split_15m"));
     assert.ok(products.some((p) => p.productType === "subscription"));
-    assert.ok(products.some((p) => p.productType === "season_pass"));
+    // 시즌 패스는 판매 중지, 그 혜택(프리미엄)은 10분·30분권 특전으로 이동
+    assert.ok(!products.some((p) => p.productType === "season_pass"));
+    assert.equal(products.find((p) => p.id === "prod_time_5m").premiumContent, false);
+    assert.equal(products.find((p) => p.id === "prod_time_10m").premiumContent, true);
+    assert.equal(products.find((p) => p.id === "prod_time_30m").premiumContent, true);
   });
 
   // 1-b. 회원 로그인 · 계정 연결 · 비회원 결제 차단
@@ -444,6 +448,46 @@ async function run() {
     assert.equal((await api("/api/commerce/me", { userId: syncUser })).json.balance.availableSeconds, paidBal - 300);
   });
 
+  // 6-c. 10분 이상 이용권의 프리미엄 특전: 구매하면 열리고, 환불하면 통화 시간과 함께 회수
+  await check("6-c. 10분권 프리미엄 특전 지급 · 5분권 미지급 · 환불 시 특전 회수", async () => {
+    const u = `usr_prem_${Date.now()}`;
+    await loginAsMember(u);
+    const buy = async (productId) => {
+      const ord = await api("/api/payments/orders", {
+        method: "POST",
+        userId: u,
+        body: { productId, provider: "mock", guardianVerified: true },
+      });
+      assert.equal(ord.status, 201);
+      const paid = await api("/api/payments/confirm", {
+        method: "POST",
+        userId: u,
+        body: { orderId: ord.json.order.id, mockOutcome: "success" },
+      });
+      assert.equal(paid.status, 200);
+      return ord.json.order.id;
+    };
+    await buy("prod_time_5m");
+    let me = (await api("/api/commerce/me", { userId: u })).json.balance;
+    assert.equal(me.hasPremiumContent, false);
+
+    const orderId = await buy("prod_time_10m");
+    me = (await api("/api/commerce/me", { userId: u })).json.balance;
+    assert.equal(me.hasPremiumContent, true);
+    assert.equal(me.availableSeconds, TRIAL + 300 + 600);
+
+    const ref = await api("/api/payments/refund", {
+      method: "POST",
+      userId: u,
+      body: { orderId, reason: "특전 회수 테스트" },
+    });
+    assert.equal(ref.status, 200);
+    assert.equal(ref.json.refundAmount, 9900);
+    me = (await api("/api/commerce/me", { userId: u })).json.balance;
+    assert.equal(me.hasPremiumContent, false);
+    assert.equal(me.availableSeconds, TRIAL + 300);
+  });
+
   // 7. 정기 구독은 빌링 계약 전까지 서버에서 주문 자체를 막는다 (lib/features.ts SHOW_SUBSCRIPTIONS=false)
   //    구독 라이프사이클 테스트는 스위치를 다시 켤 때 git 기록(이 커밋 이전)에서 되살린다.
   await check("7. 정기 구독 상품 주문 서버 차단 (빌링 계약 전)", async () => {
@@ -461,18 +505,19 @@ async function run() {
   await check("7-b. 1인 1일 결제 합계 5만원 미만 한도", async () => {
     const limitUser = `usr_limit_${Date.now()}`;
     await loginAsMember(limitUser);
-    for (let i = 0; i < 3; i += 1) {
+    // 30분권(23,900원) 2건 = 47,800원까지 허용, 3건째는 5만원을 넘어 거절
+    for (let i = 0; i < 2; i += 1) {
       const ord = await api("/api/payments/orders", {
         method: "POST",
         userId: limitUser,
-        body: { productId: "prod_season_xmas", provider: "mock", guardianVerified: true },
+        body: { productId: "prod_time_30m", provider: "mock", guardianVerified: true },
       });
       assert.equal(ord.status, 201);
     }
     const fourth = await api("/api/payments/orders", {
       method: "POST",
       userId: limitUser,
-      body: { productId: "prod_season_xmas", provider: "mock", guardianVerified: true },
+      body: { productId: "prod_time_30m", provider: "mock", guardianVerified: true },
     });
     assert.equal(fourth.status, 400);
     assert.equal(fourth.json.code, "PRODUCT_DAILY_LIMIT_EXCEEDED");
