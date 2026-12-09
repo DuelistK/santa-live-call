@@ -187,7 +187,7 @@ santa/
 7. **DB·보안 가드레일 (Database & Security)**
    - DB는 Next.js 서버 API 라우트에서만 접근합니다. 브라우저에서 Supabase로 직접 붙지 않으며, 전 테이블 RLS와 anon/authenticated 권한 회수로 Data API 경로를 막아 둡니다.
    - 모든 API는 세션의 `user.id` 소유권과 `child_profile_id` 범위를 확인합니다. 다른 사용자 리소스는 404로 응답합니다.
-   - Vercel 인스턴스가 일시정지된 동안 DB 소켓이 조용히 끊기면 쿼리가 영원히 멈출 수 있습니다. 그래서 15초 넘게 쉰 연결은 쓰기 전에 새로 만들고, 쿼리 10초·트랜잭션 20초를 넘기면 연결을 버리고 503(`DB_TIMEOUT`)으로 응답합니다 (`trackPg`).
+   - Vercel 인스턴스가 일시정지된 동안 DB 소켓이 조용히 끊기면 쿼리가 영원히 멈출 수 있습니다. 또 Supavisor Transaction Pooler는 한 연결에 여러 쿼리를 몰아 보내면 응답을 잃으므로 `max_pipeline: 1`로 한 번에 한 쿼리만 보냅니다. 15초 넘게 쉰 연결은 쓰기 전에 새로 만들고, 쿼리 10초·트랜잭션 20초를 넘기면 연결을 버리고 503(`DB_TIMEOUT`)으로 응답합니다 (`trackPg`).
    - 잔액·주문·구독·통화 세션을 바꾸는 로직은 `runInTransaction()` 안에서 `lockUserForUpdate()` 등 `SELECT ... FOR UPDATE` 행 잠금으로 직렬화합니다 (서버리스 멀티 인스턴스 대비).
    - `NODE_ENV=production`에서 `DATABASE_URL`이 없으면 503(`DATABASE_URL_REQUIRED_IN_PRODUCTION`)으로 막고, 운영 환경에서는 Mock 결제·테스트 웹훅을 차단합니다. 로그에는 카드번호·비밀키·DB URL을 마스킹해서 남깁니다 (`sanitizeForStorageOrLog`).
    - 스키마를 바꿀 때는 `db/migrations/postgres/`에 새 번호의 마이그레이션 파일을 추가합니다. 기존 파일은 이미 원격 DB에 적용됐으므로 수정하지 않습니다.
