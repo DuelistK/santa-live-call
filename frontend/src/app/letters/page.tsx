@@ -1,18 +1,29 @@
 "use client";
-// 하단 탭 2: 산타 편지 (아이 편지 작성 + 산타 답장 수신 + 프리미엄 편지지 연동 + 우체통 보관함)
+// 하단 탭 2: 산타 편지 (이용권에 든 편지 횟수로 작성 + 산타 답장 수신 + 편지지 등급 + 우체통 보관함)
 
 import React, { useEffect, useState } from "react";
+import Link from "next/link";
 import { Mail, Send, Sparkles, Crown, Lock } from "lucide-react";
 import { NorthPoleBackdrop } from "@/components/NorthPoleBackdrop";
-import { SHOW_SUBSCRIPTIONS } from "@/lib/features";
 import { BottomTabNav } from "@/components/BottomTabNav";
 import { useSantaSession } from "@/context/SantaSessionContext";
 import { SantaLetterRecord } from "@/types/commerce";
 
+/** rank: 쓰려면 필요한 편지지 등급 (0 모든 편지 · 1 10분권 이상 · 2 30분권) */
 const LETTER_THEMES = [
-  { id: "classic", label: "클래식 북극", premium: false },
-  { id: "aurora_gold", label: "황금 왁스실", premium: true },
-  { id: "winter_royal", label: "오로라 특급", premium: true },
+  { id: "classic", label: "클래식 북극", rank: 0, lockMessage: "" },
+  {
+    id: "aurora_gold",
+    label: "황금 왁스실",
+    rank: 1,
+    lockMessage: "황금 왁스실 편지지는 10분 이상 이용권 구매 시 열려요.",
+  },
+  {
+    id: "winter_royal",
+    label: "오로라 특급",
+    rank: 2,
+    lockMessage: "오로라 특급 편지지는 30분 이용권 구매 시 열려요.",
+  },
 ] as const;
 
 const QUICK_PROMPTS = [
@@ -24,7 +35,10 @@ const QUICK_PROMPTS = [
 export default function LettersPage() {
   const { note, activeProfileId } = useSantaSession();
   const [letters, setLetters] = useState<SantaLetterRecord[]>([]);
-  const [hasPremium, setHasPremium] = useState(false);
+  const [availableLetters, setAvailableLetters] = useState(0);
+  const [letterThemeRank, setLetterThemeRank] = useState(0);
+  const [isMember, setIsMember] = useState(false);
+  const [loaded, setLoaded] = useState(false);
   const [theme, setTheme] = useState<string>("classic");
   const [message, setMessage] = useState("");
   const [sending, setSending] = useState(false);
@@ -38,9 +52,12 @@ export default function LettersPage() {
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
         if (Array.isArray(data?.letters)) setLetters(data.letters);
-        setHasPremium(Boolean(data?.hasPremiumContent));
+        setAvailableLetters(Number(data?.availableLetters || 0));
+        setLetterThemeRank(Number(data?.letterThemeRank || 0));
+        setIsMember(Boolean(data?.isMember));
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => setLoaded(true));
   }, [activeProfileId]);
 
   const handleSendLetter = async (e: React.FormEvent) => {
@@ -67,6 +84,8 @@ export default function LettersPage() {
       }
       if (data?.letter) {
         setLetters((prev) => [data.letter as SantaLetterRecord, ...prev]);
+        setAvailableLetters(Number(data?.availableLetters || 0));
+        setTheme("classic");
         setMessage("");
         setFeedback("북극 우체통으로 편지가 도착해 산타할아버지가 답장을 보냈어요!");
       }
@@ -93,15 +112,36 @@ export default function LettersPage() {
           </p>
         </header>
 
-        {/* 편지 작성 폼 */}
+        {/* 남은 편지가 없으면 잠금 안내, 있으면 작성 폼 */}
+        {loaded && availableLetters <= 0 ? (
+          <section className="rounded-[22px] bg-[#121C30]/95 border border-[#DFBC68]/25 p-5 space-y-3 text-center shadow-lg">
+            <Lock className="w-6 h-6 text-[#DFBC68] mx-auto" />
+            <p className="text-sm font-bold text-[#F7F2E7]">
+              {letters.length > 0 ? "보낼 수 있는 편지를 다 썼어요" : "산타 편지는 이용권에 들어 있어요"}
+            </p>
+            <p className="text-[11px] text-[#C9C1B0] leading-relaxed">
+              5분권 1통 · 10분권 2통 · 30분권 3통
+            </p>
+            <Link
+              href={isMember ? "/store" : "/login?next=%2Fstore"}
+              className="inline-flex items-center justify-center w-full h-11 rounded-full btn-velvet-crimson text-xs font-bold text-[#F7F2E7]"
+            >
+              {isMember ? "이용권 보러 가기" : "보호자 로그인하기"}
+            </Link>
+          </section>
+        ) : (
         <form
           onSubmit={handleSendLetter}
           className="rounded-[22px] bg-[#121C30]/95 border border-[#DFBC68]/25 p-4 space-y-3 shadow-lg"
         >
+          <p className="text-[11px] font-semibold text-[#EDD18B]">
+            남은 편지 {availableLetters}통
+          </p>
+
           {/* 편지지 테마 */}
           <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
             {LETTER_THEMES.map((t) => {
-              const locked = t.premium && !hasPremium;
+              const locked = t.rank > letterThemeRank;
               const selected = theme === t.id;
               return (
                 <button
@@ -109,11 +149,7 @@ export default function LettersPage() {
                   type="button"
                   onClick={() => {
                     if (locked) {
-                      setFeedback(
-                        SHOW_SUBSCRIPTIONS
-                          ? "황금/오로라 편지지는 보호자 구독 또는 10분 이상 이용권 구매 시 열려요."
-                          : "황금/오로라 편지지는 10분 이상 이용권 구매 시 열려요."
-                      );
+                      setFeedback(t.lockMessage);
                       return;
                     }
                     setTheme(t.id);
@@ -128,7 +164,7 @@ export default function LettersPage() {
                 >
                   {locked ? (
                     <Lock className="w-3 h-3" />
-                  ) : t.premium ? (
+                  ) : t.rank > 0 ? (
                     <Crown className="w-3 h-3" />
                   ) : (
                     <Sparkles className="w-3 h-3" />
@@ -175,6 +211,7 @@ export default function LettersPage() {
             <span>{sending ? "북극 우체통으로 보내는 중..." : "산타에게 편지 보내기"}</span>
           </button>
         </form>
+        )}
 
         {/* 주고받은 편지 보관함 */}
         <section className="space-y-3">

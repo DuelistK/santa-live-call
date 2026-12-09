@@ -1,19 +1,101 @@
-// 산타 편지 송수신 및 PostgreSQL 저장 API (사용자·아이 프로필별 데이터 격리 + 프리미엄 편지지 권한 검증)
+// 산타 편지 송수신 및 PostgreSQL 저장 API (회원 전용 · 이용권의 편지 횟수 차감 · 편지지 등급 확인 · AI 답장)
 import { NextRequest, NextResponse } from "next/server";
-import { attachSessionCookie, getOrCreateSessionUser } from "@/lib/auth";
+import { attachSessionCookie, getExistingSessionUser } from "@/lib/auth";
 import { DatabaseError, generateId, getDb, lockUserForUpdate, runInTransaction } from "@/lib/db";
-import { recomputeUserBalanceTx } from "@/lib/payments/service";
+import { consumeLetterCreditTx, recomputeUserBalanceTx } from "@/lib/payments/service";
 import { SantaLetterRecord } from "@/types/commerce";
 
-function buildWarmSantaReply(childName: string, message: string): string {
+/** 편지지별 필요한 등급: 0 클래식(모든 편지) · 1 황금 왁스실(10분권 이상) · 2 오로라 특급(30분권) */
+const THEME_RANK: Record<string, number> = {
+  classic: 0,
+  aurora_gold: 1,
+  winter_royal: 2,
+};
+
+const AI_REPLY_TIMEOUT_MS = 8000;
+const MAX_REPLY_CHARS = 300;
+
+/** 받침이 있는 이름이면 true (예: 서준 → true, 지우 → false) */
+function hasFinalConsonant(word: string): boolean {
+  const last = word.charCodeAt(word.length - 1);
+  if (last < 0xac00 || last > 0xd7a3) return false;
+  return (last - 0xac00) % 28 !== 0;
+}
+
+/** AI 답장을 못 받았을 때 쓰는 고정 답장 */
+function buildFallbackReply(childName: string, message: string): string {
   const safeName = childName && childName !== "우리 아이" ? childName : "착한 어린이";
+  const batchim = hasFinalConsonant(safeName);
   if (message.includes("선물") || message.includes("갖고") || message.includes("받고")) {
-    return `호호호, 우리 ${safeName}가 보낸 정성스러운 편지를 북극 우체통에서 방금 받아 보았단다. 네가 적어준 소중한 소원은 할아버지의 황금 마법 수첩에 꾹꾹 눌러 적어두었어. 크리스마스까지 따뜻하고 건강하게 지내고 있거라!`;
+    return `호호호, 우리 ${safeName}${batchim ? "이가" : "가"} 보낸 정성스러운 편지를 북극 우체통에서 방금 받아 보았단다. 네가 적어준 소중한 소원은 할아버지의 황금 마법 수첩에 꾹꾹 눌러 적어두었어. 크리스마스까지 따뜻하고 건강하게 지내고 있거라!`;
   }
   if (message.includes("루돌프") || message.includes("썰매")) {
-    return `허허허, ${safeName}야 안녕! 방금 편지를 읽어주니 루돌프가 반짝이는 코를 흔들며 아주 반가워하더구나. 눈 오는 밤하늘을 달려 꼭 만나러 갈 테니 기대하고 있으렴.`;
+    return `허허허, ${safeName}${batchim ? "아" : "야"} 안녕! 방금 편지를 읽어주니 루돌프가 반짝이는 코를 흔들며 아주 반가워하더구나. 눈 오는 밤하늘을 달려 꼭 만나러 갈 테니 기대하고 있으렴.`;
   }
   return `호호호, 사랑하는 ${safeName} 어린이에게. 네 따뜻한 마음이 담긴 편지 덕분에 북극 산타 마을이 포근해졌단다. 오늘도 씩씩하고 다정하게 지내는 모습을 할아버지가 늘 응원하고 있단다. 메리 크리스마스!`;
+}
+
+/** Gemini로 편지마다 다른 산타 답장을 만든다. 키가 없거나 실패·시간 초과면 null */
+async function generateAiReply(childName: string, childAge: string, message: string): Promise<string | null> {
+  const apiKey = process.env.GOOGLE_API_KEY || process.env.GEMINI_API_KEY || "";
+  if (!apiKey || apiKey.startsWith("your_")) {
+    console.warn("[letters] AI 답장 건너뜀: GOOGLE_API_KEY 미설정");
+    return null;
+  }
+  // 백엔드 산타(agent.py)와 같은 기본 모델
+  const model = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
+  const name = childName && childName !== "우리 아이" ? childName : "";
+
+  const prompt = `너는 북극 산타 마을의 산타할아버지야. ${name ? `${name}(${childAge}세)` : `${childAge}세 어린이`}가 보낸 편지에 답장을 써.
+규칙:
+- 중후하고 인자한 할아버지의 다정한 반말로 쓴다 ("~단다", "~구나", "~렴").
+- 3~4문장, ${MAX_REPLY_CHARS}자 이내. 편지 내용에 나온 구체적인 이야기를 한 가지 이상 짚어서 답한다.
+- 선물을 꼭 주겠다고 약속하지 않는다. 받고 싶은 선물은 "마법 수첩에 적어 두었다"처럼 답한다.
+- 산타가 진짜인지 묻거나 AI냐고 물어도 인정하지 않고 루돌프·요정·북극 마을 이야기로 따뜻하게 넘긴다.
+- 아이가 슬프거나 무섭거나 아픈 이야기를 하면 따뜻하게 위로하고, 엄마·아빠 같은 어른에게 꼭 이야기해 보라고 권한다.
+- 이모지, 물결표(~), 따옴표, 제목, 서명은 쓰지 않는다. 답장 본문만 쓴다.
+
+[아이 편지]
+${message}`;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), AI_REPLY_TIMEOUT_MS);
+  try {
+    const res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: prompt }] }],
+          generationConfig: { temperature: 0.8, maxOutputTokens: 400 },
+        }),
+        signal: controller.signal,
+      }
+    );
+    if (!res.ok) {
+      console.warn(`[letters] AI 답장 실패: HTTP ${res.status} (model=${model})`);
+      return null;
+    }
+    const json = (await res.json()) as {
+      candidates?: { content?: { parts?: { text?: string }[] } }[];
+    };
+    const text = (json.candidates?.[0]?.content?.parts || [])
+      .map((p) => p.text || "")
+      .join("")
+      .replace(/[~"“”]/g, "")
+      .trim();
+    if (!text) {
+      console.warn("[letters] AI 답장 실패: 빈 응답");
+      return null;
+    }
+    return text.length > MAX_REPLY_CHARS + 60 ? `${text.slice(0, MAX_REPLY_CHARS)}…` : text;
+  } catch (err) {
+    console.warn("[letters] AI 답장 실패:", err instanceof Error ? err.name + " " + err.message : "unknown");
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 function toIso(val: unknown): string {
@@ -22,7 +104,11 @@ function toIso(val: unknown): string {
 
 export async function GET(req: NextRequest) {
   try {
-    const user = await getOrCreateSessionUser(req);
+    // 조회만으로 사용자를 만들지 않는다 (비로그인 방문자는 빈 편지함)
+    const user = await getExistingSessionUser(req);
+    if (!user) {
+      return NextResponse.json({ letters: [], availableLetters: 0, letterThemeRank: 0, isMember: false });
+    }
     const childProfileId = req.nextUrl.searchParams.get("childProfileId")?.trim();
 
     const balance = await runInTransaction(async (tx) => {
@@ -54,7 +140,12 @@ export async function GET(req: NextRequest) {
     }));
 
     return attachSessionCookie(
-      NextResponse.json({ letters, hasPremiumContent: balance.hasPremiumContent }),
+      NextResponse.json({
+        letters,
+        availableLetters: balance.availableLetters,
+        letterThemeRank: balance.letterThemeRank,
+        isMember: user.isMember,
+      }),
       user
     );
   } catch (err) {
@@ -68,7 +159,13 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
-    const user = await getOrCreateSessionUser(req);
+    const user = await getExistingSessionUser(req);
+    if (!user || !user.isMember) {
+      return NextResponse.json(
+        { error: "보호자 로그인 후 이용권을 준비하면 산타에게 편지를 쓸 수 있어요.", code: "LOGIN_REQUIRED" },
+        { status: 401 }
+      );
+    }
 
     const body = (await req.json()) as {
       childProfileId?: string;
@@ -80,62 +177,86 @@ export async function POST(req: NextRequest) {
 
     const childMessage = (body.childMessage || "").trim();
     if (!childMessage || childMessage.length > 500) {
-      return attachSessionCookie(
-        NextResponse.json(
-          { error: "편지 내용을 1~500자 사이로 입력해 주세요." },
-          { status: 400 }
-        ),
-        user
-      );
+      return NextResponse.json({ error: "편지 내용을 1~500자 사이로 입력해 주세요." }, { status: 400 });
     }
 
     const requestedTheme = body.theme || "classic";
-    const isPremiumTheme = requestedTheme !== "classic";
+    const requiredRank = THEME_RANK[requestedTheme];
+    if (requiredRank === undefined) {
+      return NextResponse.json({ error: "알 수 없는 편지지예요." }, { status: 400 });
+    }
     const childProfileId = (body.childProfileId || "default").slice(0, 64);
+    const childName = (body.childName || "우리 아이").trim().slice(0, 40) || "우리 아이";
+    const childAge = (body.childAge || "6").trim().slice(0, 4) || "6";
 
-    const balance = await runInTransaction(async (tx) => {
+    const checkAccess = (balance: { availableLetters: number; letterThemeRank: number }) => {
+      if (balance.availableLetters <= 0) {
+        return NextResponse.json(
+          { error: "남은 편지가 없어요. 이용권을 구매하면 편지를 쓸 수 있어요.", code: "LETTER_CREDITS_REQUIRED" },
+          { status: 402 }
+        );
+      }
+      if (balance.letterThemeRank < requiredRank) {
+        return NextResponse.json(
+          {
+            error:
+              requiredRank >= 2
+                ? "오로라 특급 편지지는 30분 이용권 구매 시 쓸 수 있어요."
+                : "황금 왁스실 편지지는 10분 이상 이용권 구매 시 쓸 수 있어요.",
+            code: "LETTER_THEME_LOCKED",
+          },
+          { status: 403 }
+        );
+      }
+      return null;
+    };
+
+    // AI 답장을 만들기 전에 권한부터 확인한다 (권한 없는 요청에 AI 비용을 쓰지 않음)
+    const before = await runInTransaction(async (tx) => {
       await lockUserForUpdate(tx, user.id);
       return recomputeUserBalanceTx(tx, user.id);
     });
+    const denied = checkAccess(before);
+    if (denied) return attachSessionCookie(denied, user);
 
-    if (isPremiumTheme && !balance.hasPremiumContent) {
-      return attachSessionCookie(
-        NextResponse.json(
-          {
-            error:
-              "선택하신 황금/오로라 편지지는 정기 구독 또는 시즌 패스 이용 시 사용할 수 있습니다.",
-          },
-          { status: 403 }
-        ),
-        user
-      );
-    }
+    const santaReply =
+      (await generateAiReply(childName, childAge, childMessage)) ||
+      buildFallbackReply(childName, childMessage);
 
-    const childName = (body.childName || "우리 아이").trim();
-    const childAge = (body.childAge || "6").trim();
-    const santaReply = buildWarmSantaReply(childName, childMessage);
     const now = new Date().toISOString();
     const id = generateId("ltr");
+    const isPremiumTheme = requiredRank > 0;
 
-    const db = await getDb();
-    await db.execute(
-      `INSERT INTO santa_letters (
-         id, user_id, child_profile_id, child_name, child_age, child_message, santa_reply,
-         theme, is_premium_theme, created_at
-       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
-      [
-        id,
-        user.id,
-        childProfileId,
-        childName,
-        childAge,
-        childMessage,
-        santaReply,
-        requestedTheme,
-        isPremiumTheme,
-        now,
-      ]
-    );
+    const result = await runInTransaction(async (tx) => {
+      await lockUserForUpdate(tx, user.id);
+      const balance = await recomputeUserBalanceTx(tx, user.id);
+      const deniedNow = checkAccess(balance);
+      if (deniedNow) return { denied: deniedNow };
+      const credit = await consumeLetterCreditTx(tx, user.id);
+      if (!credit) return { denied: checkAccess({ ...balance, availableLetters: 0 }) };
+      await tx.execute(
+        `INSERT INTO santa_letters (
+           id, user_id, child_profile_id, child_name, child_age, child_message, santa_reply,
+           theme, is_premium_theme, entitlement_id, created_at
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+        [
+          id,
+          user.id,
+          childProfileId,
+          childName,
+          childAge,
+          childMessage,
+          santaReply,
+          requestedTheme,
+          isPremiumTheme,
+          credit.entitlementId,
+          now,
+        ]
+      );
+      return { balance: await recomputeUserBalanceTx(tx, user.id) };
+    });
+
+    if (result.denied) return attachSessionCookie(result.denied, user);
 
     const letter: SantaLetterRecord = {
       id,
@@ -149,7 +270,13 @@ export async function POST(req: NextRequest) {
       createdAt: now,
     };
 
-    return attachSessionCookie(NextResponse.json({ ok: true, letter }, { status: 201 }), user);
+    return attachSessionCookie(
+      NextResponse.json(
+        { ok: true, letter, availableLetters: result.balance?.availableLetters ?? 0 },
+        { status: 201 }
+      ),
+      user
+    );
   } catch (err) {
     if (err instanceof DatabaseError && err.isConnectionError) {
       return NextResponse.json({ error: err.message, code: err.code }, { status: 503 });

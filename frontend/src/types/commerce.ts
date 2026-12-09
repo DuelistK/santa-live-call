@@ -61,6 +61,10 @@ export interface Product {
   billingCycle: BillingCycle;
   seasonEndAt: string | null;
   premiumContent: boolean;
+  /** 산타 편지 횟수 (009) */
+  grantLetterCount: number;
+  /** 편지지 등급: 0 클래식 · 1 황금 왁스실 · 2 오로라 특급 */
+  letterThemeRank: number;
   features: string[];
   termsSummary: string;
   isActive: boolean;
@@ -137,6 +141,9 @@ export interface EntitlementRecord {
   remainingSeconds: number;
   grantedCalls: number;
   remainingCalls: number;
+  grantedLetters: number;
+  remainingLetters: number;
+  letterThemeRank: number;
   startsAt: string;
   expiresAt: string | null;
   isTest: boolean;
@@ -149,6 +156,10 @@ export interface UsageBalance {
   availableSeconds: number;
   availableCalls: number;
   hasPremiumContent: boolean;
+  /** 남은 산타 편지 수 */
+  availableLetters: number;
+  /** 쓸 수 있는 가장 높은 편지지 등급: 0 클래식 · 1 황금 왁스실 · 2 오로라 특급 */
+  letterThemeRank: number;
   activeSeasonPassUntil: string | null;
   updatedAt: string;
 }
