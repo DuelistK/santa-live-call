@@ -249,11 +249,6 @@ function StoreContent() {
         </div>
         )}
 
-        {/* 서비스 성격 고지: AI 기반 가상 캐릭터 */}
-        <p className="rounded-2xl bg-[#121C30]/70 border border-[#F6E8C6]/10 px-3.5 py-2.5 text-[11px] leading-relaxed text-[#C9C1B0]">
-          산타 영상통화는 AI 기술로 만든 가상 산타 캐릭터와 대화하는 서비스예요. 실제 사람이 통화하지 않아요.
-        </p>
-
         {/* 상품 목록 */}
         {loading ? (
           <div className="space-y-3">

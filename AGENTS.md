@@ -110,7 +110,7 @@ santa/
         ├── components/
         │   ├── BottomTabNav.tsx                # 하단 4탭 내비게이션: 홈 · 산타 편지 · 산타 추적 · 추억
         │   ├── EveSpecialTracker.tsx           # 시즌 패스 혜택: 12/24~25 프리미엄 회원 전용 이브 실시간 썰매 추적 (개발 환경은 ?eveAt=로 미리보기)
-        │   ├── BusinessFooter.tsx              # 사업자 정보·정책 링크·AI 고지 (모바일은 각 화면 맨 아래, PC는 앱 프레임 바깥 아래, /call·/admin 제외)
+        │   ├── BusinessFooter.tsx              # 사업자 정보·정책 링크 (모바일은 각 화면 맨 아래, PC는 앱 프레임 바깥 아래, /call·/admin 제외)
         │   ├── SantaStoryIntro.tsx             # 첫 진입 3막 동화 온보딩 + 노트 입력 위저드
         │   ├── ParentGateModal.tsx             # 부모 확인 게이트 (sessionStorage로 잠금 해제 유지)
         │   ├── HabitStampModal.tsx             # 칭찬 별 도장판 (5개 목표)
