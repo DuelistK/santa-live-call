@@ -177,6 +177,9 @@ function createPgOptions(connectionString: string, forMigration = false) {
   return {
     // Supabase Supavisor Transaction Pooler(:6543) 필수 옵션: 세션 단위 prepared statement 비활성화
     prepare: false,
+    // Supavisor Transaction Pooler는 한 연결에 여러 쿼리를 몰아 보내면(파이프라이닝) 일부 응답을 잃는다.
+    // 그러면 기다리던 쿼리가 영원히 멈추므로 한 연결에는 한 번에 한 쿼리만 보낸다
+    max_pipeline: 1,
     max: maxPool,
     idle_timeout: 20,
     connect_timeout: Math.max(2, parseInt(process.env.PG_CONNECT_TIMEOUT_SEC || "8", 10) || 8),
@@ -308,8 +311,9 @@ async function ensureBackendInitialized(): Promise<GlobalDbState> {
       if (state.migratedTargetKey !== dbUrl) state.migrationsPromise = undefined;
       state.migratedTargetKey = dbUrl;
       state.pgInFlight = 0;
-      state.pgLastUsedAt = Date.now();
     }
+    // 풀을 건네는 순간도 사용으로 친다. 그래야 동시에 들어온 다른 요청이 막 건넨 풀을 버리지 않는다
+    state.pgLastUsedAt = Date.now();
 
     if (process.env.SANTA_AUTO_MIGRATE !== "false") {
       if (!state.migrationsPromise) {
