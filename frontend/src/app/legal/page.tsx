@@ -41,20 +41,6 @@ const PROCESSORS: {
     retention: "업체 보관 정책에 따름",
   },
   {
-    name: "AI 언어 모델 제공사 (확정 후 기재)",
-    country: "확정 후 기재",
-    task: "산타 대사 생성",
-    items: "산타 수첩 내용, 대화 글자 기록",
-    retention: "확정 후 기재",
-  },
-  {
-    name: "Google LLC (Gemini API)",
-    country: "미국",
-    task: "산타 편지 답장 작성",
-    items: "편지 내용, 아이 이름·나이",
-    retention: "업체 보관 정책에 따름",
-  },
-  {
     name: "Eleven Labs, Inc.",
     country: "미국",
     task: "산타 대사를 음성으로 합성",
