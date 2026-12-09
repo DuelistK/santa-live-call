@@ -154,3 +154,12 @@
 - [x] 상한 1 서버에서 두 사용자 점검(503 → 끝나면 연결), 대기 화면 → 자동 연결, 워터마크·공유 버튼·관리자 탭 화면 확인
 - [x] 운영 DB에 009·010 적용 (2026-12-09, schema_migrations로 확인)
 - [ ] Vercel에 `MAX_CONCURRENT_CALLS` 설정 (업체 요금제 한도 확인 후 보호자가 결정)
+
+# 편지 답장 DeepSeek 전환 (2026-12-09)
+- [x] `api/letters` AI 답장을 Gemini → DeepSeek(`/chat/completions`, `thinking: disabled`, 8초 제한)
+- [x] 약관 처리위탁 표에서 'AI 언어 모델 제공사(확정 후 기재)'·'Google LLC(Gemini API)' 줄 삭제 (사용자 결정)
+- [x] 백엔드 키로 같은 요청 형식 점검: 약 1.4초, 추론 토큰 0, 편지 내용을 짚는 답장
+- [x] 회귀 테스트 18개 통과 (로컬 프론트에는 키가 없어 고정 문장 경로로 확인)
+- [ ] Vercel 운영 환경변수에 `DEEPSEEK_API_KEY` 추가 (보호자)
+- [ ] 출시 전 처리위탁·국외 이전 표에 실제 AI 모델 제공사 기재
+
