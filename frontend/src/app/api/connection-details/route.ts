@@ -36,7 +36,8 @@ export async function POST(req: NextRequest) {
     });
 
     if (!auth.ok) {
-      const status = auth.code === "CONCURRENT_CALL_ACTIVE" ? 409 : 402;
+      const status =
+        auth.code === "CONCURRENT_CALL_ACTIVE" ? 409 : auth.code === "SANTA_BUSY" ? 503 : 402;
       // 이용권은 회원만 살 수 있으므로, 시간이 없는 비로그인 사용자는 결제 대신 로그인부터 안내
       const loginForCall = auth.code === "INSUFFICIENT_BALANCE" && !user.isMember;
       const errRes = NextResponse.json(

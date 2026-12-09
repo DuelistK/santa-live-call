@@ -4,6 +4,7 @@ import { Gowun_Batang, Noto_Sans_KR } from "next/font/google";
 import "./globals.css";
 import { SantaSessionProvider } from "@/context/SantaSessionContext";
 import { BusinessInfoProvider } from "@/context/BusinessInfoContext";
+import { FunnelTracker } from "@/components/FunnelTracker";
 import { DesktopBusinessFooter } from "@/components/BusinessFooter";
 import { getBusinessInfo } from "@/lib/businessInfo";
 
@@ -47,6 +48,7 @@ export default function RootLayout({
       <body className="font-sans antialiased selection:bg-[#DFBC68]/30 selection:text-[#F7F2E7]">
         <BusinessInfoProvider value={getBusinessInfo()}>
         <SantaSessionProvider>
+          <FunnelTracker />
           <div className="relative min-h-dvh w-full flex flex-col items-center justify-center bg-[#050912] sm:py-5 overflow-hidden">
             {/* 데스크톱 뷰에서 모바일 프레임을 감싸는 절제된 야간 분위기 조명 */}
             <div

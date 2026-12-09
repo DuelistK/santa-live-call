@@ -13,12 +13,14 @@ import {
   ChevronRight,
   Download,
   Film,
+  Share2,
 } from "lucide-react";
 import { NorthPoleBackdrop } from "@/components/NorthPoleBackdrop";
 import { BottomTabNav } from "@/components/BottomTabNav";
 import { useSantaSession } from "@/context/SantaSessionContext";
 import { SantaLetterRecord } from "@/types/commerce";
 import { generateGoodChildCertificateBlob } from "@/utils/certificateGenerator";
+import { shareHighlightVideo } from "@/utils/shareHighlightVideo";
 
 export default function MemoriesPage() {
   const router = useRouter();
@@ -161,13 +163,30 @@ export default function MemoriesPage() {
                 <Film className="w-4 h-4 text-[#DFBC68]" />
                 <span>최근 통화 하이라이트 영상</span>
               </span>
-              <a
-                href={recordedVideoUrl}
-                download={`santa-highlight-${childName}.${recordedVideoExt || "webm"}`}
-                className="text-[11px] text-[#DFBC68] underline"
-              >
-                다운로드
-              </a>
+              <span className="inline-flex items-center gap-3 shrink-0 whitespace-nowrap">
+                <a
+                  href={recordedVideoUrl}
+                  download={`santa-highlight-${childName}.${recordedVideoExt || "webm"}`}
+                  className="inline-flex items-center gap-1 text-[11px] text-[#DFBC68]"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>저장</span>
+                </a>
+                <button
+                  type="button"
+                  onClick={() =>
+                    shareHighlightVideo({
+                      videoUrl: recordedVideoUrl,
+                      filename: `santa-highlight-${childName}.${recordedVideoExt || "webm"}`,
+                      childName,
+                    })
+                  }
+                  className="inline-flex items-center gap-1 text-[11px] text-[#DFBC68] cursor-pointer"
+                >
+                  <Share2 className="w-3.5 h-3.5" />
+                  <span>공유</span>
+                </button>
+              </span>
             </div>
             <video
               src={recordedVideoUrl}

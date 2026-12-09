@@ -26,6 +26,15 @@ import {
 interface AdminOverviewData {
   filter: "all" | "live" | "test";
   mockPaymentAllowed: boolean;
+  liveCalls: { active: number; max: number | null };
+  funnel: Array<{
+    key: string;
+    label: string;
+    today: number;
+    yesterday: number;
+    last7: number;
+    last14: number;
+  }>;
   metrics: {
     totalUsers: number;
     activeSubscriptions: number;
@@ -52,7 +61,7 @@ interface AdminOverviewData {
   auditLogs: AdminAuditLog[];
 }
 
-type AdminSection = "products" | "orders" | "users" | "calls" | "audit";
+type AdminSection = "products" | "orders" | "users" | "calls" | "funnel" | "audit";
 
 export default function AdminPage() {
   const router = useRouter();
@@ -361,6 +370,7 @@ export default function AdminPage() {
               { id: "orders", label: "결제·환불·구독" },
               { id: "users", label: "사용자 이용권" },
               { id: "calls", label: "통화·API원가" },
+              { id: "funnel", label: "가입·결제 흐름" },
               { id: "audit", label: "감사 로그" },
             ] as const
           ).map((t) => (
@@ -573,6 +583,13 @@ export default function AdminPage() {
         {/* 4. 통화 사용량 & API 원가 추적 */}
         {overview && section === "calls" && (
           <section className="space-y-2">
+            <div className="rounded-xl bg-[#121C30] border border-[#DFBC68]/30 p-3 text-xs flex justify-between">
+              <span className="text-[#C9C1B0]">지금 통화 중 (모든 사용자)</span>
+              <span className="font-semibold text-[#EDD18B] tabular-nums">
+                {overview.liveCalls.active}건 · 상한{" "}
+                {overview.liveCalls.max === null ? "없음 (MAX_CONCURRENT_CALLS 미설정)" : `${overview.liveCalls.max}건`}
+              </span>
+            </div>
             {overview.callSessions.map((c) => (
               <div
                 key={c.id}
@@ -591,6 +608,47 @@ export default function AdminPage() {
                 </div>
               </div>
             ))}
+          </section>
+        )}
+
+        {/* 가입·결제 흐름: 단계별 수와 방문 대비 비율 (최근 7일) */}
+        {overview && section === "funnel" && (
+          <section className="space-y-2">
+            <div className="rounded-xl bg-[#121C30] border border-white/10 p-3 overflow-x-auto">
+              <table className="w-full text-[11px] tabular-nums">
+                <thead>
+                  <tr className="text-[#C9C1B0] text-left">
+                    <th className="py-1.5 pr-2 font-semibold">단계</th>
+                    <th className="py-1.5 px-1.5 font-semibold text-right">오늘</th>
+                    <th className="py-1.5 px-1.5 font-semibold text-right">어제</th>
+                    <th className="py-1.5 px-1.5 font-semibold text-right">7일</th>
+                    <th className="py-1.5 px-1.5 font-semibold text-right">방문 대비</th>
+                    <th className="py-1.5 pl-1.5 font-semibold text-right">14일</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-white/5 text-[#F7F2E7]">
+                  {overview.funnel.map((f) => {
+                    const visits7 = overview.funnel.find((x) => x.key === "visit")?.last7 || 0;
+                    return (
+                      <tr key={f.key}>
+                        <td className="py-1.5 pr-2 whitespace-nowrap">{f.label}</td>
+                        <td className="py-1.5 px-1.5 text-right">{f.today}</td>
+                        <td className="py-1.5 px-1.5 text-right">{f.yesterday}</td>
+                        <td className="py-1.5 px-1.5 text-right font-semibold text-[#EDD18B]">{f.last7}</td>
+                        <td className="py-1.5 px-1.5 text-right text-[#C9C1B0]">
+                          {visits7 > 0 ? `${((f.last7 / visits7) * 100).toFixed(1)}%` : "-"}
+                        </td>
+                        <td className="py-1.5 pl-1.5 text-right">{f.last14}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+            <p className="text-[10px] text-[#C9C1B0] leading-relaxed">
+              방문·로그인 화면·상점·결제 화면·통화 화면은 브라우저당 하루 한 번 센 수, 나머지는 그날 해당 행동을 한
+              사용자 수입니다 (한국 시간 기준, 위 데이터 필터 적용). 개인을 알아볼 수 있는 정보는 저장하지 않습니다.
+            </p>
           </section>
         )}
 

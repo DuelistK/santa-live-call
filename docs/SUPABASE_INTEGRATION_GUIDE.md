@@ -73,6 +73,7 @@ node --env-file=.env.local scripts/cleanup-test-data.mjs
 7. `frontend/db/migrations/postgres/007_trim_10m_features.sql` (10분권 혜택 문구 정리)
 8. `frontend/db/migrations/postgres/008_trim_5m_features.sql` (5분권 혜택 문구 정리)
 9. `frontend/db/migrations/postgres/009_paid_letters.sql` (산타 편지 유료화: 편지 횟수·편지지 등급 컬럼과 상품 문구)
+10. `frontend/db/migrations/postgres/010_funnel_daily.sql` (가입·결제 흐름 이탈 측정 집계 테이블, RLS 적용)
 
 ### 연결 정상 확인
 앱 실행 후 `GET /api/health/db` 호출 시 다음 응답이 반환되면 성공입니다:

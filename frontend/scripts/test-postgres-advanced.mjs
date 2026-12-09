@@ -48,11 +48,12 @@ async function run() {
       await pg.exec(fs.readFileSync(path.join(migrationsDir, f), "utf-8"));
     }
 
-    // RLS 활성화 테이블 수 확인 (15개 전체 활성화)
+    // RLS 확인: public 스키마의 모든 테이블이 RLS 활성화 상태여야 한다 (테이블이 늘어도 빠짐없이)
     const rlsRes = await pg.query(
-      "SELECT COUNT(*)::int AS cnt FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relkind = 'r' AND c.relrowsecurity = true"
+      "SELECT COUNT(*)::int AS total, COUNT(*) FILTER (WHERE c.relrowsecurity)::int AS cnt FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relkind = 'r'"
     );
-    assert.equal(rlsRes.rows[0].cnt, 15, "All 15 tables must have RLS enabled");
+    assert.ok(rlsRes.rows[0].total >= 16, "001의 15개 + 010 funnel_daily 테이블이 있어야 한다");
+    assert.equal(rlsRes.rows[0].cnt, rlsRes.rows[0].total, "All public tables must have RLS enabled");
 
     // 트랜잭션 중간 실패 시 전체 롤백 검증
     await pg.query("INSERT INTO users (id) VALUES ($1)", ["usr_rb_1"]);

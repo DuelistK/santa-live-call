@@ -51,6 +51,7 @@ type PaymentProviderWithOrderLookup = PaymentProvider & {
   >;
 };
 import { SHOW_SUBSCRIPTIONS } from "@/lib/features";
+import { kstDay } from "@/lib/funnel";
 
 // =========================================================================
 // PostgreSQL Row -> 도메인 객체 매퍼 (TIMESTAMPTZ Date/String & JSONB 양방향 호환)
@@ -2059,6 +2060,34 @@ export async function getUserCommerceSummary(params: {
 // =========================================================================
 // 영상통화 이용권 검증 · 여러 기기 동시 통화 방지 · 세션 발급
 // =========================================================================
+/** 서버 전체 동시 통화 상한 (MAX_CONCURRENT_CALLS). 비어 있거나 0이면 제한하지 않는다 */
+export function getMaxConcurrentCalls(): number | null {
+  const n = Number(process.env.MAX_CONCURRENT_CALLS || "");
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : null;
+}
+
+/**
+ * 지금 산타와 이어져 있거나 막 발급된 통화 수 (모든 사용자 합계).
+ * 발급 후 60초 안에 연결되지 않은 세션과 하트비트가 45초 넘게 끊긴 세션은 세지 않는다.
+ */
+export async function countLiveCalls(db: DbClient): Promise<number> {
+  const now = Date.now();
+  const row = await db.queryOne<{ n: number | string }>(
+    `SELECT COUNT(*) AS n FROM call_sessions
+     WHERE deducted_at IS NULL
+       AND (
+         (status = 'issued' AND created_at >= $1)
+         OR (status IN ('connected', 'conversation_started')
+             AND COALESCE(last_heartbeat_at, started_at, created_at) >= $2)
+       )`,
+    [new Date(now - 60_000).toISOString(), new Date(now - 45_000).toISOString()]
+  );
+  return Number(row?.n || 0);
+}
+
+/** 동시 통화 상한 확인용 전역 잠금 번호 (pg_advisory_xact_lock) */
+const CALL_CAPACITY_LOCK_KEY = 731_225;
+
 export async function authorizeCallSession(params: {
   userId: string;
   roomName: string;
@@ -2068,7 +2097,7 @@ export async function authorizeCallSession(params: {
   | { ok: true; session: CallSessionRecord; balance: UsageBalance }
   | {
       ok: false;
-      code: "INSUFFICIENT_BALANCE" | "CONCURRENT_CALL_ACTIVE";
+      code: "INSUFFICIENT_BALANCE" | "CONCURRENT_CALL_ACTIVE" | "SANTA_BUSY";
       message: string;
       balance: UsageBalance;
       activeSessionId?: string;
@@ -2109,6 +2138,21 @@ export async function authorizeCallSession(params: {
         message: "남은 영상통화 시간이 부족합니다. 보호자님께서 이용권을 충전해 주세요.",
         balance,
       };
+    }
+
+    // 서버 전체 동시 통화 상한: 아바타·음성 업체의 동시 접속 한도를 넘지 않도록 대기시킨다.
+    // 여러 인스턴스가 동시에 세고 발급하면 상한을 넘을 수 있으므로 전역 잠금으로 한 줄로 세운다.
+    const maxCalls = getMaxConcurrentCalls();
+    if (maxCalls !== null) {
+      await tx.queryOne("SELECT pg_advisory_xact_lock($1)", [CALL_CAPACITY_LOCK_KEY]);
+      if ((await countLiveCalls(tx)) >= maxCalls) {
+        return {
+          ok: false as const,
+          code: "SANTA_BUSY" as const,
+          message: "산타할아버지가 지금 다른 친구와 통화 중이에요. 잠시 뒤 다시 걸어 주세요.",
+          balance,
+        };
+      }
     }
 
     const sessionId = generateId("call");
@@ -2465,6 +2509,77 @@ export async function adminSaveProduct(params: {
   });
 }
 
+/**
+ * 가입·결제 흐름 단계별 수 (오늘·어제·최근 7일·최근 14일, KST).
+ * 화면 단계는 funnel_daily(브라우저당 하루 1회), 나머지는 실제 데이터에서 하루 단위 사용자 수로 센다.
+ */
+export async function getFunnelSummary(dataFilter: "all" | "live" | "test" = "all") {
+  const db = await getDb();
+  const DAYS = 14;
+  const today = kstDay();
+  const startDay = kstDay(new Date(Date.now() - (DAYS - 1) * 86_400_000));
+  const sinceIso = new Date(`${startDay}T00:00:00+09:00`).toISOString();
+  const testAnd =
+    dataFilter === "live" ? "AND is_test = FALSE" : dataFilter === "test" ? "AND is_test = TRUE" : "";
+  const kst = (col: string) => `to_char((${col} AT TIME ZONE 'UTC') + INTERVAL '9 hours', 'YYYY-MM-DD')`;
+  type Row = { day: string; n: number | string };
+  const perDay = (table: string, col: string, distinctUsers: boolean, extra = "") =>
+    db.query<Row>(
+      `SELECT ${kst(col)} AS day, ${distinctUsers ? "COUNT(DISTINCT user_id)" : "COUNT(*)"} AS n
+       FROM ${table} WHERE ${col} >= $1 ${extra} GROUP BY 1`,
+      [sinceIso]
+    );
+
+  const [clientRows, signups, orders, paid, calls, letters] = await Promise.all([
+    db.query<Row & { step: string }>(
+      "SELECT to_char(day, 'YYYY-MM-DD') AS day, step, count AS n FROM funnel_daily WHERE day >= $1",
+      [startDay]
+    ),
+    perDay("users", "linked_at", false),
+    perDay("orders", "created_at", true, testAnd),
+    perDay("payments", "approved_at", true, testAnd),
+    perDay("call_sessions", "conversation_started_at", true, testAnd),
+    perDay("santa_letters", "created_at", true),
+  ]);
+
+  const byStep: Record<string, Row[]> = {
+    signup: signups,
+    order: orders,
+    paid,
+    call_started: calls,
+    letter: letters,
+  };
+  for (const r of clientRows) (byStep[r.step] ||= []).push(r);
+
+  const yesterday = kstDay(new Date(Date.now() - 86_400_000));
+  const day7 = kstDay(new Date(Date.now() - 6 * 86_400_000));
+  const STEPS: Array<{ key: string; label: string }> = [
+    { key: "visit", label: "방문" },
+    { key: "login_view", label: "로그인 화면" },
+    { key: "signup", label: "회원 가입" },
+    { key: "store_view", label: "상점" },
+    { key: "checkout_view", label: "결제 화면" },
+    { key: "order", label: "주문 생성" },
+    { key: "paid", label: "결제 완료" },
+    { key: "call_view", label: "통화 화면" },
+    { key: "call_started", label: "통화 시작" },
+    { key: "letter", label: "편지 쓰기" },
+  ];
+  return STEPS.map(({ key, label }) => {
+    const rows = byStep[key] || [];
+    const sum = (from: string, to = today) =>
+      rows.filter((r) => r.day >= from && r.day <= to).reduce((acc, r) => acc + Number(r.n || 0), 0);
+    return {
+      key,
+      label,
+      today: sum(today),
+      yesterday: sum(yesterday, yesterday),
+      last7: sum(day7),
+      last14: sum(startDay),
+    };
+  });
+}
+
 export async function getAdminOverview(dataFilter: "all" | "live" | "test" = "all") {
   const db = await getDb();
   const isTestWhere =
@@ -2537,9 +2652,13 @@ export async function getAdminOverview(dataFilter: "all" | "live" | "test" = "al
     .reduce((acc, r) => acc + r.amount, 0);
   const totalCallSeconds = callSessions.reduce((acc, c) => acc + c.billedSeconds, 0);
   const totalApiCostKrw = callSessions.reduce((acc, c) => acc + c.estimatedApiCostKrw, 0);
+  const liveCalls = { active: await countLiveCalls(db), max: getMaxConcurrentCalls() };
+  const funnel = await getFunnelSummary(dataFilter);
 
   return {
     filter: dataFilter,
+    liveCalls,
+    funnel,
     mockPaymentAllowed: isMockPaymentAllowed(),
     metrics: {
       totalUsers: users.length,

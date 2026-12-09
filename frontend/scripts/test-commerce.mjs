@@ -839,6 +839,31 @@ async function run() {
     }
   });
 
+  // 9-b. 가입·결제 흐름 측정: 정해진 단계만 받고, 사용자를 만들지 않으며, 관리자 현황에 집계된다
+  await check("9-b. 이탈 측정 (단계 검증 · 사용자 미생성 · 관리자 집계 · 동시 통화 수 표시)", async () => {
+    const before = await api("/api/admin/overview", { headers: { "x-admin-key": ADMIN_KEY } });
+    assert.equal(before.status, 200);
+    const storeBefore = before.json.funnel.find((f) => f.key === "store_view").today;
+    assert.ok(typeof before.json.liveCalls.active === "number");
+
+    const bad = await api("/api/funnel", { method: "POST", body: { step: "drop_table" } });
+    assert.equal(bad.status, 400);
+
+    const res = await fetch(`${BASE}/api/funnel`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ step: "store_view" }),
+    });
+    assert.equal(res.status, 204);
+    assert.equal(res.headers.get("set-cookie"), null);
+
+    const after = await api("/api/admin/overview", { headers: { "x-admin-key": ADMIN_KEY } });
+    const storeAfter = after.json.funnel.find((f) => f.key === "store_view").today;
+    assert.equal(storeAfter, storeBefore + 1);
+    // 결제 완료 단계는 실제 결제 데이터에서 센다 (앞선 테스트들의 결제가 있으므로 1 이상)
+    assert.ok(after.json.funnel.find((f) => f.key === "paid").today >= 1);
+  });
+
   // 10. 아이 프로필별 편지/어드벤트 격리 & 구매 복원
   await check("10. 아이 프로필별 데이터 격리 (산타 편지·어드벤트) · 구매 복원", async () => {
     // 편지는 이용권의 편지 횟수가 있어야 쓸 수 있으므로 5분권(편지 1통)을 산 회원으로 확인한다

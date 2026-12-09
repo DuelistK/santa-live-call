@@ -69,7 +69,8 @@ santa/
     │       ├── 006_upsell_30m_validity.sql       # 30분권 판매 유도: 10분권 유효기간 90일(30분권 180일), 30분권 '매일 산타와 통화' 문구
     │       ├── 007_trim_10m_features.sql         # 10분권 혜택 문구에서 상점 상단과 겹치는 '연결 실패 시 차감 없음' 제거
     │       ├── 008_trim_5m_features.sql          # 5분권 혜택 문구의 겹치는 차감 안내 2줄 제거
-    │       └── 009_paid_letters.sql              # 산타 편지 유료화: 이용권별 편지 횟수(5분 1·10분 2·30분 3통)·편지지 등급 컬럼
+    │       ├── 009_paid_letters.sql              # 산타 편지 유료화: 이용권별 편지 횟수(5분 1·10분 2·30분 3통)·편지지 등급 컬럼
+    │       └── 010_funnel_daily.sql              # 가입·결제 흐름 단계별 하루 방문 수 집계 (개인 식별 정보 없음)
     ├── scripts/                        # `node`로 직접 실행 (package.json scripts에 미등록)
     │   ├── migrate-postgres.mjs              # 마이그레이션 적용 (DIRECT_URL, IPv4 환경은 Session Pooler 폴백)
     │   ├── migrate-sqlite-to-postgres.mjs    # 기존 SQLite 데이터 → PostgreSQL 이전 + 체크섬 검증
@@ -96,7 +97,7 @@ santa/
         │   │   ├── page.tsx                    # 이용권·정기 구독·시즌 패스 상품 목록
         │   │   ├── checkout/page.tsx           # 주문 생성 → 결제 승인
         │   │   └── account/page.tsx            # 잔여 시간·구매 내역·환불·구독 해지·구매 복원
-        │   ├── admin/page.tsx                  # 관리자 콘솔 (상품·가격, 이용권, 결제·환불, 통화 원가, 감사 로그)
+        │   ├── admin/page.tsx                  # 관리자 콘솔 (상품·가격, 이용권, 결제·환불, 통화 원가, 동시 통화 수, 가입·결제 흐름, 감사 로그)
         │   ├── legal/page.tsx                  # 이용약관·개인정보처리방침(처리위탁·국외 이전 표 PROCESSORS)·환불 정책
         │   └── api/
         │       ├── auth/{email,session,logout,test-login}/ # 이메일 로그인·가입, 로그인 상태, 로그아웃, 비운영 전용 테스트 로그인
@@ -106,12 +107,14 @@ santa/
         │       ├── payments/                   # orders, confirm, refund, restore, subscriptions/[id], webhook/[provider]
         │       ├── letters/route.ts            # 산타 편지 저장·조회 (회원 전용, 편지 1통 차감, 편지지 등급 확인, Gemini AI 답장·실패 시 고정 문장)
         │       ├── advent/route.ts             # 어드벤트 캘린더(12/1~12/25) 수령 기록
+        │       ├── funnel/route.ts             # 가입·결제 흐름 단계 수 +1 (브라우저당 하루 1회, 사용자 생성 없음)
         │       ├── admin/{auth,overview,products}/ # 관리자 인증(ADMIN_ACCESS_KEY)·현황·상품 관리
         │       ├── health/db/route.ts          # DB 연결 헬스체크
         │       ├── report-summary/route.ts     # 대화록 → Gemini 구조화 요약 (현재 호출하는 곳 없음)
         │       └── vision-comment/route.ts     # 카메라 스냅샷 → 산타 칭찬 멘트 (현재 호출하는 곳 없음)
         ├── components/
         │   ├── BottomTabNav.tsx                # 하단 4탭 내비게이션: 홈 · 산타 편지 · 산타 추적 · 추억
+        │   ├── FunnelTracker.tsx               # 화면 이동을 보고 이탈 측정 단계를 브라우저당 하루 한 번 서버에 알림 (레이아웃에 장착)
         │   ├── EveSpecialTracker.tsx           # 시즌 패스 혜택: 12/24~25 프리미엄 회원 전용 이브 실시간 썰매 추적 (개발 환경은 ?eveAt=로 미리보기)
         │   ├── BusinessFooter.tsx              # 사업자 정보·정책 링크 (모바일은 각 화면 맨 아래, PC는 앱 프레임 바깥 아래, /call·/admin 제외)
         │   ├── SantaStoryIntro.tsx             # 첫 진입 3막 동화 온보딩 + 노트 입력 위저드
@@ -126,6 +129,7 @@ santa/
         │   ├── auth.ts                         # HMAC 서명 HttpOnly 세션 쿠키(santa_uid_session), 회원 계정 연결·결제 회원 확인, 관리자 인증, 로그 마스킹
         │   ├── supabaseAuth.ts                 # 서버 전용 Supabase Auth 클라이언트, 로그인 완료 처리
         │   ├── features.ts                     # 노출 스위치 (SHOW_SUBSCRIPTIONS=false: 정기 구독 상품·안내를 숨기고 서버도 구독 주문을 거절)
+        │   ├── funnel.ts                       # 이탈 측정 화면 단계 목록과 KST 날짜 계산 (브라우저·서버 공용)
         │   ├── businessInfo.ts                 # 사업자 정보를 BUSINESS_* 환경변수에서 읽음 (실제 값은 저장소에 두지 않음)
         │   └── payments/
         │       ├── service.ts                  # 주문·결제 승인·웹훅·환불·구독·통화 권한/정산·관리자 기능 (커머스 로직 대부분)
@@ -136,7 +140,8 @@ santa/
         │   ├── santa.ts                        # SecretSantaNote, SantaAvatarMode, SantaReportData 등
         │   └── commerce.ts                     # 상품·결제·구독·권한·사용량 원장·통화 세션·감사 로그 타입
         └── utils/
-            └── certificateGenerator.ts         # 착한 어린이 임명장 이미지 생성 (memories 화면에서 사용)
+            ├── certificateGenerator.ts         # 착한 어린이 임명장 이미지 생성 (memories 화면에서 사용)
+            └── shareHighlightVideo.ts          # 하이라이트 영상 휴대폰 공유창 보내기, 안 되면 다운로드 (리포트·추억 화면)
 ```
 
 상태 저장 위치는 두 갈래입니다.
@@ -185,6 +190,8 @@ santa/
    - 정기 구독(`subscription` 상품)은 지금 화면에서 숨겨 둡니다 (`lib/features.ts`의 `SHOW_SUBSCRIPTIONS`). 서버 API·DB 상품·관리자 콘솔은 그대로이며, 스위치를 `true`로 바꾸면 스토어 탭·비교 표·구독 관리·환불 정책 문구가 다시 보입니다.
    - 통화 시간은 서버가 잽니다. 프론트가 `call-sessions/[id]/event`로 `connected` → `conversation_started` → `heartbeat` → `end`(또는 `failed`)를 보내고, 남은 시간이 60초·30초일 때와 소진됐을 때 `warning`을 돌려줍니다.
    - 차감은 `conversation_started` 이후 시간만 합니다. 대화 시작 전에 끝나거나 연결에 실패하면 0초 차감입니다. 하트비트가 45초 넘게 끊긴 세션은 다음 통화 권한 확인 때 자동 정산됩니다.
+   - **동시 통화 상한:** `MAX_CONCURRENT_CALLS`를 넣으면 서버 전체에서 그 수까지만 통화를 발급합니다. 넘으면 503 `SANTA_BUSY`로 응답하고, 통화 화면은 아이에게 '산타할아버지가 다른 친구와 통화 중이에요' 대기 화면을 보여 주며 20초마다 자동으로 다시 겁니다. 발급 후 60초 안에 연결되지 않은 세션과 하트비트가 45초 넘게 끊긴 세션은 세지 않고, 세고 발급하는 사이는 `pg_advisory_xact_lock`으로 한 줄로 세웁니다. 비어 있으면 제한하지 않으므로 Anam·ElevenLabs·LiveKit 등 요금제의 동시 접속 한도 중 가장 작은 값으로 맞춥니다. 관리자 콘솔 '통화·API원가' 탭 맨 위에 지금 통화 수와 상한이 보입니다.
+   - **이탈 측정:** 레이아웃의 `FunnelTracker`가 방문·로그인 화면·상점·결제 화면·통화 화면을 브라우저당 하루 한 번 `/api/funnel`로 알리고 `funnel_daily`에 날짜·단계별 수만 쌓습니다 (사용자 ID·IP 저장 없음, 사용자 행 생성 없음). 회원 가입·주문·결제 완료·통화 시작·편지는 실제 데이터에서 그날 사용자 수로 셉니다. 관리자 콘솔 '가입·결제 흐름' 탭에서 오늘·어제·7일·14일과 방문 대비 비율을 봅니다.
    - 결제 승인·웹훅은 멱등 처리하고, 환불하면 지급했던 이용권을 회수합니다. 잔액은 `usage_ledger` 원장으로 다시 계산합니다 (`recomputeUserBalanceTx`).
    - 환불은 남은 이용분 비례입니다. 환불액은 결제 금액 × 남은 비율(시간·횟수 중 작은 쪽)이고 1원 미만은 버립니다. 미사용이면 전액, 통화 중이면 거절(`REFUND_BLOCKED_CALL_IN_PROGRESS`). 관리자만 `fullRefund`로 전액 환불할 수 있습니다.
    - 토스 상점관리자에서 직접 취소한 결제는 웹훅(`payment.cancelled`)으로 받아 취소 비율만큼 이용권을 회수합니다 (`syncExternalCancelTx`).
@@ -218,7 +225,7 @@ santa/
 
 - **Backend (`backend/.env`):** `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET` (livekit-agents 기본), `DEEPGRAM_API_KEY`, `LLM_PROVIDER`(`deepseek` | `openai` | `gemini`), `DEEPSEEK_API_KEY`, `DEEPSEEK_MODEL`, `DEEPSEEK_BASE_URL`, `OPENAI_API_KEY`, `OPENAI_MODEL`, `GOOGLE_API_KEY`, `GEMINI_MODEL`, `ELEVENLABS_API_KEY`(또는 `ELEVEN_API_KEY`), `ELEVENLABS_VOICE_ID`, `ELEVENLABS_MODEL`, `AVATAR_PROVIDER`, `ANAM_API_KEY`, `ANAM_AVATAR_ID`, `SIMLI_API_KEY`, `SIMLI_FACE_ID`, `LEMONSLICE_API_KEY`, `LEMONSLICE_AVATAR_ID`, `LEMONSLICE_AGENT_IMAGE_URL`, `LIVEAVATAR_API_KEY`(또는 `HEYGEN_API_KEY`), `LIVEAVATAR_AVATAR_ID`
 - **Frontend (`frontend/.env.local`):**
-  - 통화·AI: `LIVEKIT_URL`(또는 `NEXT_PUBLIC_LIVEKIT_URL`), `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, `GOOGLE_API_KEY`(또는 `GEMINI_API_KEY`), `GEMINI_MODEL`
+  - 통화·AI: `LIVEKIT_URL`(또는 `NEXT_PUBLIC_LIVEKIT_URL`), `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, `GOOGLE_API_KEY`(또는 `GEMINI_API_KEY`), `GEMINI_MODEL`, `MAX_CONCURRENT_CALLS`(서버 전체 동시 통화 상한, 비우면 제한 없음)
   - DB: `DATABASE_URL`(Transaction Pooler `:6543`), `DIRECT_URL`(마이그레이션용 `:5432`), `PG_POOL_MAX`, `PG_CONNECT_TIMEOUT_SEC`, `PG_QUERY_TIMEOUT_MS`(기본 10000), `PG_TX_TIMEOUT_MS`(기본 20000), `PG_IDLE_RECYCLE_MS`(기본 15000), `PGSSLMODE`, `SANTA_AUTO_MIGRATE`(운영은 `false`), `SANTA_LOCAL_TEST_PGLITE`, `SANTA_PGLITE_DIR`
   - 인증·체험: `SANTA_SESSION_SECRET`(32바이트 이상), `ADMIN_ACCESS_KEY`, `WELCOME_TRIAL_SECONDS`, `SUPABASE_URL`, `SUPABASE_ANON_KEY`(로그인용, `NEXT_PUBLIC_` 없이 서버 전용), `SUPABASE_SECRET_KEY`(운영 권장, `sb_secret_` 키가 있으면 anon 키 대신 쓰고 사용자 IP를 `sb-forwarded-for`로 전달), `REVIEW_LOGIN_EMAIL`·`REVIEW_LOGIN_PASSWORD`(PG 심사 기간에만)
   - 사업자 정보: `BUSINESS_NAME`, `BUSINESS_REPRESENTATIVE`, `BUSINESS_REGISTRATION_NUMBER`, `BUSINESS_ADDRESS`, `BUSINESS_MAIL_ORDER_REPORT`, `BUSINESS_PHONE`, `BUSINESS_EMAIL`, `BUSINESS_HOSTING_PROVIDER`, `BUSINESS_PRIVACY_OFFICER`, `BUSINESS_PRIVACY_OFFICER_EMAIL`, `BUSINESS_INFO_CHECK_URL`, `BUSINESS_SITE_URL` (값이 없는 줄은 화면에 표시하지 않음)
