@@ -37,14 +37,14 @@ export async function POST(req: NextRequest) {
 
     if (!auth.ok) {
       const status = auth.code === "CONCURRENT_CALL_ACTIVE" ? 409 : 402;
-      // 비로그인 사용자는 체험 시간을 받지 못하므로, 시간이 없으면 결제 대신 로그인(무료 체험 3분)으로 안내
-      const loginForTrial = auth.code === "INSUFFICIENT_BALANCE" && !user.isMember;
+      // 이용권은 회원만 살 수 있으므로, 시간이 없는 비로그인 사용자는 결제 대신 로그인부터 안내
+      const loginForCall = auth.code === "INSUFFICIENT_BALANCE" && !user.isMember;
       const errRes = NextResponse.json(
         {
-          error: loginForTrial
-            ? "보호자 로그인 후 무료 체험 통화를 이용할 수 있어요."
+          error: loginForCall
+            ? "보호자 로그인 후 이용권을 준비하면 산타와 통화할 수 있어요."
             : auth.message,
-          code: loginForTrial ? "LOGIN_REQUIRED_FOR_TRIAL" : auth.code,
+          code: loginForCall ? "LOGIN_REQUIRED_FOR_CALL" : auth.code,
           balance: auth.balance,
           activeSessionId: auth.activeSessionId,
         },

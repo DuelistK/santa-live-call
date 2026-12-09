@@ -117,7 +117,7 @@ export async function getExistingSessionUser(req: NextRequest): Promise<SessionU
 /**
  * 요청 쿠키(또는 개발/테스트 전용 헤더 x-santa-test-user-id)에서
  * 서버 검증된 사용자를 비동기로 로드하거나 원자적으로 신규 생성합니다.
- * 비로그인 사용자에게는 체험 시간을 주지 않습니다. 체험 시간은 첫 로그인 때 계정당 한 번 지급합니다 (linkAuthIdentity).
+ * 비로그인 사용자에게는 체험 시간을 주지 않습니다. 체험 시간을 켜 두면 첫 로그인 때 계정당 한 번 지급합니다 (linkAuthIdentity).
  */
 export async function getOrCreateSessionUser(req: NextRequest): Promise<SessionUser> {
   const existing = await getExistingSessionUser(req);
@@ -185,11 +185,12 @@ async function insertUserTx(
 }
 
 /**
- * 무료 체험 시간을 계정당 한 번 지급합니다. 멱등 키 welcome:<userId>가 이미 있으면
+ * 무료 체험 시간을 계정당 한 번 지급합니다. 기본값은 0초(체험 없음)이고, WELCOME_TRIAL_SECONDS를 넣으면 켜집니다.
+ * 멱등 키 welcome:<userId>가 이미 있으면
  * (예: 이 변경 전에 비로그인 방문으로 이미 받은 사용자) 다시 주지 않습니다.
  */
 async function grantWelcomeTrialTx(tx: DbClient, userId: string): Promise<void> {
-  const trialSeconds = Math.max(0, parseInt(process.env.WELCOME_TRIAL_SECONDS || "180", 10) || 0);
+  const trialSeconds = Math.max(0, parseInt(process.env.WELCOME_TRIAL_SECONDS || "0", 10) || 0);
   if (trialSeconds <= 0) return;
   const now = new Date().toISOString();
   const isTest = process.env.NODE_ENV !== "production";

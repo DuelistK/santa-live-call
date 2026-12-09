@@ -510,7 +510,7 @@ export default function CallPage() {
   const [connDetails, setConnDetails] = useState<ConnectionDetailsResponse | null>(null);
   const [connectionError, setConnectionError] = useState<string | null>(null);
   const [accessBlock, setAccessBlock] = useState<{
-    code: "INSUFFICIENT_BALANCE" | "CONCURRENT_CALL_ACTIVE" | "LOGIN_REQUIRED_FOR_TRIAL";
+    code: "INSUFFICIENT_BALANCE" | "CONCURRENT_CALL_ACTIVE" | "LOGIN_REQUIRED_FOR_CALL";
     message: string;
   } | null>(null);
   const [showStoreGate, setShowStoreGate] = useState(false);
@@ -717,7 +717,7 @@ export default function CallPage() {
       });
       if (res.status === 402 || res.status === 409) {
         const errData = (await res.json()) as {
-          code?: "INSUFFICIENT_BALANCE" | "CONCURRENT_CALL_ACTIVE" | "LOGIN_REQUIRED_FOR_TRIAL";
+          code?: "INSUFFICIENT_BALANCE" | "CONCURRENT_CALL_ACTIVE" | "LOGIN_REQUIRED_FOR_CALL";
           error?: string;
         };
         setAccessBlock({
@@ -1735,9 +1735,9 @@ export default function CallPage() {
     "산타할아버지 진짜 있어요?",
   ];
 
-  // 이용권 시간 부족(402)·비로그인 체험 안내(402) 또는 동시 통화 중(409): 아이에게 결제 압박을 주지 않고 부드럽게 보호자에게 안내
+  // 이용권 시간 부족(402)·비로그인 로그인 안내(402) 또는 동시 통화 중(409): 아이에게 결제 압박을 주지 않고 부드럽게 보호자에게 안내
   if (accessBlock) {
-    const needsLogin = accessBlock.code === "LOGIN_REQUIRED_FOR_TRIAL";
+    const needsLogin = accessBlock.code === "LOGIN_REQUIRED_FOR_CALL";
     const isBalanceShort = accessBlock.code === "INSUFFICIENT_BALANCE" || needsLogin;
     return (
       <div className="relative flex-1 w-full h-full bg-[#0A1120] text-[#F7F2E7] overflow-hidden flex flex-col items-center justify-center px-7 text-center select-none">
@@ -1758,7 +1758,7 @@ export default function CallPage() {
             </h1>
             <p className="text-xs text-[#C9C1B0] leading-relaxed">
               {needsLogin
-                ? "보호자님께 화면을 보여주세요. 보호자님이 로그인하면 산타와 무료로 3분 통화할 수 있어요."
+                ? "보호자님께 화면을 보여주세요. 보호자님이 로그인하고 이용권을 준비하면 산타와 통화할 수 있어요."
                 : isBalanceShort
                 ? "잠시 후 다시 만나기 위해 보호자님께 화면을 보여주세요."
                 : accessBlock.message}
@@ -1772,7 +1772,7 @@ export default function CallPage() {
                 className="w-full h-12 rounded-full bg-[#DFBC68] hover:bg-[#e8ca7e] text-[#0E1628] font-semibold text-xs flex items-center justify-center gap-1.5 transition cursor-pointer"
               >
                 <Lock className="w-3.5 h-3.5" />
-                <span>{needsLogin ? "보호자 로그인하고 무료 체험하기" : "보호자 이용권 확인하기"}</span>
+                <span>{needsLogin ? "보호자 로그인하기" : "보호자 이용권 확인하기"}</span>
               </button>
             ) : (
               <button
@@ -1799,7 +1799,7 @@ export default function CallPage() {
           onClose={() => setShowStoreGate(false)}
           onVerified={() => {
             setShowStoreGate(false);
-            router.push(needsLogin ? "/login?next=%2Fcall" : "/store");
+            router.push(needsLogin ? "/login?next=%2Fstore" : "/store");
           }}
         />
       </div>

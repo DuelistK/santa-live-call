@@ -93,7 +93,7 @@ function LoginContent() {
         <section className="space-y-1.5">
           <h1 className="font-story text-2xl font-bold text-[#F7F2E7]">보호자 로그인</h1>
           <p className="text-xs leading-relaxed text-[#C9C1B0]">
-            처음 로그인하면 산타와 무료로 3분 통화할 수 있어요. 구매한 통화 시간은 다른 기기에서도 그대로 이어서 쓸 수 있어요.
+            로그인하면 구매한 통화 시간을 다른 기기에서도 그대로 이어서 쓸 수 있어요.
           </p>
         </section>
 
