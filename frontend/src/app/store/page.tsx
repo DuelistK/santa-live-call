@@ -58,6 +58,33 @@ function formatPerMinute(p: Product) {
   return `분당 ${Number.isInteger(per) ? "" : "약 "}${Math.round(per).toLocaleString("ko-KR")}원`;
 }
 
+/**
+ * 더 작은 이용권을 여러 장 사는 것보다 얼마나 싼지 (실제 판매가끼리 비교, 정가 할인 표시가 아님).
+ * 이 상품 시간이 나누어떨어지는 가장 큰 작은 이용권과 비교한다. 예: 30분권 vs 10분권 3장
+ */
+function savingsVsSmaller(p: Product, list: Product[]) {
+  if (p.grantCallCount > 0 || p.grantSeconds <= 0) return null;
+  const base = list
+    .filter(
+      (q) =>
+        q.id !== p.id &&
+        q.grantCallCount === 0 &&
+        q.grantSeconds > 0 &&
+        q.grantSeconds < p.grantSeconds &&
+        p.grantSeconds % q.grantSeconds === 0
+    )
+    .sort((a, b) => b.grantSeconds - a.grantSeconds)[0];
+  if (!base) return null;
+  const count = p.grantSeconds / base.grantSeconds;
+  const saving = base.priceAmount * count - p.priceAmount;
+  if (saving <= 0) return null;
+  const amount = formatPrice(saving, p.currency);
+  return {
+    short: `${amount} 절약`,
+    long: `${Math.floor(base.grantSeconds / 60)}분권 ${count}장보다 ${amount} 절약`,
+  };
+}
+
 function formatGrantLabel(p: Product) {
   const mins = Math.floor(p.grantSeconds / 60);
   if (p.grantCallCount > 0) {
@@ -270,6 +297,10 @@ function StoreContent() {
                       <p className={`mt-0.5 text-[10px] font-semibold text-[#F2DA9A] ${p.premiumContent ? "" : "invisible"}`}>
                         + 이브 특전
                       </p>
+                      {/* 작은 이용권 여러 장보다 싼 금액 (없는 상품은 자리만 맞춤) */}
+                      <p className={`mt-0.5 text-[10px] font-semibold text-emerald-300 tabular-nums ${savingsVsSmaller(p, filteredProducts) ? "" : "invisible"}`}>
+                        {savingsVsSmaller(p, filteredProducts)?.short ?? "-"}
+                      </p>
                       {formatPerMinute(p) && (
                         <p className="mt-2 pt-2 border-t border-white/10 text-[10px] text-[#C9C1B0] tabular-nums">
                           {formatPerMinute(p)}
@@ -330,6 +361,11 @@ function StoreContent() {
                     <div className="text-[10px] text-[#C9C1B0]/80">
                       최종 결제금액
                     </div>
+                    {activeTab === "one_time" && savingsVsSmaller(product, filteredProducts) && (
+                      <div className="mt-0.5 text-[10px] font-semibold text-emerald-300">
+                        {savingsVsSmaller(product, filteredProducts)?.long}
+                      </div>
+                    )}
                   </div>
                 </div>
 
@@ -553,6 +589,14 @@ function StoreContent() {
                     <td className="py-2 pr-2 text-[#C9C1B0]">유효기간</td>
                     {compareProducts.map((p) => (
                       <td key={p.id} className="py-2 px-2">{p.validityDays ? `${p.validityDays}일` : "-"}</td>
+                    ))}
+                  </tr>
+                  <tr>
+                    <td className="py-2 pr-2 text-[#C9C1B0]">작은 이용권 대비</td>
+                    {compareProducts.map((p) => (
+                      <td key={p.id} className="py-2 px-2 text-emerald-300 whitespace-nowrap">
+                        {savingsVsSmaller(p, compareProducts)?.short ?? "-"}
+                      </td>
                     ))}
                   </tr>
                   <tr>
