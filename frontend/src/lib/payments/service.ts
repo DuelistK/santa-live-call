@@ -97,6 +97,8 @@ function mapProduct(row: Record<string, unknown>): Product {
     billingCycle: (row.billing_cycle as Product["billingCycle"]) || "none",
     seasonEndAt: toIsoOrNull(row.season_end_at),
     premiumContent: Boolean(row.premium_content),
+    grantLetterCount: Number(row.grant_letter_count || 0),
+    letterThemeRank: Number(row.letter_theme_rank || 0),
     features: parseJsonField<string[]>(row.features_json, []),
     termsSummary: String(row.terms_summary || ""),
     isActive: Boolean(row.is_active),
@@ -181,6 +183,9 @@ function mapEntitlement(row: Record<string, unknown>): EntitlementRecord {
     remainingSeconds: Number(row.remaining_seconds || 0),
     grantedCalls: Number(row.granted_calls || 0),
     remainingCalls: Number(row.remaining_calls || 0),
+    grantedLetters: Number(row.granted_letters || 0),
+    remainingLetters: Number(row.remaining_letters || 0),
+    letterThemeRank: Number(row.letter_theme_rank || 0),
     startsAt: toIso(row.starts_at),
     expiresAt: toIsoOrNull(row.expires_at),
     isTest: Boolean(row.is_test),
@@ -283,7 +288,7 @@ export async function recomputeUserBalanceTx(
 
   await tx.execute(
     `UPDATE entitlements
-     SET status = 'expired', remaining_seconds = 0, remaining_calls = 0, updated_at = $1
+     SET status = 'expired', remaining_seconds = 0, remaining_calls = 0, remaining_letters = 0, updated_at = $1
      WHERE user_id = $2 AND status = 'active' AND expires_at IS NOT NULL AND expires_at <= $3`,
     [now, userId, now]
   );
@@ -302,10 +307,14 @@ export async function recomputeUserBalanceTx(
     total_calls: string | number;
     has_premium: boolean;
     season_until: unknown;
+    total_letters: string | number;
+    letter_rank: string | number;
   }>(
     `SELECT
        COALESCE(SUM(remaining_seconds), 0) AS total_seconds,
        COALESCE(SUM(remaining_calls), 0) AS total_calls,
+       COALESCE(SUM(remaining_letters), 0) AS total_letters,
+       COALESCE(MAX(letter_theme_rank), 0) AS letter_rank,
        COALESCE(BOOL_OR(entitlement_type IN ('premium_content', 'season_pass')), FALSE) AS has_premium,
        MAX(CASE WHEN entitlement_type = 'season_pass' THEN expires_at ELSE NULL END) AS season_until
      FROM entitlements
@@ -324,18 +333,23 @@ export async function recomputeUserBalanceTx(
   const totalCalls = Math.max(0, Number(agg?.total_calls || 0));
   const hasPremium = Boolean(agg?.has_premium) || Boolean(activeSub);
   const seasonUntil = toIsoOrNull(agg?.season_until);
+  const totalLetters = Math.max(0, Number(agg?.total_letters || 0));
+  const letterRank = Math.min(2, Math.max(0, Number(agg?.letter_rank || 0)));
 
   await tx.execute(
     `INSERT INTO usage_balances (
-       user_id, available_seconds, available_calls, has_premium_content, active_season_pass_until, updated_at
-     ) VALUES ($1, $2, $3, $4, $5, $6)
+       user_id, available_seconds, available_calls, has_premium_content, active_season_pass_until,
+       available_letters, letter_theme_rank, updated_at
+     ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
      ON CONFLICT (user_id) DO UPDATE SET
        available_seconds = EXCLUDED.available_seconds,
        available_calls = EXCLUDED.available_calls,
        has_premium_content = EXCLUDED.has_premium_content,
        active_season_pass_until = EXCLUDED.active_season_pass_until,
+       available_letters = EXCLUDED.available_letters,
+       letter_theme_rank = EXCLUDED.letter_theme_rank,
        updated_at = EXCLUDED.updated_at`,
-    [userId, totalSeconds, totalCalls, hasPremium, seasonUntil, now]
+    [userId, totalSeconds, totalCalls, hasPremium, seasonUntil, totalLetters, letterRank, now]
   );
 
   return {
@@ -343,9 +357,36 @@ export async function recomputeUserBalanceTx(
     availableSeconds: totalSeconds,
     availableCalls: totalCalls,
     hasPremiumContent: hasPremium,
+    availableLetters: totalLetters,
+    letterThemeRank: letterRank,
     activeSeasonPassUntil: seasonUntil,
     updatedAt: now,
   };
+}
+
+/**
+ * 산타 편지 1통을 차감한다. 만료가 빠른 이용권부터 쓰며, 호출 전에 사용자 행을 잠가야 한다.
+ * 쓸 수 있는 편지가 없으면 null을 돌려준다.
+ */
+export async function consumeLetterCreditTx(
+  tx: DbClient,
+  userId: string
+): Promise<{ entitlementId: string } | null> {
+  const row = await tx.queryOne<{ id: string; remaining_letters: number }>(
+    `SELECT id, remaining_letters FROM entitlements
+     WHERE user_id = $1 AND status = 'active' AND remaining_letters > 0
+       AND (expires_at IS NULL OR expires_at > $2)
+     ORDER BY expires_at ASC NULLS LAST, created_at ASC
+     LIMIT 1
+     FOR UPDATE`,
+    [userId, new Date().toISOString()]
+  );
+  if (!row) return null;
+  await tx.execute(
+    "UPDATE entitlements SET remaining_letters = remaining_letters - 1, updated_at = $1 WHERE id = $2",
+    [new Date().toISOString(), row.id]
+  );
+  return { entitlementId: String(row.id) };
 }
 
 // =========================================================================
@@ -724,8 +765,9 @@ async function grantEntitlementsForOrderTx(
     `INSERT INTO entitlements (
        id, user_id, source_type, source_id, product_id, entitlement_type,
        status, granted_seconds, remaining_seconds, granted_calls, remaining_calls,
+       granted_letters, remaining_letters, letter_theme_rank,
        starts_at, expires_at, is_test, created_at, updated_at
-     ) VALUES ($1, $2, $3, $4, $5, $6, 'active', $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
+     ) VALUES ($1, $2, $3, $4, $5, $6, 'active', $7, $8, $9, $10, $16, $16, $17, $11, $12, $13, $14, $15)`,
     [
       generateId("ent"),
       order.userId,
@@ -742,6 +784,8 @@ async function grantEntitlementsForOrderTx(
       order.isTest,
       nowIso,
       nowIso,
+      product.grantLetterCount,
+      product.letterThemeRank,
     ]
   );
 
@@ -1150,11 +1194,12 @@ async function syncExternalCancelTx(tx: DbClient, order: Order, pgCancelledAmoun
   for (const e of ents) {
     const takeSec = Math.min(e.remainingSeconds, Math.ceil(e.grantedSeconds * fraction));
     const takeCalls = Math.min(e.remainingCalls, Math.ceil(e.grantedCalls * fraction));
+    const takeLetters = Math.min(e.remainingLetters, Math.ceil(e.grantedLetters * fraction));
     revokedSec += takeSec;
     revokedCalls += takeCalls;
     await tx.execute(
-      "UPDATE entitlements SET remaining_seconds = $1, remaining_calls = $2, updated_at = $3 WHERE id = $4",
-      [e.remainingSeconds - takeSec, e.remainingCalls - takeCalls, now, e.id]
+      "UPDATE entitlements SET remaining_seconds = $1, remaining_calls = $2, remaining_letters = $3, updated_at = $4 WHERE id = $5",
+      [e.remainingSeconds - takeSec, e.remainingCalls - takeCalls, e.remainingLetters - takeLetters, now, e.id]
     );
   }
   const refundId = generateId("ref");
@@ -1572,7 +1617,7 @@ async function revokeOrderEntitlementsTx(
     revokedSec += e.remainingSeconds;
     revokedCalls += e.remainingCalls;
     await tx.execute(
-      "UPDATE entitlements SET status = 'revoked', remaining_seconds = 0, remaining_calls = 0, updated_at = $1 WHERE id = $2",
+      "UPDATE entitlements SET status = 'revoked', remaining_seconds = 0, remaining_calls = 0, remaining_letters = 0, updated_at = $1 WHERE id = $2",
       [now, e.id]
     );
   }
@@ -1733,7 +1778,7 @@ async function expireSubscriptionTx(tx: DbClient, sub: SubscriptionRecord) {
     const e = mapEntitlement(r);
     expiredSec += e.remainingSeconds;
     await tx.execute(
-      "UPDATE entitlements SET status = 'expired', remaining_seconds = 0, remaining_calls = 0, updated_at = $1 WHERE id = $2",
+      "UPDATE entitlements SET status = 'expired', remaining_seconds = 0, remaining_calls = 0, remaining_letters = 0, updated_at = $1 WHERE id = $2",
       [nowIso, e.id]
     );
   }

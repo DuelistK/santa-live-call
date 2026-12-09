@@ -68,7 +68,8 @@ santa/
     │       ├── 005_launch_price_lineup.sql       # 크리스마스 출시 가격표: 일회성 5분 5,900 · 10분 9,900 · 30분 23,900원 (10분·30분은 프리미엄 특전, 3회권·15분권·시즌 패스 판매 중지)
     │       ├── 006_upsell_30m_validity.sql       # 30분권 판매 유도: 10분권 유효기간 90일(30분권 180일), 30분권 '매일 산타와 통화' 문구
     │       ├── 007_trim_10m_features.sql         # 10분권 혜택 문구에서 상점 상단과 겹치는 '연결 실패 시 차감 없음' 제거
-    │       └── 008_trim_5m_features.sql          # 5분권 혜택 문구의 겹치는 차감 안내 2줄 제거
+    │       ├── 008_trim_5m_features.sql          # 5분권 혜택 문구의 겹치는 차감 안내 2줄 제거
+    │       └── 009_paid_letters.sql              # 산타 편지 유료화: 이용권별 편지 횟수(5분 1·10분 2·30분 3통)·편지지 등급 컬럼
     ├── scripts/                        # `node`로 직접 실행 (package.json scripts에 미등록)
     │   ├── migrate-postgres.mjs              # 마이그레이션 적용 (DIRECT_URL, IPv4 환경은 Session Pooler 폴백)
     │   ├── migrate-sqlite-to-postgres.mjs    # 기존 SQLite 데이터 → PostgreSQL 이전 + 체크섬 검증
@@ -88,7 +89,7 @@ santa/
         │   ├── auth/{oauth,callback,confirm}/  # 소셜 로그인 시작 · OAuth 콜백 · 가입 인증 메일 확인 (route handler)
         │   ├── call/page.tsx                   # 발신 대기(또는 ?incoming=초 예약 수신 전화) + 통화 + PIP + 모션 루프 + 마법 효과 + 하이라이트 녹화
         │   ├── report/page.tsx                 # 통화 종료 후 비밀 리포트 화면
-        │   ├── letters/page.tsx                # 하단 탭 2: 산타 편지 작성·답장·보관함 (프리미엄 편지지 권한 연동)
+        │   ├── letters/page.tsx                # 하단 탭 2: 산타 편지 작성·답장·보관함 (남은 편지 수, 0통이면 잠금, 편지지 등급별 잠금)
         │   ├── tracker/page.tsx                # 하단 탭 3: 산타 썰매 추적 레이더·이브 준비 체크리스트 (프리미엄은 이브에 EveSpecialTracker)
         │   ├── memories/page.tsx               # 하단 탭 4: 통화 기록·리포트·하이라이트 영상·편지·착한 어린이 임명장
         │   ├── store/                          # 보호자용 스토어
@@ -103,7 +104,7 @@ santa/
         │       ├── call-sessions/[id]/event/   # connected / conversation_started / heartbeat / failed / end 이벤트로 통화 시간 정산
         │       ├── commerce/{me,products}/     # 내 잔여 시간·권한·구매 요약, 판매 상품 목록
         │       ├── payments/                   # orders, confirm, refund, restore, subscriptions/[id], webhook/[provider]
-        │       ├── letters/route.ts            # 산타 편지 저장·조회 (사용자·아이 프로필별 격리)
+        │       ├── letters/route.ts            # 산타 편지 저장·조회 (회원 전용, 편지 1통 차감, 편지지 등급 확인, Gemini AI 답장·실패 시 고정 문장)
         │       ├── advent/route.ts             # 어드벤트 캘린더(12/1~12/25) 수령 기록
         │       ├── admin/{auth,overview,products}/ # 관리자 인증(ADMIN_ACCESS_KEY)·현황·상품 관리
         │       ├── health/db/route.ts          # DB 연결 헬스체크
@@ -180,6 +181,7 @@ santa/
    - 로그인은 Supabase Auth(이메일·구글·카카오)를 서버에서만 호출해 신원을 확인하고, `linkAuthIdentity()`로 `users.auth_user_id`에 연결합니다. 세션의 기준은 계속 HMAC 쿠키입니다. 처음 로그인하면 현재 비로그인 사용자를 그대로 회원으로 바꾸고, 다른 기기에서 기존 계정으로 로그인하면 그 계정으로 전환합니다 (그 기기의 비로그인 사용 기록은 버림). 설정 방법은 `docs/AUTH_SETUP_GUIDE.md`, 결정 이유는 `context-notes.md`를 참고하세요.
    - PG 심사용 예외 로그인: `REVIEW_LOGIN_EMAIL`·`REVIEW_LOGIN_PASSWORD`가 둘 다 있으면 그 이메일은 Supabase를 거치지 않고 서버가 직접 확인해 `review:<email>` 계정으로 연결합니다. 운영에서도 켜지므로 심사가 끝나면 환경변수를 지웁니다.
    - 일회성 이용권은 5분 5,900원 · 10분 9,900원 · 30분 23,900원 3종이고, 상점은 3칸 카드로 보여 주며 '크리스마스 출시 특가' 표시와, 작은 이용권 여러 장보다 싼 금액(예: '10분권 3장보다 5,800원 절약', 실제 판매가끼리 비교)만 붙입니다. 유효기간은 5분·10분 90일, 30분 180일입니다. 10분·30분권은 `premium_content`라서 사면 오로라 편지지·이브 스페셜 산타 추적(프리미엄)이 같은 유효기간으로 열리고, 환불하면 함께 회수됩니다. 시즌 패스는 이 특전과 가격이 겹쳐 판매를 멈췄습니다 (이미 산 사람의 혜택은 유지). 실제로 판 적 없는 정가에 취소선을 긋는 할인 표시는 표시광고법상 허위 할인으로 볼 수 있어 쓰지 않습니다.
+   - **산타 편지는 유료입니다.** 통화 이용권에 편지 횟수가 들어 있습니다 (5분권 1통 · 10분권 2통 · 30분권 3통, `products.grant_letter_count`). 편지지는 등급(`letter_theme_rank`)으로 엽니다: 클래식은 모든 편지, 황금 왁스실은 10분권 이상, 오로라 특급은 30분권. 편지 횟수·등급은 통화 이용권 행(`entitlements.remaining_letters`·`letter_theme_rank`)에 함께 기록해 유효기간·환불 회수를 같이 따르고, 쓸 때 만료가 빠른 이용권부터 1통씩 뺍니다 (`consumeLetterCreditTx`). 환불액은 통화 시간 기준이며 편지 사용은 환불액에 넣지 않고, 환불하면 남은 편지도 회수합니다. 편지 단독 상품은 없습니다. 편지 쓰기는 회원만 가능하고(비회원 401, 남은 편지 없음 402 `LETTER_CREDITS_REQUIRED`, 편지지 등급 부족 403 `LETTER_THEME_LOCKED`), 답장은 Gemini(`GEMINI_MODEL`, 기본 `gemini-3.5-flash-lite`)가 8초 안에 쓰고 실패하면 고정 문장으로 대신합니다.
    - 정기 구독(`subscription` 상품)은 지금 화면에서 숨겨 둡니다 (`lib/features.ts`의 `SHOW_SUBSCRIPTIONS`). 서버 API·DB 상품·관리자 콘솔은 그대로이며, 스위치를 `true`로 바꾸면 스토어 탭·비교 표·구독 관리·환불 정책 문구가 다시 보입니다.
    - 통화 시간은 서버가 잽니다. 프론트가 `call-sessions/[id]/event`로 `connected` → `conversation_started` → `heartbeat` → `end`(또는 `failed`)를 보내고, 남은 시간이 60초·30초일 때와 소진됐을 때 `warning`을 돌려줍니다.
    - 차감은 `conversation_started` 이후 시간만 합니다. 대화 시작 전에 끝나거나 연결에 실패하면 0초 차감입니다. 하트비트가 45초 넘게 끊긴 세션은 다음 통화 권한 확인 때 자동 정산됩니다.

@@ -82,6 +82,10 @@ async function run() {
       assert.equal(p.priceAmount, price);
       assert.equal(p.grantSeconds, seconds);
       assert.equal(p.validityDays, days);
+      // 009: 편지 5분 1통 · 10분 2통 · 30분 3통, 편지지 등급 0 · 1 · 2
+      const letterSpec = { prod_time_5m: [1, 0], prod_time_10m: [2, 1], prod_time_30m: [3, 2] }[id];
+      assert.equal(p.grantLetterCount, letterSpec[0]);
+      assert.equal(p.letterThemeRank, letterSpec[1]);
       assert.equal(p.productType, "one_time_time");
     }
     assert.ok(!products.some((p) => p.id === "prod_count_3" || p.id === "prod_split_15m"));
@@ -493,6 +497,99 @@ async function run() {
     assert.equal(me.availableSeconds, TRIAL + 300);
   });
 
+  // 6-d. 산타 편지는 이용권에 든 횟수만큼 쓰고, 편지지는 등급이 맞아야 하며, 환불하면 남은 편지도 회수된다
+  await check("6-d. 산타 편지 유료화 (횟수 차감 · 0통 거절 · 편지지 등급 · 환불 회수 · 비회원 거절)", async () => {
+    const guest = `usr_letter_guest_${Date.now()}`;
+    const guestPost = await api("/api/letters", {
+      method: "POST",
+      userId: guest,
+      body: { childName: "서준", childAge: "6", childMessage: "산타할아버지 안녕하세요" },
+    });
+    assert.equal(guestPost.status, 401);
+    const guestGet = await api("/api/letters", { userId: guest });
+    assert.equal(guestGet.status, 200);
+    assert.equal(guestGet.json.availableLetters, 0);
+
+    const u = `usr_letter_${Date.now()}`;
+    await loginAsMember(u);
+    const write = (theme, childMessage = "산타할아버지, 루돌프는 잘 지내요?") =>
+      api("/api/letters", {
+        method: "POST",
+        userId: u,
+        body: { childProfileId: "default", childName: "서준", childAge: "6", childMessage, theme },
+      });
+    const letterState = async () => (await api("/api/letters", { userId: u })).json;
+    const buy = async (productId) => {
+      const ord = await api("/api/payments/orders", {
+        method: "POST",
+        userId: u,
+        body: { productId, provider: "mock", guardianVerified: true },
+      });
+      assert.equal(ord.status, 201);
+      const paid = await api("/api/payments/confirm", {
+        method: "POST",
+        userId: u,
+        body: { orderId: ord.json.order.id, mockOutcome: "success" },
+      });
+      assert.equal(paid.status, 200);
+      return ord.json.order.id;
+    };
+
+    // 이용권이 없으면 편지를 쓸 수 없다
+    let r = await write("classic");
+    assert.equal(r.status, 402);
+    assert.equal(r.json.code, "LETTER_CREDITS_REQUIRED");
+
+    // 5분권: 편지 1통, 클래식만
+    await buy("prod_time_5m");
+    let st = await letterState();
+    assert.equal(st.availableLetters, 1);
+    assert.equal(st.letterThemeRank, 0);
+    r = await write("aurora_gold");
+    assert.equal(r.status, 403);
+    assert.equal(r.json.code, "LETTER_THEME_LOCKED");
+    r = await write("classic");
+    assert.equal(r.status, 201);
+    assert.ok(r.json.letter.santaReply.length > 0);
+    assert.equal(r.json.availableLetters, 0);
+    r = await write("classic");
+    assert.equal(r.status, 402);
+
+    // 10분권: 편지 2통, 황금 왁스실까지, 오로라 특급은 잠김
+    const order10 = await buy("prod_time_10m");
+    st = await letterState();
+    assert.equal(st.availableLetters, 2);
+    assert.equal(st.letterThemeRank, 1);
+    r = await write("winter_royal");
+    assert.equal(r.status, 403);
+    r = await write("aurora_gold");
+    assert.equal(r.status, 201);
+    assert.equal(r.json.availableLetters, 1);
+
+    // 10분권 환불: 남은 편지 1통과 황금 왁스실 등급이 함께 회수, 환불액은 통화 시간 기준(미사용 → 전액)
+    const ref = await api("/api/payments/refund", {
+      method: "POST",
+      userId: u,
+      body: { orderId: order10, reason: "편지 회수 테스트" },
+    });
+    assert.equal(ref.status, 200);
+    assert.equal(ref.json.refundAmount, 9900);
+    st = await letterState();
+    assert.equal(st.availableLetters, 0);
+    assert.equal(st.letterThemeRank, 0);
+
+    // 30분권: 편지 3통, 오로라 특급까지
+    await buy("prod_time_30m");
+    st = await letterState();
+    assert.equal(st.availableLetters, 3);
+    assert.equal(st.letterThemeRank, 2);
+    r = await write("winter_royal", "크리스마스에 받고 싶은 선물이 있어요");
+    assert.equal(r.status, 201);
+    assert.equal(r.json.availableLetters, 2);
+    st = await letterState();
+    assert.equal(st.letters.length, 3);
+  });
+
   // 7. 정기 구독은 빌링 계약 전까지 서버에서 주문 자체를 막는다 (lib/features.ts SHOW_SUBSCRIPTIONS=false)
   //    구독 라이프사이클 테스트는 스위치를 다시 켤 때 git 기록(이 커밋 이전)에서 되살린다.
   await check("7. 정기 구독 상품 주문 서버 차단 (빌링 계약 전)", async () => {
@@ -744,8 +841,25 @@ async function run() {
 
   // 10. 아이 프로필별 편지/어드벤트 격리 & 구매 복원
   await check("10. 아이 프로필별 데이터 격리 (산타 편지·어드벤트) · 구매 복원", async () => {
+    // 편지는 이용권의 편지 횟수가 있어야 쓸 수 있으므로 5분권(편지 1통)을 산 회원으로 확인한다
+    const u = `usr_profile_${Date.now()}`;
+    await loginAsMember(u);
+    const ord = await api("/api/payments/orders", {
+      method: "POST",
+      userId: u,
+      body: { productId: "prod_time_5m", provider: "mock", guardianVerified: true },
+    });
+    assert.equal(ord.status, 201);
+    const paid = await api("/api/payments/confirm", {
+      method: "POST",
+      userId: u,
+      body: { orderId: ord.json.order.id, mockOutcome: "success" },
+    });
+    assert.equal(paid.status, 200);
+
     const ltrA = await api("/api/letters", {
       method: "POST",
+      userId: u,
       body: {
         childProfileId: "child-A",
         childName: "서윤",
@@ -756,18 +870,18 @@ async function run() {
     });
     assert.equal(ltrA.status, 201);
 
-    const listA = await api("/api/letters?childProfileId=child-A");
-    const listB = await api("/api/letters?childProfileId=child-B");
+    const listA = await api("/api/letters?childProfileId=child-A", { userId: u });
+    const listB = await api("/api/letters?childProfileId=child-B", { userId: u });
     assert.equal(listA.json.letters.length, 1);
     assert.equal(listB.json.letters.length, 0);
 
-    await api("/api/advent", { method: "POST", body: { day: 8, childProfileId: "child-A" } });
-    const advA = await api("/api/advent?childProfileId=child-A");
-    const advB = await api("/api/advent?childProfileId=child-B");
+    await api("/api/advent", { method: "POST", userId: u, body: { day: 8, childProfileId: "child-A" } });
+    const advA = await api("/api/advent?childProfileId=child-A", { userId: u });
+    const advB = await api("/api/advent?childProfileId=child-B", { userId: u });
     assert.ok(advA.json.claimedDays.includes(8));
     assert.equal(advB.json.claimedDays.includes(8), false);
 
-    const restore = await api("/api/payments/restore", { method: "POST" });
+    const restore = await api("/api/payments/restore", { method: "POST", userId: u });
     assert.equal(restore.status, 200);
     assert.equal(restore.json.ok, true);
   });
