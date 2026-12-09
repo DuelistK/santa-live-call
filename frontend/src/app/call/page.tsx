@@ -498,6 +498,9 @@ function LiveKitActiveStage({
   );
 }
 
+/** 산타가 다른 친구와 통화 중일 때 자동으로 다시 거는 간격(초) */
+const BUSY_RETRY_SEC = 20;
+
 export default function CallPage() {
   const router = useRouter();
   const { note, activeProfileId, setReport, appendReportToHistory, setRecordedVideo } =
@@ -510,9 +513,11 @@ export default function CallPage() {
   const [connDetails, setConnDetails] = useState<ConnectionDetailsResponse | null>(null);
   const [connectionError, setConnectionError] = useState<string | null>(null);
   const [accessBlock, setAccessBlock] = useState<{
-    code: "INSUFFICIENT_BALANCE" | "CONCURRENT_CALL_ACTIVE" | "LOGIN_REQUIRED_FOR_CALL";
+    code: "INSUFFICIENT_BALANCE" | "CONCURRENT_CALL_ACTIVE" | "LOGIN_REQUIRED_FOR_CALL" | "SANTA_BUSY";
     message: string;
   } | null>(null);
+  const [busyRetryIn, setBusyRetryIn] = useState(BUSY_RETRY_SEC);
+  const tokenFetchInFlightRef = useRef(false);
   const [showStoreGate, setShowStoreGate] = useState(false);
   const [remainingSeconds, setRemainingSeconds] = useState<number | null>(null);
   const [timeWarningBanner, setTimeWarningBanner] = useState<string | null>(null);
@@ -707,25 +712,33 @@ export default function CallPage() {
 
   // LiveKit 연결 토큰 발급 + 이용권·잔여 시간·동시 통화 서버 검증
   const fetchConnectionToken = useCallback(async () => {
+    // 자동 다시 걸기와 버튼이 겹쳐도 연결 요청은 한 번에 하나만 보낸다
+    if (tokenFetchInFlightRef.current) return;
+    tokenFetchInFlightRef.current = true;
     setConnectionError(null);
-    setAccessBlock(null);
     try {
       const res = await fetch("/api/connection-details", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ...note, childProfileId: activeProfileId }),
       });
-      if (res.status === 402 || res.status === 409) {
-        const errData = (await res.json()) as {
-          code?: "INSUFFICIENT_BALANCE" | "CONCURRENT_CALL_ACTIVE" | "LOGIN_REQUIRED_FOR_CALL";
-          error?: string;
-        };
+      const errData =
+        res.status === 402 || res.status === 409 || res.status === 503
+          ? ((await res.json().catch(() => ({}))) as {
+              code?: "INSUFFICIENT_BALANCE" | "CONCURRENT_CALL_ACTIVE" | "LOGIN_REQUIRED_FOR_CALL" | "SANTA_BUSY";
+              error?: string;
+            })
+          : null;
+      if (errData && (res.status !== 503 || errData.code === "SANTA_BUSY")) {
         setAccessBlock({
           code: errData.code || (res.status === 409 ? "CONCURRENT_CALL_ACTIVE" : "INSUFFICIENT_BALANCE"),
           message: errData.error || "영상통화 이용 시간이 부족합니다.",
         });
+        setBusyRetryIn(BUSY_RETRY_SEC);
         return;
       }
+      // 대기 화면에서 다시 걸 때 화면이 깜빡이지 않도록, 막힘 해제는 응답을 받은 뒤에 한다
+      setAccessBlock(null);
       if (!res.ok) {
         throw new Error("연결 정보를 가져오지 못했습니다.");
       }
@@ -740,6 +753,9 @@ export default function CallPage() {
       setConnDetails(data);
     } catch {
       setConnectionError("네트워크 상태를 확인한 후 다시 시도해 주세요.");
+      setBusyRetryIn(BUSY_RETRY_SEC);
+    } finally {
+      tokenFetchInFlightRef.current = false;
     }
   }, [note]);
 
@@ -1159,6 +1175,7 @@ export default function CallPage() {
           886
         );
       }
+
     };
 
     drawCompositeFrame();
@@ -1728,6 +1745,17 @@ export default function CallPage() {
   };
   endCallFnRef.current = handleEndCall;
 
+  // 산타가 다른 친구와 통화 중(503 SANTA_BUSY)이면 1초씩 세다가 0이 되면 자동으로 다시 건다
+  const isSantaBusy = accessBlock?.code === "SANTA_BUSY";
+  useEffect(() => {
+    if (!isSantaBusy) return;
+    const timer = setInterval(() => setBusyRetryIn((sec) => Math.max(0, sec - 1)), 1000);
+    return () => clearInterval(timer);
+  }, [isSantaBusy]);
+  useEffect(() => {
+    if (isSantaBusy && busyRetryIn === 0) fetchConnectionToken();
+  }, [isSantaBusy, busyRetryIn, fetchConnectionToken]);
+
   const quickChips = [
     displayName ? `안녕 산타할아버지! 저 ${displayName}예요!` : "안녕하세요 산타할아버지!",
     "크리스마스 선물 받고 싶어요!",
@@ -1739,6 +1767,7 @@ export default function CallPage() {
   if (accessBlock) {
     const needsLogin = accessBlock.code === "LOGIN_REQUIRED_FOR_CALL";
     const isBalanceShort = accessBlock.code === "INSUFFICIENT_BALANCE" || needsLogin;
+    const isBusy = accessBlock.code === "SANTA_BUSY";
     return (
       <div className="relative flex-1 w-full h-full bg-[#0A1120] text-[#F7F2E7] overflow-hidden flex flex-col items-center justify-center px-7 text-center select-none">
         <div className="pointer-events-none absolute top-1/3 w-72 h-72 rounded-full bg-[#DFBC68]/12 blur-[90px]" />
@@ -1752,12 +1781,18 @@ export default function CallPage() {
           </div>
           <div className="space-y-2">
             <h1 className="font-story text-xl font-bold text-[#F7F2E7] leading-snug">
-              {isBalanceShort
+              {isBusy
+                ? "산타할아버지가 다른 친구와 통화 중이에요"
+                : isBalanceShort
                 ? "산타할아버지가 잠시 루돌프를 돌보고 있어요"
                 : "이미 산타와 연결된 통화가 있어요"}
             </h1>
             <p className="text-xs text-[#C9C1B0] leading-relaxed">
-              {needsLogin
+              {isBusy
+                ? busyRetryIn > 0
+                  ? `조금만 기다리면 차례가 와요. ${busyRetryIn}초 뒤에 다시 걸어 볼게요.`
+                  : "산타할아버지께 다시 전화를 걸고 있어요."
+                : needsLogin
                 ? "보호자님께 화면을 보여주세요. 보호자님이 로그인하고 이용권을 준비하면 산타와 통화할 수 있어요."
                 : isBalanceShort
                 ? "잠시 후 다시 만나기 위해 보호자님께 화면을 보여주세요."
@@ -1781,7 +1816,7 @@ export default function CallPage() {
                 className="w-full h-12 rounded-full bg-[#DFBC68] hover:bg-[#e8ca7e] text-[#0E1628] font-semibold text-xs flex items-center justify-center gap-1.5 transition cursor-pointer"
               >
                 <RefreshCw className="w-3.5 h-3.5" />
-                <span>다시 연결 확인하기</span>
+                <span>{isBusy ? "지금 다시 걸기" : "다시 연결 확인하기"}</span>
               </button>
             )}
             <button

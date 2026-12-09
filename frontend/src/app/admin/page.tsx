@@ -26,6 +26,7 @@ import {
 interface AdminOverviewData {
   filter: "all" | "live" | "test";
   mockPaymentAllowed: boolean;
+  liveCalls: { active: number; max: number | null };
   metrics: {
     totalUsers: number;
     activeSubscriptions: number;
@@ -573,6 +574,13 @@ export default function AdminPage() {
         {/* 4. 통화 사용량 & API 원가 추적 */}
         {overview && section === "calls" && (
           <section className="space-y-2">
+            <div className="rounded-xl bg-[#121C30] border border-[#DFBC68]/30 p-3 text-xs flex justify-between">
+              <span className="text-[#C9C1B0]">지금 통화 중 (모든 사용자)</span>
+              <span className="font-semibold text-[#EDD18B] tabular-nums">
+                {overview.liveCalls.active}건 · 상한{" "}
+                {overview.liveCalls.max === null ? "없음 (MAX_CONCURRENT_CALLS 미설정)" : `${overview.liveCalls.max}건`}
+              </span>
+            </div>
             {overview.callSessions.map((c) => (
               <div
                 key={c.id}

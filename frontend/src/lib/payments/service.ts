@@ -2014,6 +2014,34 @@ export async function getUserCommerceSummary(params: {
 // =========================================================================
 // 영상통화 이용권 검증 · 여러 기기 동시 통화 방지 · 세션 발급
 // =========================================================================
+/** 서버 전체 동시 통화 상한 (MAX_CONCURRENT_CALLS). 비어 있거나 0이면 제한하지 않는다 */
+export function getMaxConcurrentCalls(): number | null {
+  const n = Number(process.env.MAX_CONCURRENT_CALLS || "");
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : null;
+}
+
+/**
+ * 지금 산타와 이어져 있거나 막 발급된 통화 수 (모든 사용자 합계).
+ * 발급 후 60초 안에 연결되지 않은 세션과 하트비트가 45초 넘게 끊긴 세션은 세지 않는다.
+ */
+export async function countLiveCalls(db: DbClient): Promise<number> {
+  const now = Date.now();
+  const row = await db.queryOne<{ n: number | string }>(
+    `SELECT COUNT(*) AS n FROM call_sessions
+     WHERE deducted_at IS NULL
+       AND (
+         (status = 'issued' AND created_at >= $1)
+         OR (status IN ('connected', 'conversation_started')
+             AND COALESCE(last_heartbeat_at, started_at, created_at) >= $2)
+       )`,
+    [new Date(now - 60_000).toISOString(), new Date(now - 45_000).toISOString()]
+  );
+  return Number(row?.n || 0);
+}
+
+/** 동시 통화 상한 확인용 전역 잠금 번호 (pg_advisory_xact_lock) */
+const CALL_CAPACITY_LOCK_KEY = 731_225;
+
 export async function authorizeCallSession(params: {
   userId: string;
   roomName: string;
@@ -2023,7 +2051,7 @@ export async function authorizeCallSession(params: {
   | { ok: true; session: CallSessionRecord; balance: UsageBalance }
   | {
       ok: false;
-      code: "INSUFFICIENT_BALANCE" | "CONCURRENT_CALL_ACTIVE";
+      code: "INSUFFICIENT_BALANCE" | "CONCURRENT_CALL_ACTIVE" | "SANTA_BUSY";
       message: string;
       balance: UsageBalance;
       activeSessionId?: string;
@@ -2064,6 +2092,21 @@ export async function authorizeCallSession(params: {
         message: "남은 영상통화 시간이 부족합니다. 보호자님께서 이용권을 충전해 주세요.",
         balance,
       };
+    }
+
+    // 서버 전체 동시 통화 상한: 아바타·음성 업체의 동시 접속 한도를 넘지 않도록 대기시킨다.
+    // 여러 인스턴스가 동시에 세고 발급하면 상한을 넘을 수 있으므로 전역 잠금으로 한 줄로 세운다.
+    const maxCalls = getMaxConcurrentCalls();
+    if (maxCalls !== null) {
+      await tx.queryOne("SELECT pg_advisory_xact_lock($1)", [CALL_CAPACITY_LOCK_KEY]);
+      if ((await countLiveCalls(tx)) >= maxCalls) {
+        return {
+          ok: false as const,
+          code: "SANTA_BUSY" as const,
+          message: "산타할아버지가 지금 다른 친구와 통화 중이에요. 잠시 뒤 다시 걸어 주세요.",
+          balance,
+        };
+      }
     }
 
     const sessionId = generateId("call");
@@ -2492,9 +2535,11 @@ export async function getAdminOverview(dataFilter: "all" | "live" | "test" = "al
     .reduce((acc, r) => acc + r.amount, 0);
   const totalCallSeconds = callSessions.reduce((acc, c) => acc + c.billedSeconds, 0);
   const totalApiCostKrw = callSessions.reduce((acc, c) => acc + c.estimatedApiCostKrw, 0);
+  const liveCalls = { active: await countLiveCalls(db), max: getMaxConcurrentCalls() };
 
   return {
     filter: dataFilter,
+    liveCalls,
     mockPaymentAllowed: isMockPaymentAllowed(),
     metrics: {
       totalUsers: users.length,
