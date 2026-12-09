@@ -18,6 +18,7 @@ import {
   MessageSquareText,
 } from "lucide-react";
 import { useSantaSession } from "@/context/SantaSessionContext";
+import { shareHighlightVideo } from "@/utils/shareHighlightVideo";
 import { NorthPoleBackdrop } from "@/components/NorthPoleBackdrop";
 
 export default function ReportPage() {
@@ -58,31 +59,15 @@ export default function ReportPage() {
 
   const handleShareVideo = async () => {
     if (!recordedVideoUrl) return;
-    try {
-      const response = await fetch(recordedVideoUrl);
-      const blob = await response.blob();
-      const file = new File([blob], downloadFilename, {
-        type: blob.type || "video/webm",
-      });
-
-      if (navigator.canShare && navigator.canShare({ files: [file] })) {
-        await navigator.share({
-          title: `${childDisplayName}와 산타할아버지의 영상통화`,
-          text: `북극 산타할아버지와 ${childDisplayName}의 크리스마스 통화 기록입니다.`,
-          files: [file],
-        });
-        return;
-      }
-    } catch {
-      // 모바일 파일 공유 미지원 또는 취소 시 다운로드로 대체
+    const result = await shareHighlightVideo({
+      videoUrl: recordedVideoUrl,
+      filename: downloadFilename,
+      childName: childDisplayName,
+    });
+    if (result === "downloaded") {
+      setShareToast("영상 파일 다운로드를 시작했습니다.");
+      setTimeout(() => setShareToast(null), 3000);
     }
-
-    const a = document.createElement("a");
-    a.href = recordedVideoUrl;
-    a.download = downloadFilename;
-    a.click();
-    setShareToast("영상 파일 다운로드를 시작했습니다.");
-    setTimeout(() => setShareToast(null), 3000);
   };
 
   return (

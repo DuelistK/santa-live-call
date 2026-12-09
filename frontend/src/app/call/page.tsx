@@ -1176,6 +1176,20 @@ export default function CallPage() {
         );
       }
 
+      // 6. 맨 아래 서비스 표시: 부모가 영상을 공유했을 때 본 사람이 찾아올 수 있도록
+      // (산타 수염 같은 밝은 배경에서도 읽히게 어두운 바탕을 깐다)
+      ctx.fillStyle = "rgba(10, 17, 32, 0.78)";
+      ctx.beginPath();
+      ctx.roundRect(canvas.width / 2 - 90, 918, 180, 38, 12);
+      ctx.fill();
+      ctx.textAlign = "center";
+      ctx.fillStyle = "rgba(237, 209, 139, 0.9)";
+      ctx.font = "bold 14px sans-serif";
+      ctx.fillText("산타링 SantaRing", canvas.width / 2, 936);
+      ctx.fillStyle = "rgba(249, 246, 240, 0.55)";
+      ctx.font = "500 11px sans-serif";
+      ctx.fillText(window.location.host, canvas.width / 2, 952);
+      ctx.textAlign = "left";
     };
 
     drawCompositeFrame();
