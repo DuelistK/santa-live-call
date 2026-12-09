@@ -260,7 +260,7 @@ function StoreContent() {
                       {formatPrice(product.priceAmount, product.currency)}
                     </div>
                     <div className="text-[10px] text-[#C9C1B0]/80">
-                      {product.priceStatus === "tentative" ? "테스트 기준가(미확정)" : "최종 결제금액"}
+                      최종 결제금액
                     </div>
                   </div>
                 </div>
@@ -386,7 +386,6 @@ function StoreContent() {
                 <span className="text-[#C9C1B0]">결제 금액</span>
                 <span className="font-bold text-[#EDD18B]">
                   {formatPrice(selectedProduct.priceAmount, selectedProduct.currency)}
-                  {selectedProduct.priceStatus === "tentative" ? " (미확정 테스트가)" : ""}
                 </span>
               </div>
               <div className="flex justify-between">

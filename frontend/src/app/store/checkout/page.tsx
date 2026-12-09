@@ -400,7 +400,7 @@ function CheckoutContent() {
                     {product.priceAmount.toLocaleString("ko-KR")}원
                   </div>
                   <div className="text-[10px] text-[#C9C1B0]">
-                    {product.priceStatus === "tentative" ? "미확정 테스트가" : "최종 결제금액"}
+                    최종 결제금액
                   </div>
                 </div>
               </div>
