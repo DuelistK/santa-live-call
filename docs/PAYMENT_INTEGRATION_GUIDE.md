@@ -51,7 +51,7 @@
 - `DIRECT_URL`: Supabase Direct Connection URL (Port `5432`, 마이그레이션/백업 전용)
 - `SANTA_SESSION_SECRET`: 32바이트 이상 랜덤 시크릿 (`HttpOnly` 세션 쿠키 HMAC-SHA256 서명)
 - `ADMIN_ACCESS_KEY`: 관리자 콘솔(`/admin`) 인증 키 (**프로덕션 미설정 시 관리자 접근 자동 차단**)
-- `WELCOME_TRIAL_SECONDS`: 신규 가입 무료 체험 시간(초, 기본 `180`)
+- `WELCOME_TRIAL_SECONDS`: 첫 로그인 때 계정당 한 번 주는 무료 체험 시간(초, 기본 `180`)
 - `DISABLE_MOCK_PAYMENT`: 개발/스테이징에서도 Mock을 끄고 싶을 때 `true` *(참고: `NODE_ENV=production`에서는 무조건 Mock 차단)*
 
 ### 웹 PG 연동 시 (토스페이먼츠 결제창형, 구현 완료)

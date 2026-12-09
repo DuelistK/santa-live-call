@@ -92,8 +92,29 @@ async function run() {
     assert.equal(blocked.status, 401);
     assert.equal(blocked.json.code, "LOGIN_REQUIRED");
 
-    // 첫 로그인: 현재 비로그인 사용자를 그대로 회원으로 연결 (체험 잔액 유지)
+    // 비로그인 사용자는 체험 시간이 없고, 통화를 시도하면 로그인 안내(LOGIN_REQUIRED_FOR_TRIAL)를 받음
     const balBefore = (await api("/api/commerce/me", { userId: anonA })).json.balance.availableSeconds;
+    assert.equal(balBefore, 0);
+    const guestCall = await api("/api/connection-details", {
+      method: "POST",
+      userId: anonA,
+      body: { childName: "체험", childAge: "6", childProfileId: "default" },
+    });
+    assert.equal(guestCall.status, 402);
+    assert.equal(guestCall.json.code, "LOGIN_REQUIRED_FOR_TRIAL");
+
+    // 로그인 상태·상품 목록 조회만으로는 사용자가 생기지 않음 (로그인하면 기존 행 연결이 아니라 새로 생성)
+    const ghost = `usr_ghost_${stamp}`;
+    assert.equal((await api("/api/auth/session", { userId: ghost })).status, 200);
+    assert.equal((await api("/api/commerce/products", { userId: ghost })).status, 200);
+    const ghostLogin = await api("/api/auth/test-login", {
+      method: "POST",
+      userId: ghost,
+      body: { authUserId: `auth_ghost_${stamp}` },
+    });
+    assert.equal(ghostLogin.json.outcome, "created");
+
+    // 첫 로그인: 현재 비로그인 사용자를 그대로 회원으로 연결하고 체험 시간을 계정당 한 번 지급
     const first = await loginAsMember(anonA, `auth_shared_${stamp}`);
     assert.equal(first.outcome, "linked_current");
     assert.equal(first.userId, anonA);
@@ -102,7 +123,7 @@ async function run() {
     assert.equal(after.json.email, `${anonA}@example.test`.toLowerCase());
     assert.equal(
       (await api("/api/commerce/me", { userId: anonA })).json.balance.availableSeconds,
-      balBefore
+      180
     );
 
     // 다른 기기에서 같은 계정으로 로그인: 기존 회원으로 전환
@@ -114,6 +135,11 @@ async function run() {
     });
     assert.equal(second.json.outcome, "existing");
     assert.equal(second.json.userId, anonA);
+    // 같은 계정으로 다시 로그인해도 체험 시간은 다시 주지 않음
+    assert.equal(
+      (await api("/api/commerce/me", { userId: anonA })).json.balance.availableSeconds,
+      180
+    );
 
     // 이미 회원인 상태에서 다른 계정으로 로그인: 새 회원 생성
     const third = await api("/api/auth/test-login", {
@@ -123,6 +149,10 @@ async function run() {
     });
     assert.equal(third.json.outcome, "created");
     assert.notEqual(third.json.userId, anonA);
+    assert.equal(
+      (await api("/api/commerce/me", { userId: third.json.userId })).json.balance.availableSeconds,
+      180
+    );
 
     // 이후 회귀 테스트에서 결제 API를 쓰는 사용자들을 회원으로 연결
     await loginAsMember(TEST_USER);
@@ -187,7 +217,8 @@ async function run() {
   let paidOrderId = "";
   let balanceAfterTopup = 0;
   await check("3. 결제 성공 · 금액 변조 차단 · 동시 중복 주문/결제/웹훅 멱등성", async () => {
-    // 3-a. 동시 첫 접속 요청(멀티 인스턴스 시뮬레이션)에서도 웰컴 체험 1회만 지급
+    // 3-a. 동시 첫 접속 요청(멀티 인스턴스 시뮬레이션)에서도 사용자는 하나만 생기고 체험 시간은 없음.
+    //      이어서 같은 계정으로 동시에 로그인해도 체험 시간은 한 번만 지급
     const coldUser = `usr_cold_${Date.now()}`;
     const coldReqs = await Promise.all([
       api("/api/commerce/me", { userId: coldUser }),
@@ -195,7 +226,20 @@ async function run() {
       api("/api/commerce/me", { userId: coldUser }),
     ]);
     for (const r of coldReqs) assert.equal(r.status, 200);
-    assert.equal(coldReqs[0].json.balance.availableSeconds, 180);
+    assert.equal(coldReqs[0].json.balance.availableSeconds, 0);
+    await Promise.all(
+      [1, 2, 3].map(() =>
+        api("/api/auth/test-login", {
+          method: "POST",
+          userId: coldUser,
+          body: { authUserId: `auth_${coldUser}` },
+        })
+      )
+    );
+    assert.equal(
+      (await api("/api/commerce/me", { userId: coldUser })).json.balance.availableSeconds,
+      180
+    );
 
     const before = (await api("/api/commerce/me")).json.balance.availableSeconds;
 
@@ -427,9 +471,10 @@ async function run() {
   // 8. 영상통화: 미차감 · 동시 통화 차단 · 동시 충전/차감 정합성 · 소진(402) · 타인 세션 차단
   await check("8. 영상통화 미차감 · 동시통화 방지 · 동시 충전/차감 정합성 · 소진(402)", async () => {
     const callUser = `usr_call_${Date.now()}`;
+    await loginAsMember(callUser);
+    // 첫 로그인 체험 시간이 지급된 뒤의 잔액을 기준으로 삼음
     const initBal = (await api("/api/commerce/me", { userId: callUser })).json.balance
       .availableSeconds;
-    await loginAsMember(callUser);
 
     // 8-a. 연결 실패 -> 0초 차감
     const connFail = await api("/api/connection-details", {
