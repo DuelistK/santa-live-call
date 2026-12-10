@@ -12,10 +12,13 @@ dependencies = [
     "livekit-plugins-elevenlabs>=1.0.0",
     "livekit-plugins-silero>=1.0.0",
     "livekit-plugins-anam>=1.0.0",
+    "livekit-plugins-simli>=1.0.0",
     "livekit-plugins-lemonslice>=1.0.0",
     "livekit-plugins-liveavatar>=1.0.0",
     "python-dotenv>=1.0.1",
     "pydantic>=2.7.0",
+    "psutil>=5.9.0",
+    "certifi>=2024.2.2",
 ]
 
 [build-system]
