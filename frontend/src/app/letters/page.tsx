@@ -1,9 +1,9 @@
 "use client";
 // 하단 탭 2: 산타 편지 (이용권에 든 편지 횟수로 작성 + 산타 답장 수신 + 편지지 등급 + 우체통 보관함)
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { Mail, Send, Sparkles, Crown, Lock } from "lucide-react";
+import { Mail, Send, Sparkles, Crown, Lock, Volume2, Square, Loader2 } from "lucide-react";
 import { NorthPoleBackdrop } from "@/components/NorthPoleBackdrop";
 import { BottomTabNav } from "@/components/BottomTabNav";
 import { useSantaSession } from "@/context/SantaSessionContext";
@@ -35,6 +35,48 @@ const QUICK_PROMPTS = [
 export default function LettersPage() {
   const { note, activeProfileId } = useSantaSession();
   const [letters, setLetters] = useState<SantaLetterRecord[]>([]);
+  // 답장 음성 듣기: 한 번에 한 통만 재생한다
+  const [voiceLetterId, setVoiceLetterId] = useState<string | null>(null);
+  const [voiceState, setVoiceState] = useState<"loading" | "playing" | "error">("loading");
+  const voiceAudioRef = useRef<HTMLAudioElement | null>(null);
+
+  const stopVoice = () => {
+    voiceAudioRef.current?.pause();
+    voiceAudioRef.current = null;
+    setVoiceLetterId(null);
+  };
+
+  // 모바일 자동재생 제한 때문에 버튼을 누른 그 자리에서 재생을 시작한다
+  const toggleVoice = (letterId: string) => {
+    if (voiceLetterId === letterId && voiceState !== "error") {
+      stopVoice();
+      return;
+    }
+    voiceAudioRef.current?.pause();
+    const audio = new Audio(`/api/letters/${encodeURIComponent(letterId)}/voice`);
+    voiceAudioRef.current = audio;
+    setVoiceLetterId(letterId);
+    setVoiceState("loading");
+    audio.onplaying = () => {
+      if (voiceAudioRef.current === audio) setVoiceState("playing");
+    };
+    audio.onended = () => {
+      if (voiceAudioRef.current === audio) stopVoice();
+    };
+    audio.onerror = () => {
+      if (voiceAudioRef.current === audio) setVoiceState("error");
+    };
+    audio.play().catch(() => {
+      if (voiceAudioRef.current === audio) setVoiceState("error");
+    });
+  };
+
+  // 화면을 떠나면 재생을 멈춘다
+  useEffect(() => {
+    return () => {
+      voiceAudioRef.current?.pause();
+    };
+  }, []);
   const [availableLetters, setAvailableLetters] = useState(0);
   const [letterThemeRank, setLetterThemeRank] = useState(0);
   const [isMember, setIsMember] = useState(false);
@@ -244,12 +286,41 @@ export default function LettersPage() {
                     {ltr.childMessage}
                   </p>
                   <div className="rounded-xl bg-[#DFBC68]/10 border border-[#DFBC68]/30 p-3 space-y-1">
-                    <span className="text-[10px] font-bold text-[#EDD18B]">
-                      산타할아버지의 답장
-                    </span>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[10px] font-bold text-[#EDD18B]">
+                        산타할아버지의 답장
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => toggleVoice(ltr.id)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#DFBC68]/20 hover:bg-[#DFBC68]/30 border border-[#DFBC68]/45 text-[10px] font-semibold text-[#F2DA9A] whitespace-nowrap transition cursor-pointer active:scale-95"
+                      >
+                        {voiceLetterId === ltr.id && voiceState === "loading" ? (
+                          <>
+                            <Loader2 className="w-3 h-3 animate-spin" />
+                            <span>준비 중</span>
+                          </>
+                        ) : voiceLetterId === ltr.id && voiceState === "playing" ? (
+                          <>
+                            <Square className="w-3 h-3 fill-current" />
+                            <span>멈추기</span>
+                          </>
+                        ) : (
+                          <>
+                            <Volume2 className="w-3 h-3" />
+                            <span>산타 목소리로 듣기</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
                     <p className="font-story text-xs text-[#F7F2E7] leading-relaxed">
                       &ldquo;{ltr.santaReply}&rdquo;
                     </p>
+                    {voiceLetterId === ltr.id && voiceState === "error" && (
+                      <p className="text-[10px] text-[#C9C1B0]">
+                        지금은 산타 목소리를 들려줄 수 없어요. 잠시 뒤 다시 눌러 주세요.
+                      </p>
+                    )}
                   </div>
                 </article>
               ))}
