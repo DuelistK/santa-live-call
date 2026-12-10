@@ -91,6 +91,19 @@ function useOutgoingDialTone(active: boolean, muted: boolean) {
 }
 
 // 산타에게서 걸려온 전화의 벨소리(캐럴 루프) + 진동. muted면 진동만 유지
+// 예약 수신 전화는 최대 12시간 뒤까지만 받는다 (오래된 링크로 들어오면 바로 거는 화면으로)
+const MAX_INCOMING_WAIT_MS = 12 * 60 * 60 * 1000;
+
+// 남은 시간을 '1시간 5분', '3분 20초'처럼 보여 준다
+function formatWaitRemain(totalSec: number): string {
+  const h = Math.floor(totalSec / 3600);
+  const m = Math.floor((totalSec % 3600) / 60);
+  const sec = totalSec % 60;
+  if (h > 0) return m > 0 ? `${h}시간 ${m}분` : `${h}시간`;
+  if (m > 0) return sec > 0 ? `${m}분 ${sec}초` : `${m}분`;
+  return `${sec}초`;
+}
+
 function useIncomingRingtone(active: boolean, muted: boolean) {
   useEffect(() => {
     if (!active || typeof window === "undefined") return;
@@ -533,7 +546,9 @@ export default function CallPage() {
     "idle" | "waiting" | "ringing" | "dialing" | "connected" | "ending"
   >("idle");
   const [isIncomingCall, setIsIncomingCall] = useState(false);
-  const incomingDelaySecRef = useRef(0);
+  // 예약 수신 전화의 벨이 울릴 시각(epoch ms). 화면이 잠깐 멈췄다 돌아와도 시계 기준으로 맞춘다
+  const incomingAtMsRef = useRef(0);
+  const [incomingRemainSec, setIncomingRemainSec] = useState(0);
   const [hasRemoteAvatarVideo, setHasRemoteAvatarVideo] = useState(false);
 
   const [ringMuted, setRingMuted] = useState(false);
@@ -613,27 +628,84 @@ export default function CallPage() {
   useOutgoingDialTone(callPhase === "dialing" && !isIncomingCall, ringMuted);
   useIncomingRingtone(callPhase === "ringing", ringMuted);
 
-  // 홈의 '먼저 전화 걸려오기'는 /call?incoming=초 로 진입. 첫 페인트 전에 단계를 정해 연결음·화면 깜빡임 방지
+  // 홈의 '먼저 전화 걸려오기'는 /call?incoming=초, 이브 예약 전화는 /call?incomingAt=시각(epoch ms)로 진입.
+  // 첫 페인트 전에 단계를 정해 연결음·화면 깜빡임 방지
   useLayoutEffect(() => {
-    const raw = new URLSearchParams(window.location.search).get("incoming");
-    const delaySec = raw === null ? NaN : Number(raw);
-    if (Number.isFinite(delaySec) && delaySec >= 0) {
-      incomingDelaySecRef.current = delaySec;
+    const params = new URLSearchParams(window.location.search);
+    const rawDelay = params.get("incoming");
+    const rawAt = params.get("incomingAt");
+    const delaySec = rawDelay === null ? NaN : Number(rawDelay);
+    const atMs = rawAt === null ? NaN : Number(rawAt);
+    let targetMs = NaN;
+    if (Number.isFinite(atMs) && atMs > 0 && atMs - Date.now() <= MAX_INCOMING_WAIT_MS) {
+      targetMs = atMs;
+    } else if (Number.isFinite(delaySec) && delaySec >= 0) {
+      targetMs = Date.now() + delaySec * 1000;
+    }
+    if (rawAt !== null && !Number.isFinite(targetMs)) {
+      // 12시간 넘게 남았거나 잘못된 예약 링크는 바로 걸지 않고 홈으로 돌려보낸다
+      router.replace("/");
+      return;
+    }
+    if (Number.isFinite(targetMs)) {
+      incomingAtMsRef.current = targetMs;
       setIsIncomingCall(true);
-      setCallPhase(delaySec > 0 ? "waiting" : "ringing");
+      const remainMs = targetMs - Date.now();
+      setIncomingRemainSec(Math.max(0, Math.ceil(remainMs / 1000)));
+      setCallPhase(remainMs > 0 ? "waiting" : "ringing");
     } else {
       setCallPhase("dialing");
     }
+    // 첫 진입 때 한 번만 URL을 읽는다
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // 예약한 시간이 지나면 벨 울리기
+  // 예약한 시각이 되면 벨 울리기. 오래 기다리는 동안 타이머가 늦어져도 1초마다 실제 시계로 확인한다
   useEffect(() => {
     if (callPhase !== "waiting") return;
-    const timer = setTimeout(
-      () => setCallPhase("ringing"),
-      incomingDelaySecRef.current * 1000
-    );
-    return () => clearTimeout(timer);
+    const tick = () => {
+      const remainMs = incomingAtMsRef.current - Date.now();
+      if (remainMs <= 0) {
+        setIncomingRemainSec(0);
+        setCallPhase("ringing");
+      } else {
+        setIncomingRemainSec(Math.ceil(remainMs / 1000));
+      }
+    };
+    tick();
+    const timer = setInterval(tick, 1000);
+    return () => clearInterval(timer);
+  }, [callPhase]);
+
+  // 예약 대기·벨 울림 중에는 화면이 꺼지지 않게 잡아 둔다 (화면이 꺼지면 브라우저가 벨을 울리지 못함)
+  useEffect(() => {
+    if (callPhase !== "waiting" && callPhase !== "ringing") return;
+    const nav = navigator as Navigator & {
+      wakeLock?: { request: (type: "screen") => Promise<{ release: () => Promise<void> }> };
+    };
+    if (!nav.wakeLock) return;
+    let sentinel: { release: () => Promise<void> } | null = null;
+    let cancelled = false;
+    const acquire = () => {
+      nav.wakeLock
+        ?.request("screen")
+        .then((s) => {
+          if (cancelled) s.release().catch(() => {});
+          else sentinel = s;
+        })
+        .catch(() => {});
+    };
+    // 다른 앱에 다녀오면 잠금이 풀리므로 화면에 다시 보일 때 다시 잡는다
+    const onVisible = () => {
+      if (document.visibilityState === "visible") acquire();
+    };
+    acquire();
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      cancelled = true;
+      document.removeEventListener("visibilitychange", onVisible);
+      sentinel?.release().catch(() => {});
+    };
   }, [callPhase]);
 
   // 마이크 권한 수동 재시도 (이중 마이크 점유로 인한 에코 캔슬레이션 해제를 막기 위해 확인 직후 즉시 트랙을 닫고 LiveKit 단독 점유 유지)
@@ -1858,6 +1930,8 @@ export default function CallPage() {
   // 예약 대기 & 수신 전화 화면: 아이가 '받기'를 누르기 전까지 LiveKit 접속·카메라를 시작하지 않음
   if (callPhase === "waiting" || callPhase === "ringing") {
     const isRinging = callPhase === "ringing";
+    // 1분 넘게 기다리는 예약(이브 예약 전화)은 울릴 시각과 남은 시간을 보여 준다
+    const isLongWait = !isRinging && incomingRemainSec > 60;
     return (
       <div className="relative flex-1 w-full h-full bg-[#0A0F1D] text-[#F9F6F0] overflow-hidden flex flex-col items-center justify-between px-6 pt-20 pb-12 select-none">
         <div className="pointer-events-none absolute top-1/3 w-80 h-80 rounded-full bg-[#9E1B20]/18 blur-[95px]" />
@@ -1872,8 +1946,18 @@ export default function CallPage() {
           <p className="text-sm text-[#F9F6F0]/75 mt-1 font-normal">
             {isRinging
               ? "북극 산타 마을에서 영상통화가 걸려왔어요"
+              : isLongWait
+              ? `${new Date(incomingAtMsRef.current).toLocaleTimeString("ko-KR", {
+                  hour: "numeric",
+                  minute: "2-digit",
+                })}에 전화가 와요`
               : "휴대폰을 아이에게 건네주세요"}
           </p>
+          {isLongWait && (
+            <p className="text-xs text-[#D4AF37] mt-2 tabular-nums">
+              {formatWaitRemain(incomingRemainSec)} 남았어요
+            </p>
+          )}
 
           <div className="relative flex items-center justify-center mt-12">
             {isRinging && (
@@ -1936,13 +2020,22 @@ export default function CallPage() {
             </button>
           </div>
         ) : (
-          <button
-            type="button"
-            onClick={() => router.push("/")}
-            className="relative px-5 py-2.5 rounded-full bg-white/[0.06] hover:bg-white/[0.1] border border-white/10 text-xs text-[#F9F6F0]/75 transition cursor-pointer"
-          >
-            예약 취소
-          </button>
+          <div className="relative flex flex-col items-center gap-3">
+            {isLongWait && (
+              <p className="max-w-[280px] text-center text-[11px] leading-relaxed text-[#F9F6F0]/60">
+                화면이 꺼지거나 다른 앱으로 넘어가면 벨이 울리지 않아요.
+                <br />
+                충전기에 꽂고 이 화면을 켜 둔 채로 두세요.
+              </p>
+            )}
+            <button
+              type="button"
+              onClick={() => router.push("/")}
+              className="px-5 py-2.5 rounded-full bg-white/[0.06] hover:bg-white/[0.1] border border-white/10 text-xs text-[#F9F6F0]/75 transition cursor-pointer"
+            >
+              예약 취소
+            </button>
+          </div>
         )}
       </div>
     );

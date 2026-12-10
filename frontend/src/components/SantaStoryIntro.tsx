@@ -372,6 +372,9 @@ export function SantaStoryIntro({
 
   const currentChapter = STORY_CHAPTERS[chapterIdx];
   const displayChildName = draft.childName.trim() || "우리 아이";
+  // 인사 미리보기는 산타가 아이를 부르는 말이라 "우리 우리 아이"처럼 겹치지 않게 이름이 없으면 "친구"로 부른다
+  const hasChildName = draft.childName.trim().length > 0;
+  const greetingName = hasChildName ? draft.childName.trim() : "친구";
   const currentAgeNum = parseChildAgeNum(draft.childAge);
 
   return (
@@ -772,7 +775,7 @@ export function SantaStoryIntro({
                       <>
                         &ldquo;까꿍, 우리 귀여운{" "}
                         <strong className="text-[#EDD18B] font-semibold">
-                          {displayChildName}
+                          {greetingName}
                         </strong>{" "}
                         안녕. 반짝반짝 산타할아버지가 전화했단다.&rdquo;
                       </>
@@ -780,17 +783,17 @@ export function SantaStoryIntro({
                       <>
                         &ldquo;호호호, 반갑구나{" "}
                         <strong className="text-[#EDD18B] font-semibold">
-                          {displayChildName}
+                          {greetingName}
                         </strong>
-                        . 올해도 훌쩍 자라서 정말 멋지게 지냈다고 들었단다.&rdquo;
+                        {hasChildName ? "" : "야"}. 올해도 훌쩍 자라서 정말 멋지게 지냈다고 들었단다.&rdquo;
                       </>
                     ) : (
                       <>
                         &ldquo;호호호, 우리{" "}
                         <strong className="text-[#EDD18B] font-semibold">
-                          {displayChildName}
+                          {greetingName}
                         </strong>{" "}
-                        어린이 안녕. 북극 산타 마을에서 할아버지가 전화했단다.&rdquo;
+                        {hasChildName ? "어린이 " : ""}안녕. 북극 산타 마을에서 할아버지가 전화했단다.&rdquo;
                       </>
                     )}
                   </div>

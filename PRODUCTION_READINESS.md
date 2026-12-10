@@ -40,6 +40,7 @@
 | **P0** | **Vercel 운영 환경변수 등록 및 Root Directory(`frontend`) 확인** | 미실시 | `DATABASE_URL`(:6543), `SANTA_SESSION_SECRET`(32B+), `ADMIN_ACCESS_KEY`(강력 난수), `SANTA_AUTO_MIGRATE=false`, `NEXT_PUBLIC_ALLOW_MOCK_PAYMENT=false`, LiveKit/Gemini 키 등록 |
 | **P0** | **실제 PG사 계약 및 어댑터 구현** | 대기 | PG 계약 및 공식 API 문서 수령 후 `pgProvider.ts` + `store/checkout/page.tsx` 구현 |
 | **P0** | **12/24 전 동시 통화 상한(`MAX_CONCURRENT_CALLS`) 설정** | 미실시 | Anam·ElevenLabs·LiveKit·LLM 요금제의 동시 접속 한도를 확인해 가장 작은 값보다 조금 낮게 Vercel 환경변수로 등록. 비우면 제한 없음 |
+| **P1** | **Vercel에 편지 AI 키 추가 (`DEEPSEEK_API_KEY`, `ELEVENLABS_API_KEY`)** | 미실시 | 없으면 편지 답장은 고정 문장, '산타 목소리로 듣기'는 '지금은 들려줄 수 없어요'로 나옴. 목소리·모델을 통화와 다르게 쓰려면 `ELEVENLABS_VOICE_ID`·`ELEVENLABS_MODEL`도 넣음 |
 | **P1** | **운영/개발 Supabase 프로젝트 분리 및 PITR 백업 활성화** | 권장 | 유료 결제 오픈 시 개발 검증용 DB와 별도의 Production Supabase 프로젝트 분리 및 Pro + PITR 활성화 |
 | **P1** | **상품 최종 가격 확정** | 미확정 | 관리자 콘솔(`/admin`)에서 가격 확정 및 `price_status='confirmed'` 전환 |
 | **P1** | **법무·사업자 정보 기재** | 대기 | `/legal` 페이지에 실제 상호·사업자번호·통신판매업번호·고객센터 정보 반영 |
