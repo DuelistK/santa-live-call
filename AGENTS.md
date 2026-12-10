@@ -84,13 +84,13 @@ santa/
     └── src/
         ├── app/
         │   ├── layout.tsx                      # SantaSessionProvider 루트 레이아웃
-        │   ├── page.tsx                        # 홈: 스토리 인트로, 비밀 수첩 시트, 아바타 모드·음성 실험실, 도장판
+        │   ├── page.tsx                        # 홈: 스토리 인트로, 비밀 수첩 시트, 아바타 모드·음성 실험실, 도장판, 12/24 '오늘 밤 산타가 먼저 거는 전화' 예약 카드(개발 환경은 ?eveAt=로 미리보기)
         │   ├── setup/page.tsx                  # `/?setup=1`로 리다이렉트만 수행 (입력 UI는 홈 시트에 있음)
         │   ├── login/page.tsx                  # 보호자 로그인·회원가입 (카카오 · 구글 · 이메일)
         │   ├── auth/{oauth,callback,confirm}/  # 소셜 로그인 시작 · OAuth 콜백 · 가입 인증 메일 확인 (route handler)
-        │   ├── call/page.tsx                   # 발신 대기(또는 ?incoming=초 예약 수신 전화) + 통화 + PIP + 모션 루프 + 마법 효과 + 하이라이트 녹화
+        │   ├── call/page.tsx                   # 발신 대기(또는 ?incoming=초 / ?incomingAt=시각 예약 수신 전화, 대기 중 화면 꺼짐 방지) + 통화 + PIP + 모션 루프 + 마법 효과 + 하이라이트 녹화
         │   ├── report/page.tsx                 # 통화 종료 후 비밀 리포트 화면
-        │   ├── letters/page.tsx                # 하단 탭 2: 산타 편지 작성·답장·보관함 (남은 편지 수, 0통이면 잠금, 편지지 등급별 잠금)
+        │   ├── letters/page.tsx                # 하단 탭 2: 산타 편지 작성·답장·보관함 (남은 편지 수, 0통이면 잠금, 편지지 등급별 잠금, 답장 산타 목소리로 듣기)
         │   ├── tracker/page.tsx                # 하단 탭 3: 산타 썰매 추적 레이더·이브 준비 체크리스트 (프리미엄은 이브에 EveSpecialTracker)
         │   ├── memories/page.tsx               # 하단 탭 4: 통화 기록·리포트·하이라이트 영상·편지·착한 어린이 임명장
         │   ├── store/                          # 보호자용 스토어
@@ -106,6 +106,7 @@ santa/
         │       ├── commerce/{me,products}/     # 내 잔여 시간·권한·구매 요약, 판매 상품 목록
         │       ├── payments/                   # orders, confirm, refund, restore, subscriptions/[id], webhook/[provider]
         │       ├── letters/route.ts            # 산타 편지 저장·조회 (회원 전용, 편지 1통 차감, 편지지 등급 확인, DeepSeek AI 답장·실패 시 고정 문장)
+        │       ├── letters/[id]/voice/route.ts # 편지 답장을 ElevenLabs 산타 목소리 mp3로 흘려보냄 (편지 주인만, 브라우저 1년 캐시)
         │       ├── advent/route.ts             # 어드벤트 캘린더(12/1~12/25) 수령 기록
         │       ├── funnel/route.ts             # 가입·결제 흐름 단계 수 +1 (브라우저당 하루 1회, 사용자 생성 없음)
         │       ├── admin/{auth,overview,products}/ # 관리자 인증(ADMIN_ACCESS_KEY)·현황·상품 관리
@@ -225,7 +226,7 @@ santa/
 
 - **Backend (`backend/.env`):** `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET` (livekit-agents 기본), `DEEPGRAM_API_KEY`, `LLM_PROVIDER`(`deepseek` | `openai` | `gemini`), `DEEPSEEK_API_KEY`, `DEEPSEEK_MODEL`, `DEEPSEEK_BASE_URL`, `OPENAI_API_KEY`, `OPENAI_MODEL`, `GOOGLE_API_KEY`, `GEMINI_MODEL`, `ELEVENLABS_API_KEY`(또는 `ELEVEN_API_KEY`), `ELEVENLABS_VOICE_ID`, `ELEVENLABS_MODEL`, `AVATAR_PROVIDER`, `ANAM_API_KEY`, `ANAM_AVATAR_ID`, `SIMLI_API_KEY`, `SIMLI_FACE_ID`, `LEMONSLICE_API_KEY`, `LEMONSLICE_AVATAR_ID`, `LEMONSLICE_AGENT_IMAGE_URL`, `LIVEAVATAR_API_KEY`(또는 `HEYGEN_API_KEY`), `LIVEAVATAR_AVATAR_ID`
 - **Frontend (`frontend/.env.local`):**
-  - 통화·AI: `LIVEKIT_URL`(또는 `NEXT_PUBLIC_LIVEKIT_URL`), `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, `DEEPSEEK_API_KEY`·`DEEPSEEK_MODEL`·`DEEPSEEK_BASE_URL`(편지 답장, 백엔드와 같은 이름), `GOOGLE_API_KEY`(또는 `GEMINI_API_KEY`)·`GEMINI_MODEL`(호출하는 곳 없는 report-summary·vision-comment용), `MAX_CONCURRENT_CALLS`(서버 전체 동시 통화 상한, 비우면 제한 없음)
+  - 통화·AI: `LIVEKIT_URL`(또는 `NEXT_PUBLIC_LIVEKIT_URL`), `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, `DEEPSEEK_API_KEY`·`DEEPSEEK_MODEL`·`DEEPSEEK_BASE_URL`(편지 답장, 백엔드와 같은 이름), `ELEVENLABS_API_KEY`(또는 `ELEVEN_API_KEY`)·`ELEVENLABS_VOICE_ID`·`ELEVENLABS_MODEL`(편지 답장 음성, 백엔드와 같은 이름·기본값), `GOOGLE_API_KEY`(또는 `GEMINI_API_KEY`)·`GEMINI_MODEL`(호출하는 곳 없는 report-summary·vision-comment용), `MAX_CONCURRENT_CALLS`(서버 전체 동시 통화 상한, 비우면 제한 없음)
   - DB: `DATABASE_URL`(Transaction Pooler `:6543`), `DIRECT_URL`(마이그레이션용 `:5432`), `PG_POOL_MAX`, `PG_CONNECT_TIMEOUT_SEC`, `PG_QUERY_TIMEOUT_MS`(기본 10000), `PG_TX_TIMEOUT_MS`(기본 20000), `PG_IDLE_RECYCLE_MS`(기본 15000), `PGSSLMODE`, `SANTA_AUTO_MIGRATE`(운영은 `false`), `SANTA_LOCAL_TEST_PGLITE`, `SANTA_PGLITE_DIR`
   - 인증·체험: `SANTA_SESSION_SECRET`(32바이트 이상), `ADMIN_ACCESS_KEY`, `WELCOME_TRIAL_SECONDS`, `SUPABASE_URL`, `SUPABASE_ANON_KEY`(로그인용, `NEXT_PUBLIC_` 없이 서버 전용), `SUPABASE_SECRET_KEY`(운영 권장, `sb_secret_` 키가 있으면 anon 키 대신 쓰고 사용자 IP를 `sb-forwarded-for`로 전달), `REVIEW_LOGIN_EMAIL`·`REVIEW_LOGIN_PASSWORD`(PG 심사 기간에만)
   - 사업자 정보: `BUSINESS_NAME`, `BUSINESS_REPRESENTATIVE`, `BUSINESS_REGISTRATION_NUMBER`, `BUSINESS_ADDRESS`, `BUSINESS_MAIL_ORDER_REPORT`, `BUSINESS_PHONE`, `BUSINESS_EMAIL`, `BUSINESS_HOSTING_PROVIDER`, `BUSINESS_PRIVACY_OFFICER`, `BUSINESS_PRIVACY_OFFICER_EMAIL`, `BUSINESS_INFO_CHECK_URL`, `BUSINESS_SITE_URL` (값이 없는 줄은 화면에 표시하지 않음)
@@ -264,6 +265,5 @@ cd frontend && npm run dev
 
 - `report-summary`, `vision-comment` API는 구현돼 있지만 호출하는 곳이 없습니다.
 - `agent.py`의 `record_child_gift_wish`, `trigger_santa_magic`에는 `@function_tool`이 없어 LLM이 호출할 수 없습니다 (도구 호출 금지 규칙과 일치하지만 사실상 쓰이지 않는 코드).
-- `requirements.txt`·`pyproject.toml`에 `agent.py`가 쓰는 `psutil`, `certifi`가 빠져 있고, `pyproject.toml`에는 `livekit-plugins-simli`도 없습니다.
 - 웹 결제(`pgProvider`)는 토스페이먼츠 결제창형으로 구현돼 있고 키를 넣으면 동작합니다 (단건 상품만, 정기 구독은 자동결제 계약 필요). `appleIapProvider`, `googlePlayProvider`는 스텁이라 호출하면 에러를 던집니다.
 - 서버의 남은 출시 작업(Vercel 환경변수, PG 계약, 에이전트 배포 등)은 [PRODUCTION_READINESS.md](./PRODUCTION_READINESS.md)에서 관리합니다.
