@@ -109,6 +109,13 @@ const INCOMING_DELAY_OPTIONS = [
   { label: "30초 뒤 걸려오기", sec: 30 },
 ];
 
+// 이브(12/24) 밤 산타가 먼저 거는 전화를 예약할 수 있는 시각 (24시간제, 아이 잠들기 전 저녁 시간대)
+const EVE_CALL_HOURS = [19, 20, 21];
+
+function isChristmasEveDay(now: Date): boolean {
+  return now.getMonth() === 11 && now.getDate() === 24;
+}
+
 const AVATAR_MODE_OPTIONS: Array<{
   mode: SantaAvatarMode;
   shortLabel: string;
@@ -291,7 +298,7 @@ export default function HomePage() {
   const [isSheetOpen, setIsSheetOpen] = useState(false);
   const [showParentGate, setShowParentGate] = useState(false);
   const [pendingParentAction, setPendingParentAction] = useState<
-    "sheet" | "incoming" | "guardian_menu" | "store" | "subscription" | "account" | null
+    "sheet" | "incoming" | "eve_incoming" | "guardian_menu" | "store" | "subscription" | "account" | null
   >(null);
   const [showGuardianMenu, setShowGuardianMenu] = useState(false);
   const [showStampModal, setShowStampModal] = useState(false);
@@ -302,6 +309,10 @@ export default function HomePage() {
   const [claimedAdventDays, setClaimedAdventDays] = useState<number[]>([]);
   const [selectedAdventDay, setSelectedAdventDay] = useState<number | null>(null);
   const [todayDayOfMonth, setTodayDayOfMonth] = useState<number>(8);
+  // 이브 예약 카드용 현재 시각 (마운트 후 브라우저 시간, 30초마다 갱신)
+  const [clockNow, setClockNow] = useState<Date | null>(null);
+  const [pendingEveAtMs, setPendingEveAtMs] = useState<number | null>(null);
+  const clockOffsetMsRef = useRef(0);
   const [draft, setDraft] = useState<SecretSantaNote>(note);
   const [playingTuningSample, setPlayingTuningSample] =
     useState<VoiceTuningSampleKey | null>(null);
@@ -335,6 +346,22 @@ export default function HomePage() {
     return () => {
       previewAudioRef.current?.pause();
     };
+  }, []);
+
+  // 이브 예약 카드용 시계 (마운트 후 브라우저 시간)
+  useEffect(() => {
+    // 개발 환경 전용: ?eveAt=2026-12-24T18:30 으로 이브 시각을 미리 볼 수 있다 (운영 빌드에서는 제거됨)
+    let offsetMs = 0;
+    if (process.env.NODE_ENV !== "production") {
+      const eveAt = new URLSearchParams(window.location.search).get("eveAt");
+      const parsed = eveAt ? new Date(eveAt).getTime() : NaN;
+      if (!Number.isNaN(parsed)) offsetMs = parsed - Date.now();
+    }
+    clockOffsetMsRef.current = offsetMs;
+    const tickClock = () => setClockNow(new Date(Date.now() + offsetMs));
+    tickClock();
+    const clockTimer = setInterval(tickClock, 30_000);
+    return () => clearInterval(clockTimer);
   }, []);
 
   // 서버 렌더와 날짜가 어긋나지 않도록 마운트 후 브라우저 시간으로 계산 + 서버 잔액 & 어드벤트 동기화
@@ -453,13 +480,18 @@ export default function HomePage() {
   };
 
   const executeParentAction = (
-    target: "sheet" | "incoming" | "guardian_menu" | "store" | "subscription" | "account"
+    target: "sheet" | "incoming" | "eve_incoming" | "guardian_menu" | "store" | "subscription" | "account"
   ) => {
     if (target === "sheet") {
       setDraft(note);
       setIsSheetOpen(true);
     } else if (target === "incoming") {
       setShowIncomingPicker(true);
+    } else if (target === "eve_incoming") {
+      if (pendingEveAtMs !== null) {
+        router.push(`/call?incomingAt=${pendingEveAtMs}`);
+        setPendingEveAtMs(null);
+      }
     } else if (target === "guardian_menu") {
       setShowGuardianMenu(true);
     } else if (target === "store") {
@@ -472,7 +504,7 @@ export default function HomePage() {
   };
 
   const requestOpenParentFeature = (
-    target: "sheet" | "incoming" | "guardian_menu" | "store" | "subscription" | "account"
+    target: "sheet" | "incoming" | "eve_incoming" | "guardian_menu" | "store" | "subscription" | "account"
   ) => {
     if (parentUnlocked) {
       executeParentAction(target);
@@ -510,6 +542,11 @@ export default function HomePage() {
     if (startCallAfterSave) {
       router.push("/call");
     }
+  };
+
+  const handleReserveEveCall = (atMs: number) => {
+    setPendingEveAtMs(atMs);
+    requestOpenParentFeature("eve_incoming");
   };
 
   const handleStartIncomingCall = (delaySec: number) => {
@@ -591,6 +628,66 @@ export default function HomePage() {
             <span>보호자</span>
           </button>
         </header>
+
+        {/* 이브(12/24) 당일에만: 오늘 밤 산타가 먼저 거는 전화 예약 */}
+        {clockNow && isChristmasEveDay(clockNow) && (() => {
+          const nowMs = clockNow.getTime();
+          const slots = EVE_CALL_HOURS.map((hour) => {
+            const at = new Date(clockNow);
+            at.setHours(hour, 0, 0, 0);
+            // 1분도 안 남은 시각은 예약할 수 없게 막는다
+            return { hour, atMs: at.getTime(), open: at.getTime() - nowMs > 60_000 };
+          });
+          const anyOpen = slots.some((slot) => slot.open);
+          const needsCharge = balance !== null && balance.availableSeconds < 10;
+          return (
+            <section className="rounded-[20px] bg-gradient-to-br from-[#3A1420] via-[#1C1830] to-[#121C30] border border-[#DFBC68]/45 p-4 space-y-3 shadow-[0_10px_28px_rgba(158,27,32,0.25)]">
+              <div className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#EDD18B]">
+                <PhoneIncoming className="w-3.5 h-3.5 text-[#DFBC68]" />
+                <span>크리스마스 이브 특별 예약</span>
+              </div>
+              <h2 className="font-story text-[17px] font-bold text-[#F7F2E7] leading-snug">
+                오늘 밤, 산타할아버지가
+                <br />
+                <span className="text-[#EDD18B]">{hasCustomName ? note.childName : "우리 아이"}</span>에게 먼저 전화해요
+              </h2>
+              <p className="text-xs text-[#C9C1B0] leading-relaxed">
+                시간을 고르고 휴대폰 화면을 켜 둔 채 두면, 그 시각에 북극에서 벨이 울려요.
+              </p>
+              {needsCharge ? (
+                <button
+                  type="button"
+                  onClick={() => requestOpenParentFeature("store")}
+                  className="w-full h-11 rounded-full bg-[#DFBC68] hover:bg-[#e8ca7e] text-[#0E1628] text-[13px] font-bold transition cursor-pointer active:scale-[0.98]"
+                >
+                  통화 시간 충전하고 예약하기
+                </button>
+              ) : anyOpen ? (
+                <div className="grid grid-cols-3 gap-2">
+                  {slots.map((slot) => (
+                    <button
+                      key={slot.hour}
+                      type="button"
+                      disabled={!slot.open}
+                      onClick={() => handleReserveEveCall(slot.atMs - clockOffsetMsRef.current)}
+                      className="h-11 rounded-2xl bg-[#18233E] hover:bg-[#223257] border border-[#E5C158]/45 text-[13px] font-bold text-[#FFF2BF] transition cursor-pointer active:scale-95 disabled:opacity-35 disabled:cursor-not-allowed disabled:active:scale-100"
+                    >
+                      {slot.open ? `오후 ${slot.hour - 12}시` : "지났어요"}
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => requestOpenParentFeature("incoming")}
+                  className="w-full h-11 rounded-full bg-[#18233E] hover:bg-[#223257] border border-[#E5C158]/45 text-[13px] font-bold text-[#FFF2BF] transition cursor-pointer active:scale-[0.98]"
+                >
+                  지금 산타 전화 걸려오게 하기
+                </button>
+              )}
+            </section>
+          );
+        })()}
 
         {/* 중앙 히어로: 크리스마스 카운트다운 + 산타 캐릭터 + 환영 메시지 + 메인 영상통화 CTA */}
         <section className="flex flex-col items-center text-center pt-1">
