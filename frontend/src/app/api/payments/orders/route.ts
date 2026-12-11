@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { attachSessionCookie, getOrCreateSessionUser, requireMember } from "@/lib/auth";
 import { DatabaseError } from "@/lib/db";
 import { createOrder } from "@/lib/payments/service";
+import { hasCurrentTermsAgreement, termsAgreementRequiredResponse } from "@/lib/terms";
 import { PaymentProviderId } from "@/types/commerce";
 
 export async function POST(req: NextRequest) {
@@ -10,6 +11,10 @@ export async function POST(req: NextRequest) {
     const user = await getOrCreateSessionUser(req);
     const loginRequired = requireMember(user);
     if (loginRequired) return loginRequired;
+    // 약관 동의 기록이 없는 회원(기존 회원 포함)은 결제 전에 한 번 동의한다
+    if (!(await hasCurrentTermsAgreement(user.id))) {
+      return attachSessionCookie(termsAgreementRequiredResponse(), user);
+    }
     const body = (await req.json()) as {
       productId?: string;
       provider?: PaymentProviderId;

@@ -6,6 +6,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { ArrowLeft, Loader2, Mail, AlertTriangle, CheckCircle2 } from "lucide-react";
 import { NorthPoleBackdrop } from "@/components/NorthPoleBackdrop";
 import { BusinessFooter } from "@/components/BusinessFooter";
+import { TermsAgreementFields } from "@/components/TermsAgreementFields";
 
 type Mode = "signin" | "signup";
 
@@ -27,6 +28,9 @@ function LoginContent() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(searchParams.get("error"));
   const [notice, setNotice] = useState<string | null>(null);
+  // 이메일 가입 때만 받는 동의 (소셜 가입은 로그인 후 약관 확인 화면에서 한 번 받음)
+  const [agreement, setAgreement] = useState({ adultGuardian: false, agreeTerms: false });
+  const signupAgreed = agreement.adultGuardian && agreement.agreeTerms;
   const [session, setSession] = useState<{
     isMember: boolean;
     email: string | null;
@@ -52,7 +56,7 @@ function LoginContent() {
       const res = await fetch("/api/auth/email", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ mode, email, password, next }),
+        body: JSON.stringify({ mode, email, password, next, agreeTerms: mode === "signup" && signupAgreed }),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -207,9 +211,16 @@ function LoginContent() {
                 placeholder="8자 이상"
               />
             </label>
+            {mode === "signup" && (
+              <TermsAgreementFields
+                adultGuardian={agreement.adultGuardian}
+                agreeTerms={agreement.agreeTerms}
+                onChange={setAgreement}
+              />
+            )}
             <button
               type="submit"
-              disabled={busy || authDisabled}
+              disabled={busy || authDisabled || (mode === "signup" && !signupAgreed)}
               className="w-full py-3.5 rounded-full btn-velvet-crimson disabled:opacity-40 text-sm font-bold text-[#F7F2E7] inline-flex items-center justify-center gap-2 cursor-pointer"
             >
               {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Mail className="w-4 h-4" />}

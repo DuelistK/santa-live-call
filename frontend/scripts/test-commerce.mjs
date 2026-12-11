@@ -42,6 +42,13 @@ async function loginAsMember(userId, authUserId = `auth_${userId}`) {
     body: { authUserId, email: `${userId}@example.test` },
   });
   assert.equal(r.status, 200);
+  // 가입 시 받는 이용약관 동의 (결제 API는 동의 기록이 있는 회원만 허용)
+  const t = await api("/api/auth/terms", {
+    method: "POST",
+    userId,
+    body: { adultGuardian: true, agreeTerms: true },
+  });
+  assert.equal(t.status, 200);
   return r.json;
 }
 
@@ -228,6 +235,62 @@ async function run() {
   }
 
   // 2. 보호자 미확인 주문 차단
+  await check("1-c. 회원 가입 약관 동의 (이메일 가입 동의 필수 · 동의 없는 회원 결제 차단 · 버전 기록 · 중복 동의 멱등)", async () => {
+    const prod = products.find((p) => p.id === "prod_time_5m");
+    // 이메일 가입은 만 19세 이상 보호자 확인과 약관 동의 없이는 Supabase로 보내지 않는다
+    const signup = await api("/api/auth/email", {
+      method: "POST",
+      body: { mode: "signup", email: "terms.check@example.test", password: "password123", next: "/store" },
+    });
+    assert.equal(signup.status, 400);
+    assert.equal(signup.json.code, "TERMS_AGREEMENT_REQUIRED");
+
+    const uid = `terms_${Date.now()}`;
+    await api("/api/commerce/me", { userId: uid });
+    // 비회원은 동의를 기록할 수 없다
+    const guest = await api("/api/auth/terms", { method: "POST", userId: uid, body: { adultGuardian: true, agreeTerms: true } });
+    assert.equal(guest.status, 401);
+
+    const login = await api("/api/auth/test-login", {
+      method: "POST",
+      userId: uid,
+      body: { authUserId: `auth_${uid}`, email: `${uid}@example.test` },
+    });
+    assert.equal(login.status, 200);
+    const before = await api("/api/auth/session", { userId: uid });
+    assert.equal(before.json.isMember, true);
+    assert.equal(before.json.termsAgreed, false);
+
+    // 동의 기록이 없는 회원(기존 회원 포함)은 주문을 만들 수 없다
+    const blocked = await api("/api/payments/orders", {
+      method: "POST",
+      userId: uid,
+      body: { productId: prod.id, provider: "mock", guardianVerified: true, idempotencyKey: `terms_${uid}` },
+    });
+    assert.equal(blocked.status, 403);
+    assert.equal(blocked.json.code, "TERMS_AGREEMENT_REQUIRED");
+
+    // 나이 확인이나 약관 동의 중 하나라도 빠지면 기록하지 않는다
+    const partial = await api("/api/auth/terms", { method: "POST", userId: uid, body: { agreeTerms: true } });
+    assert.equal(partial.status, 400);
+
+    const ok1 = await api("/api/auth/terms", { method: "POST", userId: uid, body: { adultGuardian: true, agreeTerms: true } });
+    assert.equal(ok1.status, 200);
+    assert.ok(ok1.json.termsVersion);
+    const ok2 = await api("/api/auth/terms", { method: "POST", userId: uid, body: { adultGuardian: true, agreeTerms: true } });
+    assert.equal(ok2.status, 200);
+    const after = await api("/api/auth/session", { userId: uid });
+    assert.equal(after.json.termsAgreed, true);
+
+
+    const allowed = await api("/api/payments/orders", {
+      method: "POST",
+      userId: uid,
+      body: { productId: prod.id, provider: "mock", guardianVerified: true, idempotencyKey: `terms2_${uid}` },
+    });
+    assert.equal(allowed.status, 201);
+  });
+
   await check("2. 보호자 확인 누락 시 주문 생성 차단 (403)", async () => {
     const r = await api("/api/payments/orders", {
       method: "POST",

@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getExistingSessionUser } from "@/lib/auth";
 import { DatabaseError } from "@/lib/db";
 import { isSupabaseAuthConfigured } from "@/lib/supabaseAuth";
+import { hasCurrentTermsAgreement } from "@/lib/terms";
 
 export async function GET(req: NextRequest) {
   try {
@@ -11,6 +12,8 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({
       isMember: user?.isMember ?? false,
       email: user?.email ?? null,
+      // 회원인데 현재 약관 버전에 동의한 기록이 없으면 false (결제 전에 약관 확인 화면으로 보냄)
+      termsAgreed: user?.isMember ? await hasCurrentTermsAgreement(user.id) : false,
       authConfigured: isSupabaseAuthConfigured(),
     });
   } catch (err) {

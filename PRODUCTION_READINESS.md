@@ -36,6 +36,7 @@
 
 | 우선순위 | 항목 | 상태 | 담당 / 선행 조건 |
 |---|---|---|---|
+| **P0** | **운영 DB에 013 마이그레이션 적용 (회원 약관 동의 기록)** | 미실시 | 이 변경을 배포하기 전에 적용해야 함. 적용 전에 배포하면 로그인·결제 화면의 약관 동의 확인에서 오류가 남 |
 | **P0** | **Supabase SSL 서버 측 강제 활성화 및 `DIRECT_URL` 전환** | 권장 | Supabase Dashboard `Settings → Database → Enforce SSL on incoming connections` 활성화; IPv4 환경 CI/로컬은 `DIRECT_URL`을 Session Pooler(`:5432`)로 설정 |
 | **P0** | **Vercel 운영 환경변수 등록 및 Root Directory(`frontend`) 확인** | 미실시 | `DATABASE_URL`(:6543), `SANTA_SESSION_SECRET`(32B+), `ADMIN_ACCESS_KEY`(강력 난수), `SANTA_AUTO_MIGRATE=false`, `NEXT_PUBLIC_ALLOW_MOCK_PAYMENT=false`, LiveKit/Gemini 키 등록 |
 | **P0** | **실제 PG사 계약 및 어댑터 구현** | 대기 | PG 계약 및 공식 API 문서 수령 후 `pgProvider.ts` + `store/checkout/page.tsx` 구현 |
