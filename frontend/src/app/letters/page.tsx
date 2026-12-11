@@ -3,6 +3,7 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { Mail, Send, Sparkles, Crown, Lock, Volume2, Square, Loader2 } from "lucide-react";
 import { NorthPoleBackdrop } from "@/components/NorthPoleBackdrop";
 import { BottomTabNav } from "@/components/BottomTabNav";
@@ -34,6 +35,7 @@ const QUICK_PROMPTS = [
 
 export default function LettersPage() {
   const { note, activeProfileId } = useSantaSession();
+  const router = useRouter();
   const [letters, setLetters] = useState<SantaLetterRecord[]>([]);
   // 답장 음성 듣기: 한 번에 한 통만 재생한다
   const [voiceLetterId, setVoiceLetterId] = useState<string | null>(null);
@@ -120,6 +122,10 @@ export default function LettersPage() {
         }),
       });
       const data = await res.json();
+      if (data?.code === "TERMS_AGREEMENT_REQUIRED") {
+        router.push(`/login/terms?next=${encodeURIComponent("/letters")}`);
+        return;
+      }
       if (!res.ok) {
         setFeedback(data?.error || "편지를 보내지 못했습니다.");
         return;

@@ -5,6 +5,7 @@ import { ConnectionDetailsResponse, SecretSantaNote } from "@/types/santa";
 import { attachSessionCookie, getOrCreateSessionUser } from "@/lib/auth";
 import { DatabaseError } from "@/lib/db";
 import { authorizeCallSession } from "@/lib/payments/service";
+import { hasCurrentTermsAgreement, termsAgreementRequiredResponse } from "@/lib/terms";
 
 export async function POST(req: NextRequest) {
   try {
@@ -50,6 +51,10 @@ export async function POST(req: NextRequest) {
           ),
           user
         );
+      }
+      // 가입 때 약관 확인을 건너뛴 회원은 통화 전에 한 번 동의한다 (무료 체험 시간 포함)
+      if (!(await hasCurrentTermsAgreement(user.id))) {
+        return attachSessionCookie(termsAgreementRequiredResponse(), user);
       }
     }
 

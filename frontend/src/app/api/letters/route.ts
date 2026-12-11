@@ -4,6 +4,7 @@ import { attachSessionCookie, getExistingSessionUser } from "@/lib/auth";
 import { DatabaseError, generateId, getDb, lockUserForUpdate, runInTransaction } from "@/lib/db";
 import { consumeLetterCreditTx, recomputeUserBalanceTx } from "@/lib/payments/service";
 import { SantaLetterRecord } from "@/types/commerce";
+import { hasCurrentTermsAgreement, termsAgreementRequiredResponse } from "@/lib/terms";
 
 /** 편지지별 필요한 등급: 0 클래식(모든 편지) · 1 황금 왁스실(10분권 이상) · 2 오로라 특급(30분권) */
 const THEME_RANK: Record<string, number> = {
@@ -164,6 +165,9 @@ export async function POST(req: NextRequest) {
         { error: "보호자 로그인 후 이용권을 준비하면 산타에게 편지를 쓸 수 있어요.", code: "LOGIN_REQUIRED" },
         { status: 401 }
       );
+    }
+    if (!(await hasCurrentTermsAgreement(user.id))) {
+      return termsAgreementRequiredResponse();
     }
 
     const body = (await req.json()) as {

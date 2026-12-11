@@ -794,6 +794,15 @@ export default function CallPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ...note, childProfileId: activeProfileId }),
       });
+      // 약관 확인을 건너뛴 회원은 약관 화면을 한 번 거친 뒤 통화 화면으로 돌아온다
+      if (res.status === 403) {
+        const blocked = (await res.json().catch(() => ({}))) as { code?: string };
+        if (blocked.code === "TERMS_AGREEMENT_REQUIRED") {
+          const here = `${window.location.pathname}${window.location.search}`;
+          router.replace(`/login/terms?next=${encodeURIComponent(here)}`);
+          return;
+        }
+      }
       const errData =
         res.status === 402 || res.status === 409 || res.status === 503
           ? ((await res.json().catch(() => ({}))) as {
@@ -829,7 +838,7 @@ export default function CallPage() {
     } finally {
       tokenFetchInFlightRef.current = false;
     }
-  }, [note]);
+  }, [note, router]);
 
   useEffect(() => {
     setRecordedVideo(null);
