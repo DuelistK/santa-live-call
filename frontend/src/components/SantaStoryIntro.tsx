@@ -18,6 +18,7 @@ import {
   VolumeX,
 } from "lucide-react";
 import { SecretSantaNote } from "@/types/santa";
+import { WaxSealStamp } from "@/components/WaxSealStamp";
 
 const MIN_CHILD_AGE = 0;
 const MAX_CHILD_AGE = 15;
@@ -218,7 +219,7 @@ export function SantaStoryIntro({
     };
   }, [startCarolPlayback]);
 
-  // 황금 왁스실 봉인 시 은은한 차임 효과음
+  // 황금 왁스실 봉인 시 '쿵' 찍히는 소리와 은은한 차임 효과음
   const playSealChime = useCallback(() => {
     if (typeof window === "undefined") return;
     try {
@@ -235,19 +236,36 @@ export function SantaStoryIntro({
         ctx.resume().catch(() => {});
       }
       const now = ctx.currentTime;
+      // 도장이 닿는 순간(봉인 동작의 약 0.4초)에 낮고 짧은 '쿵'
+      const thudAt = now + 0.38;
+      const thud = ctx.createOscillator();
+      const thudGain = ctx.createGain();
+      thud.type = "sine";
+      thud.frequency.setValueAtTime(120, thudAt);
+      thud.frequency.exponentialRampToValueAtTime(42, thudAt + 0.18);
+      thudGain.gain.setValueAtTime(0.0001, thudAt);
+      thudGain.gain.exponentialRampToValueAtTime(0.32, thudAt + 0.008);
+      thudGain.gain.exponentialRampToValueAtTime(0.0001, thudAt + 0.24);
+      thud.connect(thudGain);
+      thudGain.connect(ctx.destination);
+      thud.start(thudAt);
+      thud.stop(thudAt + 0.26);
+
+      // 쿵 뒤에 반짝이는 차임
+      const chimeAt = now + 0.5;
       const notes = [523.25, 659.25, 783.99, 1046.5];
       notes.forEach((freq, idx) => {
         const osc = ctx.createOscillator();
         const gain = ctx.createGain();
         osc.type = "sine";
-        osc.frequency.setValueAtTime(freq, now + idx * 0.09);
-        gain.gain.setValueAtTime(0.0001, now + idx * 0.09);
-        gain.gain.exponentialRampToValueAtTime(0.055, now + idx * 0.09 + 0.02);
-        gain.gain.exponentialRampToValueAtTime(0.0001, now + idx * 0.09 + 0.9);
+        osc.frequency.setValueAtTime(freq, chimeAt + idx * 0.09);
+        gain.gain.setValueAtTime(0.0001, chimeAt + idx * 0.09);
+        gain.gain.exponentialRampToValueAtTime(0.055, chimeAt + idx * 0.09 + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.0001, chimeAt + idx * 0.09 + 0.9);
         osc.connect(gain);
         gain.connect(ctx.destination);
-        osc.start(now + idx * 0.09);
-        osc.stop(now + idx * 0.09 + 0.95);
+        osc.start(chimeAt + idx * 0.09);
+        osc.stop(chimeAt + idx * 0.09 + 0.95);
       });
     } catch {
       // ignore
@@ -349,6 +367,12 @@ export function SantaStoryIntro({
     setPhase("sealing");
     setSealReady(false);
     playSealChime();
+    // 도장이 닿는 순간 휴대폰을 짧게 '툭' 울린다 (진동을 지원하는 기기만)
+    setTimeout(() => {
+      if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
+        navigator.vibrate(35);
+      }
+    }, 380);
     setTimeout(() => {
       setSealReady(true);
     }, 850);
@@ -941,14 +965,7 @@ export function SantaStoryIntro({
       {/* PHASE 3: 황금 왁스실 봉인 의식 (단일 시그니처 모션) */}
       {phase === "sealing" && (
         <section className="relative z-20 my-auto px-7 pb-8 text-center space-y-6 animate-story-fade-up">
-          <div className="relative mx-auto w-28 h-28 flex items-center justify-center">
-            <div className="absolute inset-0 rounded-full bg-[#DFBC68]/20 blur-[28px]" />
-            <div className="relative w-24 h-24 rounded-full bg-gradient-to-b from-[#C72830] via-[#9D181F] to-[#6E0E14] border-[3px] border-[#EDD18B] shadow-[0_16px_38px_-8px_rgba(0,0,0,0.75)] flex items-center justify-center animate-wax-seal">
-              <span className="font-story text-4xl font-bold text-[#F7F2E7]">
-                S
-              </span>
-            </div>
-          </div>
+          <WaxSealStamp childName={draft.childName} />
 
           <div className="space-y-2.5">
             <h2 className="font-story text-[24px] font-bold text-[#F7F2E7] leading-[1.36] tracking-[-0.02em]">

@@ -156,6 +156,42 @@ input:focus-visible {
   animation: waxSealStamp 0.62s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
+/* 도장이 찍힌 뒤 북극 산타 우체국 소인 링이 번지듯 나타남 */
+@keyframes postmarkAppear {
+  0% {
+    opacity: 0;
+    transform: scale(0.9) rotate(-8deg);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) rotate(0deg);
+  }
+}
+
+.animate-postmark {
+  animation: postmarkAppear 0.7s ease-out 0.42s both;
+}
+
+/* 도장이 닿는 순간 사방으로 튀는 금빛 가루 (동작 줄이기에서는 보이지 않음) */
+@keyframes goldDustBurst {
+  0% {
+    opacity: 0;
+    transform: translate(0, 0) scale(0.4);
+  }
+  15% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(var(--dust-x), var(--dust-y)) scale(1);
+  }
+}
+
+.animate-gold-dust {
+  opacity: 0;
+  animation: goldDustBurst 0.9s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
 /* 별빛 반짝임 */
 @keyframes twinkleStar {
   0%, 100% {
@@ -178,6 +214,8 @@ input:focus-visible {
   .animate-ken-burns,
   .animate-story-fade-up,
   .animate-wax-seal,
+  .animate-postmark,
+  .animate-gold-dust,
   .animate-twinkle,
   .animate-aurora-breathe,
   .animate-orbit-slow,

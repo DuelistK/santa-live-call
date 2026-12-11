@@ -121,7 +121,8 @@ santa/
         │   ├── SantaStoryIntro.tsx             # 첫 진입 3막 동화 온보딩 + 노트 입력 위저드
         │   ├── ParentGateModal.tsx             # 부모 확인 게이트 (sessionStorage로 잠금 해제 유지)
         │   ├── HabitStampModal.tsx             # 칭찬 별 도장판 (5개 목표)
-        │   └── NorthPoleBackdrop.tsx           # 북극 배경 연출
+        │   ├── NorthPoleBackdrop.tsx           # 북극 배경 연출
+        │   └── WaxSealStamp.tsx                # 비밀 수첩 봉인 화면의 밀랍 도장 (아이 이름 첫 글자, 북극 우체국 소인 링, 금빛 가루)
         ├── context/
         │   ├── SantaSessionContext.tsx         # 다자녀 프로필, 노트, 도장, 통화 기록(최근 10개), 녹화 URL
         │   └── BusinessInfoContext.tsx         # 레이아웃이 내려 준 사업자 정보를 클라이언트 화면에 전달
