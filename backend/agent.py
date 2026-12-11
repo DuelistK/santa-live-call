@@ -504,7 +504,7 @@ class SantaClausAgent(Agent):
                 raw_text = raw_text()
             text_str = str(raw_text or "").strip()
             if text_str and self.is_self_echo(text_str):
-                logger.info("Blocked speakerphone self-echo transcript: %s", text_str)
+                logger.info("Blocked speakerphone self-echo transcript (%d chars)", len(text_str))
                 raise StopResponse()
         except StopResponse:
             raise
@@ -591,7 +591,7 @@ class SantaClausAgent(Agent):
                 reliable=True,
                 topic="santa-report",
             )
-            logger.info("Published updated Santa report to frontend: %s", self.report.detectedGifts)
+            logger.info("Published updated Santa report to frontend (%d gifts)", len(self.report.detectedGifts))
         except Exception as exc:
             logger.warning("Could not publish Santa report data packet: %s", exc)
 
@@ -933,7 +933,7 @@ async def entrypoint(ctx: JobContext) -> None:
                     return
                 child_turn_count += 1
                 if any(kw in text_str for kw in farewell_keywords):
-                    logger.info("Farewell detected from child transcript: %s", text_str)
+                    logger.info("Farewell detected from child transcript (%d chars)", len(text_str))
                     farewell_requested = True
                     asyncio.create_task(_trigger_graceful_hangup(delay_sec=15.0, reason="farewell_timeout"))
                 prev_ts, prev_txt = last_published_child_final
@@ -979,7 +979,8 @@ async def entrypoint(ctx: JobContext) -> None:
         last_activity_ts = now_ts
         if santa_agent.is_self_echo(transcript):
             return
-        logger.info("User STT (%s): %s", "final" if is_final else "interim", transcript)
+        # 아이의 말은 개인정보라 서버 로그에 내용을 남기지 않는다 (글자 수만)
+        logger.info("User STT (%s): %d chars", "final" if is_final else "interim", len(transcript))
         if is_final:
             last_published_child_final = (now_ts, transcript)
             if any(kw in transcript for kw in farewell_keywords):
@@ -1014,7 +1015,7 @@ async def entrypoint(ctx: JobContext) -> None:
             if topic == "child-chat":
                 last_activity_ts = asyncio.get_event_loop().time()
                 child_turn_count += 1
-                logger.info("Received child-chat message from frontend: %s", text)
+                logger.info("Received child-chat message from frontend (%d chars)", len(text))
                 if any(kw in text for kw in farewell_keywords):
                     farewell_requested = True
                     asyncio.create_task(_trigger_graceful_hangup(delay_sec=15.0, reason="farewell_timeout"))
@@ -1024,12 +1025,12 @@ async def entrypoint(ctx: JobContext) -> None:
                     instructions="아이가 방금 한 말에 대해 산타할아버지로서 1~2문장으로 다정하게 대답하세요.",
                 )
             elif topic == "parent-whisper":
-                logger.info("Received secret parent-whisper cue: %s", text)
+                logger.info("Received secret parent-whisper cue (%d chars)", len(text))
                 session.generate_reply(
                     instructions=f"부모님이 몰래 보낸 연출 지시입니다(아이에게는 비밀로 하세요): {text} — 산타할아버지답게 자연스럽게 1~2문장으로 말해주세요.",
                 )
             elif topic == "santa-vision-speak":
-                logger.info("Received multimodal vision observation: %s", text)
+                logger.info("Received multimodal vision observation (%d chars)", len(text))
                 session.generate_reply(
                     instructions=f"방금 카메라로 아이의 모습을 보았습니다. 다음 내용을 자연스러운 산타할아버지 대사(1~2문장)로 아이에게 직접 말해주세요: {text}",
                 )
