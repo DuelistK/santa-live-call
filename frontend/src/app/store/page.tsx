@@ -575,9 +575,7 @@ function StoreContent() {
               </div>
               <div className="flex justify-between">
                 <span className="text-[#C9C1B0]">착한 어린이 임명장</span>
-                <span className="font-semibold text-[#F7F2E7]">
-                  {selectedProduct.premiumContent ? "포함" : "-"}
-                </span>
+                <span className="font-semibold text-[#F7F2E7]">포함</span>
               </div>
             </div>
 
@@ -730,14 +728,10 @@ function StoreContent() {
                           key={p.id}
                           className={`py-2.5 px-2 text-center ${highlight ? "bg-[#DFBC68]/[0.07]" : ""}`}
                         >
-                          {p.premiumContent ? (
-                            <span className="inline-flex items-center justify-center gap-0.5 font-bold text-[#EDD18B]">
-                              <Check className="w-3 h-3 text-[#DFBC68]" />
-                              포함
-                            </span>
-                          ) : (
-                            <span className="text-[#C9C1B0]/25">-</span>
-                          )}
+                          <span className="inline-flex items-center justify-center gap-0.5 font-bold text-[#EDD18B]">
+                            <Check className="w-3 h-3 text-[#DFBC68]" />
+                            포함
+                          </span>
                         </td>
                       );
                     })}

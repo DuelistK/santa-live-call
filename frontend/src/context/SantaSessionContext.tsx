@@ -1,13 +1,21 @@
 "use client";
 // 다자녀 프로필, 산타 수첩, 칭찬 도장판, 통화 히스토리 및 하이라이트 녹화 영상을 관리하는 전역 컨텍스트
 
-import React, { createContext, useContext, useEffect, useState } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
 import { ChildProfile, SantaReportData, SecretSantaNote } from "@/types/santa";
 
 const STORAGE_PROFILES_KEY = "santa_mvp_profiles_v3";
 const STORAGE_ACTIVE_PROFILE_KEY = "santa_mvp_active_profile_v3";
 const STORAGE_REPORT_KEY = "santa_mvp_report_v2";
 const SESSION_PARENT_UNLOCK_KEY = "santa_parent_unlocked_v1";
+const SESSION_COMMERCE_CACHE_KEY = "santa_commerce_status_v1";
+
+export interface CachedCommerceStatus {
+  loaded: boolean;
+  hasPremiumContent: boolean;
+  hasPaidPass: boolean;
+  availableSeconds: number;
+}
 
 export const DEFAULT_SANTA_NOTE: SecretSantaNote = {
   childName: "",
@@ -82,7 +90,16 @@ interface SantaSessionContextValue {
   recordedVideoExt: string;
   recordedVideoProfileId: string | null;
   setRecordedVideo: (url: string | null, ext?: string, profileId?: string) => void;
+  commerceStatus: CachedCommerceStatus;
+  refreshCommerceStatus: () => Promise<void>;
 }
+
+const DEFAULT_COMMERCE_STATUS: CachedCommerceStatus = {
+  loaded: false,
+  hasPremiumContent: false,
+  hasPaidPass: false,
+  availableSeconds: 0,
+};
 
 const SantaSessionContext = createContext<SantaSessionContextValue | undefined>(undefined);
 
@@ -95,6 +112,36 @@ export function SantaSessionProvider({ children }: { children: React.ReactNode }
   const [recordedVideoUrl, setRecordedVideoUrl] = useState<string | null>(null);
   const [recordedVideoExt, setRecordedVideoExt] = useState<string>("webm");
   const [recordedVideoProfileId, setRecordedVideoProfileId] = useState<string | null>(null);
+  const [commerceStatus, setCommerceStatus] = useState<CachedCommerceStatus>(DEFAULT_COMMERCE_STATUS);
+
+  const refreshCommerceStatus = useCallback(async () => {
+    try {
+      const res = await fetch("/api/commerce/me", { cache: "no-store" });
+      if (!res.ok) return;
+      const data = (await res.json()) as {
+        balance?: { availableSeconds?: number; hasPremiumContent?: boolean };
+        orders?: Array<{ status?: string }>;
+      };
+      const hasPremiumContent = Boolean(data?.balance?.hasPremiumContent);
+      const hasPaidPass = Boolean(
+        hasPremiumContent || data?.orders?.some((o) => o.status === "paid")
+      );
+      const next: CachedCommerceStatus = {
+        loaded: true,
+        hasPremiumContent,
+        hasPaidPass,
+        availableSeconds: Number(data?.balance?.availableSeconds || 0),
+      };
+      setCommerceStatus(next);
+      try {
+        window.sessionStorage.setItem(SESSION_COMMERCE_CACHE_KEY, JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+    } catch {
+      setCommerceStatus((prev) => (prev.loaded ? prev : { ...prev, loaded: true }));
+    }
+  }, []);
 
   useEffect(() => {
     try {
@@ -116,12 +163,26 @@ export function SantaSessionProvider({ children }: { children: React.ReactNode }
       }
       const unlocked = window.sessionStorage.getItem(SESSION_PARENT_UNLOCK_KEY) === "1";
       setParentUnlocked(unlocked);
+      const cachedCommerce = window.sessionStorage.getItem(SESSION_COMMERCE_CACHE_KEY);
+      if (cachedCommerce) {
+        const parsedCommerce = JSON.parse(cachedCommerce) as Partial<CachedCommerceStatus>;
+        if (parsedCommerce && typeof parsedCommerce.hasPremiumContent === "boolean") {
+          setCommerceStatus({
+            loaded: true,
+            hasPremiumContent: Boolean(parsedCommerce.hasPremiumContent),
+            hasPaidPass: Boolean(parsedCommerce.hasPaidPass),
+            availableSeconds: Number(parsedCommerce.availableSeconds || 0),
+          });
+        }
+      }
     } catch {
       // ignore storage errors
     } finally {
       setIsHydrated(true);
     }
-  }, []);
+    // 앱 최초 진입 시 한 번만 불러오고, 이후 탭 전환에서는 즉시 캐시 값을 쓰도록 유지
+    void refreshCommerceStatus();
+  }, [refreshCommerceStatus]);
 
   const updateProfiles = (
     updater: (prev: ChildProfile[]) => ChildProfile[],
@@ -309,6 +370,8 @@ export function SantaSessionProvider({ children }: { children: React.ReactNode }
         recordedVideoExt,
         recordedVideoProfileId,
         setRecordedVideo,
+        commerceStatus,
+        refreshCommerceStatus,
       }}
     >
       {children}

@@ -36,35 +36,20 @@ export default function MemoriesPage() {
     recordedVideoUrl,
     recordedVideoExt,
     recordedVideoProfileId,
+    commerceStatus,
   } = useSantaSession();
   const showRecordedVideo =
     Boolean(recordedVideoUrl) &&
     (!recordedVideoProfileId || recordedVideoProfileId === activeProfileId);
 
   const [letters, setLetters] = useState<SantaLetterRecord[]>([]);
-  const [hasPremium, setHasPremium] = useState(false);
-  const [premiumLoaded, setPremiumLoaded] = useState(false);
+  const hasPaidPass = commerceStatus.hasPaidPass;
+  const passLoaded = commerceStatus.loaded;
   const [certBusy, setCertBusy] = useState(false);
   const [certPreviewUrl, setCertPreviewUrl] = useState<string | null>(null);
 
   const childName =
     note.childName && note.childName !== "우리 아이" ? note.childName : "우리 아이";
-
-  useEffect(() => {
-    let active = true;
-    fetch("/api/commerce/me", { cache: "no-store" })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data) => {
-        if (active && data?.balance?.hasPremiumContent) setHasPremium(true);
-      })
-      .catch(() => {})
-      .finally(() => {
-        if (active) setPremiumLoaded(true);
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
 
   useEffect(() => {
     let active = true;
@@ -88,7 +73,7 @@ export default function MemoriesPage() {
   );
 
   const handleGenerateCertificate = async () => {
-    if (!hasPremium || certBusy) return;
+    if (!hasPaidPass || certBusy) return;
     setCertBusy(true);
     try {
       const latest = callHistory[callHistory.length - 1];
@@ -155,7 +140,7 @@ export default function MemoriesPage() {
           </div>
         </section>
 
-        {/* 착한 어린이 공식 임명장 발급 (10분·30분 이용권 프리미엄 특전) */}
+        {/* 착한 어린이 공식 임명장 발급 (5분권 포함 모든 이용권 구매자 특전) */}
         <section className="rounded-[20px] bg-gradient-to-r from-[#182644] to-[#121C30] border border-[#DFBC68]/35 p-4 space-y-3">
           <div className="flex items-start justify-between gap-2">
             <div className="space-y-1">
@@ -166,7 +151,7 @@ export default function MemoriesPage() {
                 </span>
                 <span className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full bg-[#DFBC68]/18 border border-[#DFBC68]/45 text-[9px] font-bold text-[#EDD18B]">
                   <Crown className="w-2.5 h-2.5" />
-                  <span>10분·30분 특전</span>
+                  <span>이용권 특전</span>
                 </span>
               </div>
               <p className="text-xs text-[#C9C1B0] leading-relaxed">
@@ -175,9 +160,9 @@ export default function MemoriesPage() {
             </div>
           </div>
 
-          {!premiumLoaded ? (
+          {!passLoaded ? (
             <div className="h-10 rounded-full bg-white/[0.06] animate-pulse" />
-          ) : hasPremium ? (
+          ) : hasPaidPass ? (
             <>
               <button
                 type="button"
@@ -215,7 +200,7 @@ export default function MemoriesPage() {
                     <Lock className="w-4 h-4 text-[#EDD18B]" />
                   </span>
                   <span className="text-[11px] font-bold text-[#F7F2E7]">
-                    10분·30분 이용권 구매 시 바로 저장할 수 있어요
+                    이용권 구매 시 바로 저장할 수 있어요
                   </span>
                 </div>
               </div>
@@ -224,7 +209,7 @@ export default function MemoriesPage() {
                 className="w-full h-10 rounded-full btn-velvet-crimson text-xs font-bold text-[#F7F2E7] flex items-center justify-center gap-1.5 transition"
               >
                 <Crown className="w-3.5 h-3.5 text-[#EDD18B]" />
-                <span>10분·30분 이용권 보러 가기</span>
+                <span>이용권 보러 가기</span>
               </Link>
             </div>
           )}

@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { NorthPoleBackdrop } from "@/components/NorthPoleBackdrop";
 import { BusinessFooter } from "@/components/BusinessFooter";
+import { useSantaSession } from "@/context/SantaSessionContext";
 import { SHOW_SUBSCRIPTIONS } from "@/lib/features";
 import { SubscriptionRecord, UserCommerceSummary } from "@/types/commerce";
 
@@ -55,6 +56,7 @@ function formatDeltaSeconds(delta: number): string {
 
 export default function StoreAccountPage() {
   const router = useRouter();
+  const { refreshCommerceStatus } = useSantaSession();
   const [summary, setSummary] = useState<UserCommerceSummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [busyMsg, setBusyMsg] = useState<string | null>(null);
@@ -115,6 +117,7 @@ export default function StoreAccountPage() {
       setAuthState(null);
       setLoading(true);
       await loadSummary();
+      void refreshCommerceStatus();
       showToast("로그아웃했어요.");
     } catch {
       showToast("네트워크 오류로 로그아웃하지 못했어요.");
@@ -217,6 +220,7 @@ export default function StoreAccountPage() {
         showToast(data?.error || "환불을 처리하지 못했습니다.");
       }
       await loadSummary();
+      void refreshCommerceStatus();
     } catch {
       showToast("네트워크 오류로 환불 상태를 확인하지 못했어요. 잠시 후 다시 확인해 주세요.");
     } finally {

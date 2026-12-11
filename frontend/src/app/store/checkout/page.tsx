@@ -134,7 +134,7 @@ function CheckoutContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const productId = searchParams.get("productId") || "";
-  const { parentUnlocked, unlockParentGate } = useSantaSession();
+  const { parentUnlocked, unlockParentGate, refreshCommerceStatus } = useSantaSession();
 
   const [product, setProduct] = useState<Product | null>(null);
   const [providers, setProviders] = useState<ProviderOption[]>([]);
@@ -209,6 +209,7 @@ function CheckoutContent() {
         if (res.ok && data.ok) {
           setStage("success");
           setResultMessage(data.message || "서버 검증 및 이용권 지급이 완료되었습니다.");
+          void refreshCommerceStatus();
         } else {
           setStage("failed");
           setResultMessage(data.failedReason || data.error || "결제 승인에 실패했습니다.");
@@ -542,6 +543,7 @@ function CheckoutContent() {
 
       if (confirmRes.ok && confirmData.ok) {
         setStage("success");
+        void refreshCommerceStatus();
         setResultMessage(
           simulateDuplicate
             ? "중복 결제 이벤트 2회 수신 시에도 1회만 정상 지급되었습니다."

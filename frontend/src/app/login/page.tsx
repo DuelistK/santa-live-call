@@ -7,6 +7,7 @@ import { ArrowLeft, Loader2, Mail, AlertTriangle, CheckCircle2, Eye, EyeOff } fr
 import { NorthPoleBackdrop } from "@/components/NorthPoleBackdrop";
 import { BusinessFooter } from "@/components/BusinessFooter";
 import { TermsAgreementFields } from "@/components/TermsAgreementFields";
+import { useSantaSession } from "@/context/SantaSessionContext";
 import { safeNextPath } from "@/lib/safeNext";
 
 type Mode = "signin" | "signup";
@@ -14,6 +15,7 @@ type Mode = "signin" | "signup";
 function LoginContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
+  const { refreshCommerceStatus } = useSantaSession();
   const next = safeNextPath(searchParams.get("next"));
   const emailConfirmed = searchParams.get("confirmed") === "1";
 
@@ -68,6 +70,7 @@ function LoginContent() {
         setMode("signin");
         return;
       }
+      void refreshCommerceStatus();
       router.replace(data.redirectTo || next);
     } catch {
       setError("네트워크 연결을 확인해 주세요.");

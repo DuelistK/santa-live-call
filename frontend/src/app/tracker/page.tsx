@@ -26,9 +26,9 @@ const EVE_CHECKLIST = [
 export default function TrackerPage() {
   const [now, setNow] = useState<Date | null>(null);
   const [checkedItems, setCheckedItems] = useState<string[]>([]);
-  const [hasPremium, setHasPremium] = useState(false);
-  const [premiumLoaded, setPremiumLoaded] = useState(false);
-  const { note, activeProfileId } = useSantaSession();
+  const { note, activeProfileId, commerceStatus } = useSantaSession();
+  const hasPremium = commerceStatus.hasPremiumContent;
+  const premiumLoaded = commerceStatus.loaded;
 
   // 체크리스트를 기기에 저장해 탭을 오가도 초기화되지 않게 유지
   useEffect(() => {
@@ -58,13 +58,6 @@ export default function TrackerPage() {
     const tick = () => setNow(new Date(Date.now() + offsetMs));
     tick();
     const timer = setInterval(tick, 1000);
-    fetch("/api/commerce/me")
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data) => {
-        if (data?.balance?.hasPremiumContent) setHasPremium(true);
-      })
-      .catch(() => {})
-      .finally(() => setPremiumLoaded(true));
     return () => clearInterval(timer);
   }, []);
 
