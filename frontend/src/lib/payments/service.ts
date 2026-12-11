@@ -1431,14 +1431,29 @@ function unusedRatioOfEntitlements(ents: EntitlementRecord[]): number {
     if (e.status !== "active") continue;
     if (e.grantedSeconds > 0) ratios.push(e.remainingSeconds / e.grantedSeconds);
     if (e.grantedCalls > 0) ratios.push(e.remainingCalls / e.grantedCalls);
+    // 이용권에 함께 준 편지도 이용분이다. 시간·횟수·편지 중 가장 많이 쓴 쪽을 기준으로 남은 비율을 정한다
+    if (e.grantedLetters > 0) ratios.push(e.remainingLetters / e.grantedLetters);
   }
   if (ratios.length === 0) return 0;
   return Math.max(0, Math.min(1, ...ratios));
 }
 
-/** 원 단위 비례 환불액. 1원 미만은 버린다 */
-export function proratedRefundAmount(orderAmount: number, unusedRatio: number): number {
-  return Math.max(0, Math.floor(orderAmount * unusedRatio));
+/** 청약철회 기간(전자상거래법 제17조). 이 기간이 지난 환불은 계약 해지로 보아 위약금을 뺀다 */
+export const WITHDRAWAL_PERIOD_DAYS = 7;
+/** 청약철회 기간이 지난 뒤 환불할 때 남은 이용분 금액에서 빼는 위약금 비율 */
+export const LATE_REFUND_FEE_PERCENT = 10;
+
+/** 결제(승인) 시각으로부터 청약철회 기간이 지났는지 */
+export function isPastWithdrawalPeriod(paidAt: string | null | undefined, nowMs = Date.now()): boolean {
+  const paidMs = paidAt ? Date.parse(paidAt) : NaN;
+  if (!Number.isFinite(paidMs)) return false;
+  return nowMs - paidMs > WITHDRAWAL_PERIOD_DAYS * 24 * 60 * 60 * 1000;
+}
+
+/** 원 단위 비례 환불액. 청약철회 기간이 지났으면 위약금을 뺀다. 1원 미만은 버린다 */
+export function proratedRefundAmount(orderAmount: number, unusedRatio: number, applyLateFee = false): number {
+  const prorated = Math.max(0, Math.floor(orderAmount * unusedRatio));
+  return applyLateFee ? Math.floor((prorated * (100 - LATE_REFUND_FEE_PERCENT)) / 100) : prorated;
 }
 
 export async function refundOrder(params: {
@@ -1519,6 +1534,9 @@ export async function refundOrder(params: {
     const ents = entRows.map(mapEntitlement);
 
     const unusedRatio = fullRefund ? 1 : unusedRatioOfEntitlements(ents);
+    // 관리자 전액 환불(사업자 책임)에는 위약금을 물리지 않는다
+    const lateFeeApplied =
+      !fullRefund && isPastWithdrawalPeriod(payment?.approvedAt || order.createdAt);
     // 상점관리자 부분 취소 등으로 이미 돌려준 금액은 빼고, 남은 결제 금액을 넘지 않게
     const refundedRow = await tx.queryOne<{ total: string | number | null }>(
       "SELECT COALESCE(SUM(amount), 0) AS total FROM refunds WHERE order_id = $1 AND status = 'completed'",
@@ -1526,7 +1544,7 @@ export async function refundOrder(params: {
     );
     const alreadyRefunded = Number(refundedRow?.total || 0);
     const refundAmount = Math.min(
-      proratedRefundAmount(order.amount, unusedRatio),
+      proratedRefundAmount(order.amount, unusedRatio, lateFeeApplied),
       order.amount - alreadyRefunded
     );
     if (refundAmount <= 0) {
@@ -1562,6 +1580,7 @@ export async function refundOrder(params: {
       refundId: result.refundId,
       refundAmount,
       unusedRatio,
+      lateFeeApplied,
       revokedSeconds: result.revokedSeconds,
       revokedCalls: result.revokedCalls,
       balance: result.balance,
@@ -1587,12 +1606,18 @@ export async function previewRefund(params: { orderId: string; userId: string })
     "SELECT COALESCE(SUM(amount), 0) AS total FROM refunds WHERE order_id = $1 AND status = 'completed'",
     [order.id]
   );
+  const paymentRow = await db.queryOne(
+    "SELECT * FROM payments WHERE order_id = $1 AND status = 'approved' ORDER BY created_at DESC LIMIT 1",
+    [order.id]
+  );
+  const paidAt = (paymentRow ? mapPayment(paymentRow).approvedAt : null) || order.createdAt;
+  const lateFeeApplied = isPastWithdrawalPeriod(paidAt);
   const unusedRatio = unusedRatioOfEntitlements(entRows.map(mapEntitlement));
   const refundAmount = Math.min(
-    proratedRefundAmount(order.amount, unusedRatio),
+    proratedRefundAmount(order.amount, unusedRatio, lateFeeApplied),
     order.amount - Number(refunded?.total || 0)
   );
-  return { orderId: order.id, orderAmount: order.amount, unusedRatio, refundAmount };
+  return { orderId: order.id, orderAmount: order.amount, unusedRatio, lateFeeApplied, refundAmount };
 }
 
 /** 환불이 확정된 주문의 남은 이용권을 회수하고 환불·원장 기록을 남긴다 (호출자가 사용자·주문 행을 잠근 상태) */
