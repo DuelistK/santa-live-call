@@ -67,7 +67,6 @@ export async function POST(req: NextRequest) {
   let body: {
     action?: string;
     childDataConsent?: boolean;
-    overseasTransferConsent?: boolean;
     code?: string;
   };
   try {
@@ -102,10 +101,9 @@ export async function POST(req: NextRequest) {
     }
 
     if (body.action === "send") {
-      // 두 항목은 따로 표시받지만, 통화·편지는 둘 다 있어야 처리할 수 있다
-      if (body.childDataConsent !== true || body.overseasTransferConsent !== true) {
+      if (body.childDataConsent !== true) {
         return NextResponse.json(
-          { error: "두 동의 항목을 모두 확인해 주세요.", code: "CONSENT_ITEMS_REQUIRED" },
+          { error: "동의 항목을 확인해 주세요.", code: "CONSENT_ITEMS_REQUIRED" },
           { status: 400 }
         );
       }
@@ -131,7 +129,6 @@ export async function POST(req: NextRequest) {
       await recordConsentRequest({
         userId: member.userId,
         childDataConsent: true,
-        overseasTransferConsent: true,
         emailSendResult: sendResult,
       });
       if (sendResult.startsWith("failed")) {

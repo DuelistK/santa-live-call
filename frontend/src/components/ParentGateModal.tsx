@@ -31,7 +31,6 @@ export function ParentGateModal({
   const [wrongShake, setWrongShake] = useState(false);
   const [step, setStep] = useState<GateStep>("puzzle");
   const [agreeChildData, setAgreeChildData] = useState(false);
-  const [agreeOverseas, setAgreeOverseas] = useState(false);
   const [emailMasked, setEmailMasked] = useState<string | null>(null);
   const [devCode, setDevCode] = useState<string | null>(null);
   const [code, setCode] = useState("");
@@ -106,7 +105,6 @@ export function ParentGateModal({
     const data = await postConsent({
       action: "send",
       childDataConsent: agreeChildData,
-      overseasTransferConsent: agreeOverseas,
     });
     if (!data) return;
     if (data.consented) {
@@ -212,9 +210,7 @@ export function ParentGateModal({
           <GuardianConsentStep
             step={step}
             agreeChildData={agreeChildData}
-            agreeOverseas={agreeOverseas}
             onToggleChildData={() => setAgreeChildData((v) => !v)}
-            onToggleOverseas={() => setAgreeOverseas((v) => !v)}
             emailMasked={emailMasked}
             devCode={devCode}
             code={code}
@@ -236,13 +232,6 @@ const CONSENT_ITEMS = {
     "항목: 아이 이름(별명 가능)·나이, 산타 수첩 내용(칭찬·약속·선물 힌트), 통화 중 아이 음성·영상과 대화 내용, 편지 내용",
     "목적: 산타 영상통화와 편지 답장 제공",
     "보관: 통화 음성·영상·대화는 저장하지 않아요. 편지는 회원 탈퇴 또는 삭제 요청 시까지 보관해요.",
-  ],
-  overseas: [
-    "받는 곳: Vercel·LiveKit·Deepgram·Eleven Labs(미국), Hangzhou DeepSeek(중국), Anam AI(영국)",
-    "목적: 서비스 운영, 영상통화 연결, 음성 인식, 산타 대화·편지 답장·목소리·영상 생성",
-    "항목: 위 아이 정보 중 각 업무에 필요한 정보",
-    "시기·방법: 통화 중이나 편지를 보낼 때 네트워크로 전송",
-    "보관: 각 업체 정책에 따름",
   ],
 };
 
@@ -277,13 +266,11 @@ function ConsentCheck({
   );
 }
 
-/** 보호자 동의 항목(아동 정보 처리 · 국외 이전을 따로) 표시 → 회원 이메일로 확인 코드 → 코드 입력 */
+/** 보호자 동의(아동 정보 수집·이용) 표시 → 회원 이메일로 확인 코드 → 코드 입력 */
 function GuardianConsentStep(props: {
   step: GateStep;
   agreeChildData: boolean;
-  agreeOverseas: boolean;
   onToggleChildData: () => void;
-  onToggleOverseas: () => void;
   emailMasked: string | null;
   devCode: string | null;
   code: string;
@@ -377,7 +364,7 @@ function GuardianConsentStep(props: {
     );
   }
 
-  const canSend = props.agreeChildData && props.agreeOverseas && !props.busy;
+  const canSend = props.agreeChildData && !props.busy;
   return (
     <div className="space-y-3">
       {header}
@@ -387,14 +374,8 @@ function GuardianConsentStep(props: {
         title="[필수] 아동 개인정보 수집·이용 동의 (법정대리인)"
         lines={CONSENT_ITEMS.childData}
       />
-      <ConsentCheck
-        checked={props.agreeOverseas}
-        onToggle={props.onToggleOverseas}
-        title="[필수] 아동 개인정보 국외 이전 동의"
-        lines={CONSENT_ITEMS.overseas}
-      />
       <p className="text-[10.5px] text-[#9B9384] leading-relaxed text-left">
-        동의하지 않을 수 있으며, 동의하지 않으면 산타 통화와 편지를 이용할 수 없어요. 업체별 연락처·처리 항목은{" "}
+        동의하지 않을 수 있으며, 동의하지 않으면 산타 통화와 편지를 이용할 수 없어요. 통화·편지 처리는 국내외 전문 업체에 맡기며, 업체 이름·국가·연락처는{" "}
         <a href="/legal?tab=privacy" target="_blank" rel="noreferrer" className="underline text-[#EDD18B]">
           개인정보처리방침
         </a>

@@ -36,7 +36,6 @@ export function guardianConsentRequiredResponse(): NextResponse {
 export async function recordConsentRequest(params: {
   userId: string;
   childDataConsent: boolean;
-  overseasTransferConsent: boolean;
   emailSendResult: string;
 }): Promise<void> {
   const db = await getDb();
@@ -59,7 +58,8 @@ export async function recordConsentRequest(params: {
       params.userId,
       GUARDIAN_CONSENT_VERSION,
       params.childDataConsent,
-      params.overseasTransferConsent,
+      // 국외 이전은 동의가 아니라 처리방침 공개(제28조의8 제1항 제3호)로 진행하므로 항상 false로 남긴다
+      false,
       CONSENT_VERIFICATION_METHOD,
       sent ? new Date().toISOString() : null,
       params.emailSendResult.slice(0, 80),
@@ -75,7 +75,7 @@ export async function confirmConsent(userId: string, email: string): Promise<boo
     `UPDATE guardian_consents
         SET status = 'confirmed', confirmed_at = NOW(), confirmed_email_sha256 = $3
       WHERE user_id = $1 AND policy_version = $2 AND status = 'pending'
-        AND child_data_consent AND overseas_transfer_consent`,
+        AND child_data_consent`,
     [userId, GUARDIAN_CONSENT_VERSION, emailHash]
   );
   return result.rowCount > 0;

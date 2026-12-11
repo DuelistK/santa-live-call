@@ -50,7 +50,7 @@ async function giveGuardianConsent(userId) {
   const sent = await api("/api/guardian-consent", {
     method: "POST",
     userId,
-    body: { action: "send", childDataConsent: true, overseasTransferConsent: true },
+    body: { action: "send", childDataConsent: true },
   });
   assert.equal(sent.status, 200);
   const done = await api("/api/guardian-consent", {
@@ -515,12 +515,12 @@ async function run() {
   });
 
   // 6-c2. 보호자 동의: 회원만 · 두 항목을 따로 모두 표시 · 이메일 확인 코드가 맞아야 완료 · 동의 전 편지 거절 · 완료 후 반복 생략
-  await check("6-c2. 보호자(법정대리인) 동의 (항목별 표시 · 이메일 코드 확인 · 동의 전 편지 거절 · 기록)", async () => {
+  await check("6-c2. 보호자(법정대리인) 동의 (동의 표시 · 이메일 코드 확인 · 동의 전 편지 거절 · 기록)", async () => {
     const guest = `usr_consent_guest_${Date.now()}`;
     const guestSend = await api("/api/guardian-consent", {
       method: "POST",
       userId: guest,
-      body: { action: "send", childDataConsent: true, overseasTransferConsent: true },
+      body: { action: "send", childDataConsent: true },
     });
     assert.equal(guestSend.status, 401);
 
@@ -540,11 +540,11 @@ async function run() {
     assert.equal(letter.status, 403);
     assert.equal(letter.json.code, "GUARDIAN_CONSENT_REQUIRED");
 
-    // 국외 이전 항목을 빼면 보내지 않는다
+    // 동의 표시가 없으면 보내지 않는다
     let r = await api("/api/guardian-consent", {
       method: "POST",
       userId: u,
-      body: { action: "send", childDataConsent: true, overseasTransferConsent: false },
+      body: { action: "send", childDataConsent: false },
     });
     assert.equal(r.status, 400);
     assert.equal(r.json.code, "CONSENT_ITEMS_REQUIRED");
@@ -556,7 +556,7 @@ async function run() {
     r = await api("/api/guardian-consent", {
       method: "POST",
       userId: u,
-      body: { action: "send", childDataConsent: true, overseasTransferConsent: true },
+      body: { action: "send", childDataConsent: true },
     });
     assert.equal(r.status, 200);
     r = await api("/api/guardian-consent", { method: "POST", userId: u, body: { action: "verify", code: "123456" } });
@@ -574,7 +574,7 @@ async function run() {
     r = await api("/api/guardian-consent", {
       method: "POST",
       userId: u,
-      body: { action: "send", childDataConsent: true, overseasTransferConsent: true },
+      body: { action: "send", childDataConsent: true },
     });
     assert.equal(r.status, 200);
     assert.equal(r.json.consented, true);
