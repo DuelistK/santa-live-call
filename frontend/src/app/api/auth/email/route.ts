@@ -9,6 +9,7 @@ import {
 } from "@/lib/auth";
 import { DatabaseError } from "@/lib/db";
 import { completeAppLogin, createSupabaseAuthClient, safeNextPath } from "@/lib/supabaseAuth";
+import { hasCurrentTermsAgreement, TERMS_VERSION, termsPagePath } from "@/lib/terms";
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -49,7 +50,7 @@ function safeEqual(a: string, b: string): boolean {
 }
 
 export async function POST(req: NextRequest) {
-  let body: { mode?: string; email?: string; password?: string; next?: string };
+  let body: { mode?: string; email?: string; password?: string; next?: string; agreeTerms?: boolean };
   try {
     body = await req.json();
   } catch {
@@ -68,6 +69,13 @@ export async function POST(req: NextRequest) {
   if (password.length < 8 || password.length > 72) {
     return NextResponse.json({ error: "비밀번호는 8자 이상 72자 이하로 입력해 주세요." }, { status: 400 });
   }
+  // 이메일 가입은 가입 화면에서 만 19세 이상 보호자 확인과 이용약관 동의를 받는다
+  if (mode === "signup" && body.agreeTerms !== true) {
+    return NextResponse.json(
+      { error: "만 19세 이상 보호자 확인과 이용약관 동의가 필요해요.", code: "TERMS_AGREEMENT_REQUIRED" },
+      { status: 400 }
+    );
+  }
 
   // 예외 로그인 계정의 이메일은 Supabase로 보내지 않고 여기서만 확인 (가입도 막음)
   const review = getReviewAccount();
@@ -81,7 +89,8 @@ export async function POST(req: NextRequest) {
         identity: { authUserId: `review:${review.email}`, email: review.email, provider: "review" },
         ...detectClientContext(req),
       });
-      return setUserSessionCookie(NextResponse.json({ ok: true, redirectTo: next }), result.userId);
+      const redirectTo = (await hasCurrentTermsAgreement(result.userId)) ? next : termsPagePath(next);
+      return setUserSessionCookie(NextResponse.json({ ok: true, redirectTo }), result.userId);
     } catch (err) {
       if (err instanceof DatabaseError && err.isConnectionError) {
         return NextResponse.json({ error: err.message, code: err.code }, { status: 503 });
@@ -104,7 +113,15 @@ export async function POST(req: NextRequest) {
       const { data, error } = await supabase.client.auth.signUp({
         email,
         password,
-        options: { emailRedirectTo: `${origin}${next}` },
+        options: {
+          emailRedirectTo: `${origin}${next}`,
+          // 가입 인증을 마친 뒤 앱 사용자와 연결할 때 이 동의를 기록한다 (lib/terms.ts)
+          data: {
+            terms_version: TERMS_VERSION,
+            adult_guardian_confirmed: true,
+            terms_agreed_at: new Date().toISOString(),
+          },
+        },
       });
       if (error) {
         logAuthError("signup", error);
@@ -129,7 +146,12 @@ export async function POST(req: NextRequest) {
       );
     }
     const res = NextResponse.json({ ok: true, redirectTo: next });
-    await completeAppLogin(req, res, data.user);
+    const login = await completeAppLogin(req, res, data.user);
+    // 동의 기록이 없는 기존 회원은 약관 확인 화면을 한 번 거친다
+    if (!login.termsAgreed) {
+      const withTerms = NextResponse.json({ ok: true, redirectTo: termsPagePath(next) });
+      return supabase.applyCookies(setUserSessionCookie(withTerms, login.userId));
+    }
     return supabase.applyCookies(res);
   } catch (err) {
     if (err instanceof DatabaseError && err.isConnectionError) {

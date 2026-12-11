@@ -227,10 +227,18 @@ function CheckoutContent() {
       })
       .then(() => fetch("/api/auth/session"))
       .then((r) => (r.ok ? r.json() : null))
-      .then((data) => setIsMember(Boolean(data?.isMember)))
+      .then((data) => {
+        // 약관 동의 기록이 없는 회원(기존 회원 포함)은 결제 전에 약관 확인 화면을 한 번 거친다
+        if (data?.isMember && data.termsAgreed === false) {
+          const here = `${window.location.pathname}${window.location.search}`;
+          router.replace(`/login/terms?next=${encodeURIComponent(here)}`);
+          return;
+        }
+        setIsMember(Boolean(data?.isMember));
+      })
       .catch(() => setIsMember(false))
       .finally(() => setLoading(false));
-  }, [productId]);
+  }, [productId, router]);
 
   const activeProviderObj = providers.find((p) => p.id === selectedProvider);
   const needsAutoRenewConsent = product ? product.billingCycle !== "none" : false;
@@ -263,6 +271,11 @@ function CheckoutContent() {
         }),
       });
       const orderData = await orderRes.json();
+      if (orderData?.code === "TERMS_AGREEMENT_REQUIRED") {
+        const here = `${window.location.pathname}${window.location.search}`;
+        router.replace(`/login/terms?next=${encodeURIComponent(here)}`);
+        return;
+      }
       if (!orderRes.ok) {
         setStage("failed");
         setResultMessage(orderData?.error || "주문 생성에 실패했습니다.");
@@ -542,18 +555,11 @@ function CheckoutContent() {
                   className="mt-0.5 accent-[#DFBC68]"
                 />
                 <span>
-                  <Link href="/legal?tab=terms" className="underline text-[#EDD18B]">
-                    이용약관
-                  </Link>
-                  ,{" "}
-                  <Link href="/legal?tab=privacy" className="underline text-[#EDD18B]">
-                    개인정보처리방침
-                  </Link>{" "}
-                  및{" "}
+                  위 상품 정보와{" "}
                   <Link href="/legal?tab=refund" className="underline text-[#EDD18B]">
                     환불 정책
                   </Link>
-                  을 확인하고 동의합니다. (필수)
+                  (이용 기간, 환불 조건)을 확인했으며 결제에 동의합니다. (필수)
                 </span>
               </label>
 

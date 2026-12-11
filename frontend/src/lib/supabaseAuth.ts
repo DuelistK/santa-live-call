@@ -9,6 +9,7 @@ import {
   readSessionUserId,
   setUserSessionCookie,
 } from "@/lib/auth";
+import { hasCurrentTermsAgreement, recordTermsAgreement, termsAgreementFromMetadata } from "@/lib/terms";
 
 export function isSupabaseAuthConfigured(): boolean {
   return getSupabaseAuthConfig() !== null;
@@ -85,12 +86,15 @@ export function safeNextPath(next: string | null | undefined, origin?: string): 
   return path;
 }
 
-/** Supabase에서 확인된 사용자를 앱 사용자와 연결하고, 응답에 앱 세션 쿠키를 설정합니다. */
+/**
+ * Supabase에서 확인된 사용자를 앱 사용자와 연결하고, 응답에 앱 세션 쿠키를 설정합니다.
+ * 이메일 가입 화면에서 받은 약관 동의는 여기서 기록하고, 동의 기록이 있는지 함께 돌려줍니다.
+ */
 export async function completeAppLogin(
   req: NextRequest,
   res: NextResponse,
   supabaseUser: User
-): Promise<{ userId: string; outcome: "existing" | "linked_current" | "created" }> {
+): Promise<{ userId: string; outcome: "existing" | "linked_current" | "created"; termsAgreed: boolean }> {
   const provider =
     (typeof supabaseUser.app_metadata?.provider === "string" && supabaseUser.app_metadata.provider) ||
     "email";
@@ -104,5 +108,9 @@ export async function completeAppLogin(
     ...detectClientContext(req),
   });
   setUserSessionCookie(res, result.userId);
-  return result;
+  const signupAgreement = termsAgreementFromMetadata(supabaseUser.user_metadata);
+  if (signupAgreement) {
+    await recordTermsAgreement({ userId: result.userId, agreedVia: "signup_form", agreedAt: signupAgreement.agreedAt });
+  }
+  return { ...result, termsAgreed: await hasCurrentTermsAgreement(result.userId) };
 }

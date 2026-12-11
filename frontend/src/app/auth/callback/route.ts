@@ -1,6 +1,7 @@
 // 소셜 로그인 콜백: 인가 코드를 Supabase 세션으로 바꾸고 앱 사용자와 연결한 뒤 원래 화면으로 이동
 import { NextRequest, NextResponse } from "next/server";
 import { completeAppLogin, createSupabaseAuthClient, safeNextPath } from "@/lib/supabaseAuth";
+import { termsPagePath } from "@/lib/terms";
 
 export async function GET(req: NextRequest) {
   const origin = req.nextUrl.origin;
@@ -26,7 +27,9 @@ export async function GET(req: NextRequest) {
       return NextResponse.redirect(loginUrl);
     }
     const res = NextResponse.redirect(new URL(next, origin));
-    await completeAppLogin(req, res, data.user);
+    const login = await completeAppLogin(req, res, data.user);
+    // 처음 가입했거나 동의 기록이 없는 회원은 약관 확인 화면을 한 번 거친다
+    if (!login.termsAgreed) res.headers.set("Location", new URL(termsPagePath(next), origin).toString());
     return supabase.applyCookies(res);
   } catch (err) {
     console.error("GET /auth/callback error:", err instanceof Error ? err.message : err);

@@ -2,6 +2,7 @@
 import type { EmailOtpType } from "@supabase/supabase-js";
 import { NextRequest, NextResponse } from "next/server";
 import { completeAppLogin, createSupabaseAuthClient, safeNextPath } from "@/lib/supabaseAuth";
+import { termsPagePath } from "@/lib/terms";
 
 const ALLOWED_TYPES: EmailOtpType[] = ["email", "signup"];
 
@@ -35,7 +36,8 @@ export async function GET(req: NextRequest) {
       return NextResponse.redirect(loginUrl);
     }
     const res = NextResponse.redirect(new URL(next, origin));
-    await completeAppLogin(req, res, data.user);
+    const login = await completeAppLogin(req, res, data.user);
+    if (!login.termsAgreed) res.headers.set("Location", new URL(termsPagePath(next), origin).toString());
     return supabase.applyCookies(res);
   } catch (err) {
     console.error("GET /auth/confirm error:", err instanceof Error ? err.message : err);

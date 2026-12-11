@@ -72,7 +72,8 @@ santa/
     │       ├── 009_paid_letters.sql              # 산타 편지 유료화: 이용권별 편지 횟수(5분 1·10분 2·30분 3통)·편지지 등급 컬럼
     │       ├── 010_funnel_daily.sql              # 가입·결제 흐름 단계별 하루 방문 수 집계 (개인 식별 정보 없음)
     │       ├── 011_refund_terms_summary.sql      # 일회성 이용권 약관 요약 문구를 새 환불 정책(7일 후 90%)에 맞춤
-    │       └── 012_guardian_consents.sql         # 보호자 동의 기록 표 (동의 절차를 없애 지금은 쓰지 않음, 운영 DB에 적용돼 있어 남겨 둠)
+    │       ├── 012_guardian_consents.sql         # 보호자 동의 기록 표 (동의 절차를 없애 지금은 쓰지 않음, 운영 DB에 적용돼 있어 남겨 둠)
+    │       └── 013_terms_agreements.sql          # 회원 이용약관 동의 기록 (약관 버전·만 19세 이상 보호자 확인·동의 경로·시각)
     ├── scripts/                        # `node`로 직접 실행 (package.json scripts에 미등록)
     │   ├── migrate-postgres.mjs              # 마이그레이션 적용 (DIRECT_URL, IPv4 환경은 Session Pooler 폴백)
     │   ├── migrate-sqlite-to-postgres.mjs    # 기존 SQLite 데이터 → PostgreSQL 이전 + 체크섬 검증
@@ -88,7 +89,8 @@ santa/
         │   ├── layout.tsx                      # SantaSessionProvider 루트 레이아웃
         │   ├── page.tsx                        # 홈: 스토리 인트로, 비밀 수첩 시트, 아바타 모드·음성 실험실, 도장판, 12/24 '오늘 밤 산타가 먼저 거는 전화' 예약 카드(개발 환경은 ?eveAt=로 미리보기)
         │   ├── setup/page.tsx                  # `/?setup=1`로 리다이렉트만 수행 (입력 UI는 홈 시트에 있음)
-        │   ├── login/page.tsx                  # 보호자 로그인·회원가입 (카카오 · 구글 · 이메일)
+        │   ├── login/page.tsx                  # 보호자 로그인·회원가입 (카카오 · 구글 · 이메일), 이메일 가입 탭에 만 19세 이상 보호자 확인·이용약관 동의
+        │   ├── login/terms/page.tsx            # 소셜 가입 직후나 동의 기록이 없는 기존 회원이 한 번만 거치는 약관 확인 화면
         │   ├── auth/{oauth,callback,confirm}/  # 소셜 로그인 시작 · OAuth 콜백 · 가입 인증 메일 확인 (route handler)
         │   ├── call/page.tsx                   # 발신 대기(또는 ?incoming=초 / ?incomingAt=시각 예약 수신 전화, 대기 중 화면 꺼짐 방지) + 통화 + PIP + 모션 루프 + 마법 효과 + 하이라이트 녹화
         │   ├── report/page.tsx                 # 통화 종료 후 비밀 리포트 화면
@@ -102,7 +104,7 @@ santa/
         │   ├── admin/page.tsx                  # 관리자 콘솔 (상품·가격, 이용권, 결제·환불, 통화 원가, 동시 통화 수, 가입·결제 흐름, 감사 로그)
         │   ├── legal/page.tsx                  # 이용약관·개인정보처리방침(본문은 목적 중심·업체명 없음, 법정 공개 업체는 '업체 상세보기'의 DOMESTIC_PROCESSORS·OVERSEAS_TRANSFERS)·환불 정책
         │   └── api/
-        │       ├── auth/{email,session,logout,test-login}/ # 이메일 로그인·가입, 로그인 상태, 로그아웃, 비운영 전용 테스트 로그인
+        │       ├── auth/{email,session,logout,test-login,terms}/ # 이메일 로그인·가입, 로그인 상태(약관 동의 여부 포함), 로그아웃, 비운영 전용 테스트 로그인, 약관 동의 기록
         │       ├── connection-details/route.ts # 통화 권한 확인(authorizeCallSession) 후 LiveKit Token & 메타데이터 발급
         │       ├── call-sessions/[id]/event/   # connected / conversation_started / heartbeat / failed / end 이벤트로 통화 시간 정산
         │       ├── commerce/{me,products}/     # 내 잔여 시간·권한·구매 요약, 판매 상품 목록
@@ -183,9 +185,10 @@ santa/
 
 6. **커머스·통화 과금 (Commerce & Call Metering)**
    - 무료 체험은 없습니다 (`WELCOME_TRIAL_SECONDS` 기본 0초). 쿠키만 지우면 체험을 무한히 다시 받는 남용과 체험 원가(계정당 약 600원) 때문입니다. 값을 넣으면 첫 로그인 때 계정당 한 번만 지급합니다 (`grantWelcomeTrialTx`, 멱등 키 `welcome:<userId>`). 비로그인 사용자가 시간 없이 통화를 시도하면 `LOGIN_REQUIRED_FOR_CALL`(402)로 로그인 안내를 받습니다. 예전에 비로그인으로 이미 받은 체험 시간은 그대로 둡니다. 다만 실제 통화(LiveKit 키 설정 시)는 회원만 발급합니다 (아래 보호자 동의 참고).
-   - **아이 정보 처리 근거:** 회원 가입·결제는 만 14세 이상 보호자만 하고(약관 제3조), 통화·편지의 아이 정보는 보호자와의 이용계약 이행(개인정보 보호법 제15조 제1항 제4호)으로 처리합니다. 별도 보호자 동의 절차는 두지 않습니다 (사용자 결정, 근거와 위험은 `context-notes.md`). 국외 이전도 처리방침 공개(제28조의8 제1항 제3호)로 진행하므로, 받은 정보를 학습에 쓰는 업체를 쓰면 안 됩니다. 실제 통화(LiveKit 설정 시)는 회원만 발급합니다.
+   - **아이 정보 처리 근거:** 회원 가입·결제는 만 19세 이상 보호자만 하고(약관 제3조), 통화·편지의 아이 정보는 보호자와의 이용계약 이행(개인정보 보호법 제15조 제1항 제4호)으로 처리합니다. 별도 보호자 동의 절차는 두지 않습니다 (사용자 결정, 근거와 위험은 `context-notes.md`). 국외 이전도 처리방침 공개(제28조의8 제1항 제3호)로 진행하므로, 받은 정보를 학습에 쓰는 업체를 쓰면 안 됩니다. 실제 통화(LiveKit 설정 시)는 회원만 발급합니다.
    - 로그인 상태(`/api/auth/session`)·상품 목록(`/api/commerce/products`) 조회는 사용자를 만들지 않습니다 (`getExistingSessionUser`). 방문만으로 사용자 행이 쌓이지 않게 하기 위해서입니다.
    - **결제는 로그인한 회원만 합니다.** 구매한 시간을 기기가 아니라 계정에 보관하기 위해서입니다. 주문·결제 승인·환불·구매 복원·구독 해지 API는 비회원이면 401(`LOGIN_REQUIRED`)을 돌려줍니다 (`requireMember`).
+   - **회원 가입 약관 동의:** 처음 가입할 때만 '만 19세 이상 보호자입니다'와 '서비스 이용약관 동의' 두 필수 항목을 받고, 개인정보처리방침은 열람 링크만 둡니다 (회원 정보는 이용계약 이행 근거라 별도 동의 없음, 마케팅을 하지 않아 광고 수신 동의 없음). 이메일 가입은 가입 탭에서 받아 Supabase 사용자 정보에 실었다가 가입 인증 후 기록하고, 카카오·구글 가입과 동의 기록이 없는 기존 회원은 로그인 직후 또는 결제 화면 진입 때 `/login/terms`를 한 번 거칩니다. 기록은 `terms_agreements`(계정·`TERMS_VERSION`마다 한 줄, 시각·경로)이고, 동의 기록이 없으면 주문 API가 403 `TERMS_AGREEMENT_REQUIRED`를 돌려줍니다. 약관을 다시 동의받아야 할 만큼 바꾸면 `lib/terms.ts`의 `TERMS_VERSION`을 올립니다. 결제 화면에는 이용 기간·환불 조건을 보여 주고 '상품 정보와 환불 정책 확인, 결제 동의' 체크를 받습니다.
    - 로그인은 Supabase Auth(이메일·구글·카카오)를 서버에서만 호출해 신원을 확인하고, `linkAuthIdentity()`로 `users.auth_user_id`에 연결합니다. 세션의 기준은 계속 HMAC 쿠키입니다. 처음 로그인하면 현재 비로그인 사용자를 그대로 회원으로 바꾸고, 다른 기기에서 기존 계정으로 로그인하면 그 계정으로 전환합니다 (그 기기의 비로그인 사용 기록은 버림). 설정 방법은 `docs/AUTH_SETUP_GUIDE.md`, 결정 이유는 `context-notes.md`를 참고하세요.
    - PG 심사용 예외 로그인: `REVIEW_LOGIN_EMAIL`·`REVIEW_LOGIN_PASSWORD`가 둘 다 있으면 그 이메일은 Supabase를 거치지 않고 서버가 직접 확인해 `review:<email>` 계정으로 연결합니다. 운영에서도 켜지므로 심사가 끝나면 환경변수를 지웁니다.
    - 일회성 이용권은 5분 5,900원 · 10분 9,900원 · 30분 23,900원 3종이고, 상점은 3칸 카드로 보여 주며 '크리스마스 출시 특가' 표시와, 작은 이용권 여러 장보다 싼 금액(예: '10분권 3장보다 5,800원 절약', 실제 판매가끼리 비교)만 붙입니다. 유효기간은 5분·10분 90일, 30분 180일입니다. 10분·30분권은 `premium_content`라서 사면 오로라 편지지·이브 스페셜 산타 추적(프리미엄)이 같은 유효기간으로 열리고, 환불하면 함께 회수됩니다. 시즌 패스는 이 특전과 가격이 겹쳐 판매를 멈췄습니다 (이미 산 사람의 혜택은 유지). 실제로 판 적 없는 정가에 취소선을 긋는 할인 표시는 표시광고법상 허위 할인으로 볼 수 있어 쓰지 않습니다.
