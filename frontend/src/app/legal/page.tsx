@@ -114,10 +114,7 @@ function LegalContent() {
   const searchParams = useSearchParams();
   const info = useBusinessInfo();
   const company = info?.name || "회사";
-  const contact = [info?.phone && `전화 ${info.phone}`, info?.email && `이메일 ${info.email}`]
-    .filter(Boolean)
-    .join(" · ");
-  // 개인정보 요청과 분쟁 접수는 기록이 남는 이메일로만 받는다 (전화번호는 법정 사업자 정보로 하단에만 표시)
+  // 개인정보 요청·분쟁·환불 접수는 기록이 남는 이메일로만 받는다 (전화번호는 법정 사업자 정보로 하단에만 표시)
   const emailContact = info?.email ? `이메일 ${info.email}` : "";
   const initial = (searchParams.get("tab") as LegalTab) || "terms";
   const [tab, setTab] = useState<LegalTab>(
@@ -438,13 +435,13 @@ function LegalContent() {
 
               <Section title="5. 회사 책임의 장애와 결제 오류">
                 <p>
-                  회사의 장애로 통화를 정상적으로 이용하지 못했거나, 중복 결제·미지급이 있었다면 고객센터로 알려 주세요. 확인 후 이용 시간을 다시 지급하거나 해당 결제를 전액 환불합니다.
+                  회사의 장애로 통화를 정상적으로 이용하지 못했거나, 중복 결제·미지급이 있었다면 {emailContact || "고객센터 이메일"}로 알려 주세요. 확인 후 이용 시간을 다시 지급하거나 해당 결제를 전액 환불합니다.
                 </p>
               </Section>
 
               <Section title="6. 신청 방법과 처리 기간">
                 <p>
-                  스토어 &gt; 구매 내역에서 예상 환불 금액을 확인하고 신청하거나, 고객센터{contact ? `(${contact})` : ""}로 요청할 수 있습니다. 환불은 신청일로부터 3영업일 이내에 결제 취소로 처리하며, 카드사에 따라 반영까지 며칠 더 걸릴 수 있습니다.
+                  스토어 &gt; 구매 내역에서 예상 환불 금액을 확인하고 신청하거나, {emailContact || "고객센터 이메일"}로 요청할 수 있습니다. 환불은 신청일로부터 3영업일 이내에 결제 취소로 처리하며, 카드사에 따라 반영까지 며칠 더 걸릴 수 있습니다.
                 </p>
               </Section>
             </>
