@@ -1765,6 +1765,11 @@ export default function HomePage() {
               />
             </div>
 
+            {/* 수첩은 기기에 저장되고 통화할 때만 쓰인다는 안내 */}
+            <p className="text-[11px] leading-relaxed text-[#C9C1B0]/80 text-center">
+              수첩 내용은 이 기기에 저장되고, 산타와 통화할 때만 쓰여요.
+            </p>
+
             {/* 시트 하단 액션 버튼 */}
             <div className="grid grid-cols-2 gap-3 pt-1">
               <button

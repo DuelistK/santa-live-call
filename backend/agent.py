@@ -1038,9 +1038,12 @@ async def entrypoint(ctx: JobContext) -> None:
             logger.warning("Failed to handle data packet: %s", exc)
 
     # 3. AgentSession 먼저 시작 후 실시간 아바타 세션 연결
+    # record를 비워 두면 LiveKit Cloud 프로젝트 설정을 따라 통화 음성·대화 글자·로그가 업로드될 수 있다.
+    # 개인정보처리방침상 통화를 녹음·보관하지 않으므로 항상 끈다.
     await session.start(
         agent=santa_agent,
         room=ctx.room,
+        record=False,
     )
 
     # 아바타 연결 실패/지연 시 기본 WebRTC 직접 음성 출력(RoomIO)으로 복구하기 위해 원본 오디오 싱크 보관

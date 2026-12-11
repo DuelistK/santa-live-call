@@ -71,7 +71,8 @@ santa/
     │       ├── 008_trim_5m_features.sql          # 5분권 혜택 문구의 겹치는 차감 안내 2줄 제거
     │       ├── 009_paid_letters.sql              # 산타 편지 유료화: 이용권별 편지 횟수(5분 1·10분 2·30분 3통)·편지지 등급 컬럼
     │       ├── 010_funnel_daily.sql              # 가입·결제 흐름 단계별 하루 방문 수 집계 (개인 식별 정보 없음)
-    │       └── 011_refund_terms_summary.sql      # 일회성 이용권 약관 요약 문구를 새 환불 정책(7일 후 90%)에 맞춤
+    │       ├── 011_refund_terms_summary.sql      # 일회성 이용권 약관 요약 문구를 새 환불 정책(7일 후 90%)에 맞춤
+    │       └── 012_guardian_consents.sql         # 보호자 동의 기록 표 (동의 절차를 없애 지금은 쓰지 않음, 운영 DB에 적용돼 있어 남겨 둠)
     ├── scripts/                        # `node`로 직접 실행 (package.json scripts에 미등록)
     │   ├── migrate-postgres.mjs              # 마이그레이션 적용 (DIRECT_URL, IPv4 환경은 Session Pooler 폴백)
     │   ├── migrate-sqlite-to-postgres.mjs    # 기존 SQLite 데이터 → PostgreSQL 이전 + 체크섬 검증
@@ -99,7 +100,7 @@ santa/
         │   │   ├── checkout/page.tsx           # 주문 생성 → 결제 승인
         │   │   └── account/page.tsx            # 잔여 시간·구매 내역·환불·구독 해지·구매 복원
         │   ├── admin/page.tsx                  # 관리자 콘솔 (상품·가격, 이용권, 결제·환불, 통화 원가, 동시 통화 수, 가입·결제 흐름, 감사 로그)
-        │   ├── legal/page.tsx                  # 이용약관·개인정보처리방침(처리위탁 DOMESTIC_PROCESSORS, 국외 이전 OVERSEAS_TRANSFERS: 개인정보를 실제로 받는 업체만)·환불 정책
+        │   ├── legal/page.tsx                  # 이용약관·개인정보처리방침(본문은 목적 중심·업체명 없음, 법정 공개 업체는 '업체 상세보기'의 DOMESTIC_PROCESSORS·OVERSEAS_TRANSFERS)·환불 정책
         │   └── api/
         │       ├── auth/{email,session,logout,test-login}/ # 이메일 로그인·가입, 로그인 상태, 로그아웃, 비운영 전용 테스트 로그인
         │       ├── connection-details/route.ts # 통화 권한 확인(authorizeCallSession) 후 LiveKit Token & 메타데이터 발급
@@ -107,13 +108,11 @@ santa/
         │       ├── commerce/{me,products}/     # 내 잔여 시간·권한·구매 요약, 판매 상품 목록
         │       ├── payments/                   # orders, confirm, refund, restore, subscriptions/[id], webhook/[provider]
         │       ├── letters/route.ts            # 산타 편지 저장·조회 (회원 전용, 편지 1통 차감, 편지지 등급 확인, DeepSeek AI 답장·실패 시 고정 문장)
-        │       ├── letters/[id]/voice/route.ts # 편지 답장을 ElevenLabs 산타 목소리 mp3로 흘려보냄 (편지 주인만, 브라우저 1년 캐시)
+        │       ├── letters/[id]/voice/route.ts # 편지 답장을 ElevenLabs 산타 목소리 mp3로 흘려보냄 (편지 주인만, 보호자 동의 필요, 브라우저 1년 캐시)
         │       ├── advent/route.ts             # 어드벤트 캘린더(12/1~12/25) 수령 기록
         │       ├── funnel/route.ts             # 가입·결제 흐름 단계 수 +1 (브라우저당 하루 1회, 사용자 생성 없음)
         │       ├── admin/{auth,overview,products}/ # 관리자 인증(ADMIN_ACCESS_KEY)·현황·상품 관리
         │       ├── health/db/route.ts          # DB 연결 헬스체크
-        │       ├── report-summary/route.ts     # 대화록 → Gemini 구조화 요약 (현재 호출하는 곳 없음)
-        │       └── vision-comment/route.ts     # 카메라 스냅샷 → 산타 칭찬 멘트 (현재 호출하는 곳 없음)
         ├── components/
         │   ├── BottomTabNav.tsx                # 하단 4탭 내비게이션: 홈 · 산타 편지 · 산타 추적 · 추억
         │   ├── FunnelTracker.tsx               # 화면 이동을 보고 이탈 측정 단계를 브라우저당 하루 한 번 서버에 알림 (레이아웃에 장착)
@@ -183,7 +182,8 @@ santa/
    - 아이가 한 번도 말하지 않은 채 18초가 지나면 1회 긴장을 풀어주는 말을 건넵니다. 통화 2분 이후 45초 이상 아무 말이 없으면 썰매 종 효과와 함께 작별 인사로 마무리합니다. 대화 자체에는 시간 제한이 없고, 길이는 잔여 통화 시간(6번)으로만 제한됩니다.
 
 6. **커머스·통화 과금 (Commerce & Call Metering)**
-   - 무료 체험은 없습니다 (`WELCOME_TRIAL_SECONDS` 기본 0초). 쿠키만 지우면 체험을 무한히 다시 받는 남용과 체험 원가(계정당 약 600원) 때문입니다. 값을 넣으면 첫 로그인 때 계정당 한 번만 지급합니다 (`grantWelcomeTrialTx`, 멱등 키 `welcome:<userId>`). 비로그인 사용자가 시간 없이 통화를 시도하면 `LOGIN_REQUIRED_FOR_CALL`(402)로 로그인 안내를 받습니다. 예전에 비로그인으로 이미 받은 체험 시간은 그대로 둡니다.
+   - 무료 체험은 없습니다 (`WELCOME_TRIAL_SECONDS` 기본 0초). 쿠키만 지우면 체험을 무한히 다시 받는 남용과 체험 원가(계정당 약 600원) 때문입니다. 값을 넣으면 첫 로그인 때 계정당 한 번만 지급합니다 (`grantWelcomeTrialTx`, 멱등 키 `welcome:<userId>`). 비로그인 사용자가 시간 없이 통화를 시도하면 `LOGIN_REQUIRED_FOR_CALL`(402)로 로그인 안내를 받습니다. 예전에 비로그인으로 이미 받은 체험 시간은 그대로 둡니다. 다만 실제 통화(LiveKit 키 설정 시)는 회원만 발급합니다 (아래 보호자 동의 참고).
+   - **아이 정보 처리 근거:** 회원 가입·결제는 만 14세 이상 보호자만 하고(약관 제3조), 통화·편지의 아이 정보는 보호자와의 이용계약 이행(개인정보 보호법 제15조 제1항 제4호)으로 처리합니다. 별도 보호자 동의 절차는 두지 않습니다 (사용자 결정, 근거와 위험은 `context-notes.md`). 국외 이전도 처리방침 공개(제28조의8 제1항 제3호)로 진행하므로, 받은 정보를 학습에 쓰는 업체를 쓰면 안 됩니다. 실제 통화(LiveKit 설정 시)는 회원만 발급합니다.
    - 로그인 상태(`/api/auth/session`)·상품 목록(`/api/commerce/products`) 조회는 사용자를 만들지 않습니다 (`getExistingSessionUser`). 방문만으로 사용자 행이 쌓이지 않게 하기 위해서입니다.
    - **결제는 로그인한 회원만 합니다.** 구매한 시간을 기기가 아니라 계정에 보관하기 위해서입니다. 주문·결제 승인·환불·구매 복원·구독 해지 API는 비회원이면 401(`LOGIN_REQUIRED`)을 돌려줍니다 (`requireMember`).
    - 로그인은 Supabase Auth(이메일·구글·카카오)를 서버에서만 호출해 신원을 확인하고, `linkAuthIdentity()`로 `users.auth_user_id`에 연결합니다. 세션의 기준은 계속 HMAC 쿠키입니다. 처음 로그인하면 현재 비로그인 사용자를 그대로 회원으로 바꾸고, 다른 기기에서 기존 계정으로 로그인하면 그 계정으로 전환합니다 (그 기기의 비로그인 사용 기록은 버림). 설정 방법은 `docs/AUTH_SETUP_GUIDE.md`, 결정 이유는 `context-notes.md`를 참고하세요.
@@ -228,7 +228,7 @@ santa/
 
 - **Backend (`backend/.env`):** `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET` (livekit-agents 기본), `DEEPGRAM_API_KEY`, `LLM_PROVIDER`(`deepseek` | `openai` | `gemini`), `DEEPSEEK_API_KEY`, `DEEPSEEK_MODEL`, `DEEPSEEK_BASE_URL`, `OPENAI_API_KEY`, `OPENAI_MODEL`, `GOOGLE_API_KEY`, `GEMINI_MODEL`, `ELEVENLABS_API_KEY`(또는 `ELEVEN_API_KEY`), `ELEVENLABS_VOICE_ID`, `ELEVENLABS_MODEL`, `AVATAR_PROVIDER`, `ANAM_API_KEY`, `ANAM_AVATAR_ID`, `SIMLI_API_KEY`, `SIMLI_FACE_ID`, `LEMONSLICE_API_KEY`, `LEMONSLICE_AVATAR_ID`, `LEMONSLICE_AGENT_IMAGE_URL`, `LIVEAVATAR_API_KEY`(또는 `HEYGEN_API_KEY`), `LIVEAVATAR_AVATAR_ID`
 - **Frontend (`frontend/.env.local`):**
-  - 통화·AI: `LIVEKIT_URL`(또는 `NEXT_PUBLIC_LIVEKIT_URL`), `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, `DEEPSEEK_API_KEY`·`DEEPSEEK_MODEL`·`DEEPSEEK_BASE_URL`(편지 답장, 백엔드와 같은 이름), `ELEVENLABS_API_KEY`(또는 `ELEVEN_API_KEY`)·`ELEVENLABS_VOICE_ID`·`ELEVENLABS_MODEL`(편지 답장 음성, 백엔드와 같은 이름·기본값), `GOOGLE_API_KEY`(또는 `GEMINI_API_KEY`)·`GEMINI_MODEL`(호출하는 곳 없는 report-summary·vision-comment용), `MAX_CONCURRENT_CALLS`(서버 전체 동시 통화 상한, 비우면 제한 없음)
+  - 통화·AI: `LIVEKIT_URL`(또는 `NEXT_PUBLIC_LIVEKIT_URL`), `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, `DEEPSEEK_API_KEY`·`DEEPSEEK_MODEL`·`DEEPSEEK_BASE_URL`(편지 답장, 백엔드와 같은 이름), `ELEVENLABS_API_KEY`(또는 `ELEVEN_API_KEY`)·`ELEVENLABS_VOICE_ID`·`ELEVENLABS_MODEL`(편지 답장 음성, 백엔드와 같은 이름·기본값), `MAX_CONCURRENT_CALLS`(서버 전체 동시 통화 상한, 비우면 제한 없음)
   - DB: `DATABASE_URL`(Transaction Pooler `:6543`), `DIRECT_URL`(마이그레이션용 `:5432`), `PG_POOL_MAX`, `PG_CONNECT_TIMEOUT_SEC`, `PG_QUERY_TIMEOUT_MS`(기본 10000), `PG_TX_TIMEOUT_MS`(기본 20000), `PG_IDLE_RECYCLE_MS`(기본 15000), `PGSSLMODE`, `SANTA_AUTO_MIGRATE`(운영은 `false`), `SANTA_LOCAL_TEST_PGLITE`, `SANTA_PGLITE_DIR`
   - 인증·체험: `SANTA_SESSION_SECRET`(32바이트 이상), `ADMIN_ACCESS_KEY`, `WELCOME_TRIAL_SECONDS`, `SUPABASE_URL`, `SUPABASE_ANON_KEY`(로그인용, `NEXT_PUBLIC_` 없이 서버 전용), `SUPABASE_SECRET_KEY`(운영 권장, `sb_secret_` 키가 있으면 anon 키 대신 쓰고 사용자 IP를 `sb-forwarded-for`로 전달), `REVIEW_LOGIN_EMAIL`·`REVIEW_LOGIN_PASSWORD`(PG 심사 기간에만)
   - 사업자 정보: `BUSINESS_NAME`, `BUSINESS_REPRESENTATIVE`, `BUSINESS_REGISTRATION_NUMBER`, `BUSINESS_ADDRESS`, `BUSINESS_MAIL_ORDER_REPORT`, `BUSINESS_PHONE`, `BUSINESS_EMAIL`, `BUSINESS_HOSTING_PROVIDER`, `BUSINESS_PRIVACY_OFFICER`, `BUSINESS_PRIVACY_OFFICER_EMAIL`, `BUSINESS_INFO_CHECK_URL`, `BUSINESS_SITE_URL` (값이 없는 줄은 화면에 표시하지 않음)
@@ -265,7 +265,6 @@ cd frontend && npm run dev
 
 ## 7. 알려진 이슈 (Known Issues)
 
-- `report-summary`, `vision-comment` API는 구현돼 있지만 호출하는 곳이 없습니다.
 - `agent.py`의 `record_child_gift_wish`, `trigger_santa_magic`에는 `@function_tool`이 없어 LLM이 호출할 수 없습니다 (도구 호출 금지 규칙과 일치하지만 사실상 쓰이지 않는 코드).
 - 웹 결제(`pgProvider`)는 토스페이먼츠 결제창형으로 구현돼 있고 키를 넣으면 동작합니다 (단건 상품만, 정기 구독은 자동결제 계약 필요). `appleIapProvider`, `googlePlayProvider`는 스텁이라 호출하면 에러를 던집니다.
 - 서버의 남은 출시 작업(Vercel 환경변수, PG 계약, 에이전트 배포 등)은 [PRODUCTION_READINESS.md](./PRODUCTION_READINESS.md)에서 관리합니다.

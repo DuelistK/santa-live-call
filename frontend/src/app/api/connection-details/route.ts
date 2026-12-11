@@ -27,6 +27,33 @@ export async function POST(req: NextRequest) {
 
     const roomName = `santa-room-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
 
+    const livekitUrl =
+      process.env.LIVEKIT_URL || process.env.NEXT_PUBLIC_LIVEKIT_URL || "";
+    const apiKey = process.env.LIVEKIT_API_KEY || "";
+    const apiSecret = process.env.LIVEKIT_API_SECRET || "";
+
+    const isConfigured =
+      Boolean(livekitUrl && apiKey && apiSecret) &&
+      !livekitUrl.includes("your-project") &&
+      !apiKey.startsWith("APxxxx");
+
+    // 실제 통화는 보호자 회원 계정으로만 발급한다 (이용계약 당사자는 보호자, 데모 모드는 밖으로 보내지 않음)
+    if (isConfigured) {
+      if (!user.isMember) {
+        return attachSessionCookie(
+          NextResponse.json(
+            {
+              error: "보호자 로그인 후 산타와 통화할 수 있어요.",
+              code: "LOGIN_REQUIRED_FOR_CALL",
+            },
+            { status: 402 }
+          ),
+          user
+        );
+      }
+    }
+
+
     // 1~4. 사용자 인증, 이용권/구독 권한, 잔여 통화 시간, 멀티 인스턴스 동시 통화 방지(PostgreSQL FOR UPDATE)
     const auth = await authorizeCallSession({
       userId: user.id,
@@ -53,16 +80,6 @@ export async function POST(req: NextRequest) {
       );
       return attachSessionCookie(errRes, user);
     }
-
-    const livekitUrl =
-      process.env.LIVEKIT_URL || process.env.NEXT_PUBLIC_LIVEKIT_URL || "";
-    const apiKey = process.env.LIVEKIT_API_KEY || "";
-    const apiSecret = process.env.LIVEKIT_API_SECRET || "";
-
-    const isConfigured =
-      Boolean(livekitUrl && apiKey && apiSecret) &&
-      !livekitUrl.includes("your-project") &&
-      !apiKey.startsWith("APxxxx");
 
     const participantName = metadata.childName || "child-user";
 

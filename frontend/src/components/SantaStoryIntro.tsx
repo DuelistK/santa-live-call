@@ -706,6 +706,9 @@ export function SantaStoryIntro({
                     autoFocus
                     className="w-full h-12 px-4 rounded-xl bg-[#0A1120] border border-[#F6E8C6]/20 text-[15px] font-semibold text-center text-[#F7F2E7] placeholder-[#C9C1B0]/45 focus:outline-none focus:border-[#DFBC68]"
                   />
+                  <p className="text-[11px] leading-relaxed text-center text-[#C9C1B0]/75">
+                    별명으로 적어도 괜찮아요.
+                  </p>
 
                   <div className="space-y-1.5">
                     <div className="px-0.5">
