@@ -95,19 +95,64 @@ export default function LettersPage() {
 
   useEffect(() => {
     let active = true;
-    setLoaded(false);
+    const cacheKey = `santa_letters_cache_v1_${activeProfileId}`;
+    let hasCache = false;
+    try {
+      const raw = window.sessionStorage.getItem(cacheKey);
+      if (raw) {
+        const cached = JSON.parse(raw) as {
+          letters?: SantaLetterRecord[];
+          availableLetters?: number;
+          letterThemeRank?: number;
+          isMember?: boolean;
+        };
+        if (Array.isArray(cached.letters)) {
+          setLetters(cached.letters);
+          setAvailableLetters(Number(cached.availableLetters || 0));
+          setLetterThemeRank(Number(cached.letterThemeRank || 0));
+          setIsMember(Boolean(cached.isMember));
+          setLoaded(true);
+          hasCache = true;
+        }
+      }
+    } catch {
+      // ignore storage errors
+    }
+
+    if (!hasCache) {
+      setLoaded(false);
+    }
     setLoadError(null);
     fetch(`/api/letters?childProfileId=${encodeURIComponent(activeProfileId)}`, { cache: "no-store" })
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error("load"))))
       .then((data) => {
         if (!active) return;
-        if (Array.isArray(data?.letters)) setLetters(data.letters);
-        setAvailableLetters(Number(data?.availableLetters || 0));
-        setLetterThemeRank(Number(data?.letterThemeRank || 0));
-        setIsMember(Boolean(data?.isMember));
+        const nextLetters = Array.isArray(data?.letters) ? (data.letters as SantaLetterRecord[]) : [];
+        const nextAvailable = Number(data?.availableLetters || 0);
+        const nextRank = Number(data?.letterThemeRank || 0);
+        const nextMember = Boolean(data?.isMember);
+        setLetters(nextLetters);
+        setAvailableLetters(nextAvailable);
+        setLetterThemeRank(nextRank);
+        setIsMember(nextMember);
+        try {
+          window.sessionStorage.setItem(
+            cacheKey,
+            JSON.stringify({
+              letters: nextLetters,
+              availableLetters: nextAvailable,
+              letterThemeRank: nextRank,
+              isMember: nextMember,
+            })
+          );
+        } catch {
+          // ignore
+        }
       })
       .catch(() => {
-        if (active) setLoadError("편지함을 불러오지 못했어요. 잠시 후 다시 시도해 주세요.");
+        if (active && !hasCache) {
+          setLoadError("편지함을 불러오지 못했어요. 잠시 후 다시 시도해 주세요.");
+        }
       })
       .finally(() => {
         if (active) setLoaded(true);
@@ -144,8 +189,25 @@ export default function LettersPage() {
         return;
       }
       if (data?.letter) {
-        setLetters((prev) => [data.letter as SantaLetterRecord, ...prev]);
-        setAvailableLetters(Number(data?.availableLetters || 0));
+        const nextAvailable = Number(data?.availableLetters || 0);
+        setLetters((prev) => {
+          const updated = [data.letter as SantaLetterRecord, ...prev];
+          try {
+            window.sessionStorage.setItem(
+              `santa_letters_cache_v1_${activeProfileId}`,
+              JSON.stringify({
+                letters: updated,
+                availableLetters: nextAvailable,
+                letterThemeRank,
+                isMember: true,
+              })
+            );
+          } catch {
+            // ignore
+          }
+          return updated;
+        });
+        setAvailableLetters(nextAvailable);
         setTheme("classic");
         setMessage("");
         setFeedback("북극 우체통으로 편지가 도착해 산타할아버지가 답장을 보냈어요!");

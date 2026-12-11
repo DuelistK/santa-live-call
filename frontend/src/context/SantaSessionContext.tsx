@@ -135,6 +135,13 @@ export function SantaSessionProvider({ children }: { children: React.ReactNode }
       setCommerceStatus(next);
       try {
         window.sessionStorage.setItem(SESSION_COMMERCE_CACHE_KEY, JSON.stringify(next));
+        // 결제·환불·로그인 상태가 바뀌었을 때 편지 탭 캐시도 최신화되도록 비운다
+        for (let i = window.sessionStorage.length - 1; i >= 0; i--) {
+          const key = window.sessionStorage.key(i);
+          if (key && key.startsWith("santa_letters_cache_v1_")) {
+            window.sessionStorage.removeItem(key);
+          }
+        }
       } catch {
         // ignore
       }
