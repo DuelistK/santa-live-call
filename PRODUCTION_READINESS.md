@@ -44,7 +44,9 @@
 | **P1** | **운영/개발 Supabase 프로젝트 분리 및 PITR 백업 활성화** | 권장 | 유료 결제 오픈 시 개발 검증용 DB와 별도의 Production Supabase 프로젝트 분리 및 Pro + PITR 활성화 |
 | **P1** | **상품 최종 가격 확정** | 미확정 | 관리자 콘솔(`/admin`)에서 가격 확정 및 `price_status='confirmed'` 전환 |
 | **P1** | **법무·사업자 정보 기재** | 대기 | `/legal` 페이지에 실제 상호·사업자번호·통신판매업번호·고객센터 정보 반영 |
-| **P1** | **개인정보 처리위탁·국외 이전 표에 AI 언어 모델 제공사 기재** | 미실시 | 통화 대사·편지 답장에 쓸 모델이 정해지면 `legal/page.tsx`의 `PROCESSORS`에 업체명·이전 국가·항목·보관 기간을 넣음 (2026-12-09 여러 모델을 겸해 쓸 예정이라 줄을 비워 둠) |
+| **P1** | **개인정보 처리위탁·국외 이전 표에 AI 언어 모델 제공사 기재** | 완료 (2026-12-11) | `OVERSEAS_TRANSFERS`에 DeepSeek(중국) 기재. 통화 LLM을 바꾸거나 더하면(`LLM_PROVIDER`) 이 표도 함께 고침 |
+| **P1** | **운영 DB에 011 마이그레이션 적용** | 미실시 | 상점·결제 화면의 약관 요약 문구를 새 환불 정책에 맞춤 (`node --env-file=.env.local scripts/migrate-postgres.mjs`) |
+| **P1** | **만 14세 미만 아동 정보 수집 시 보호자 동의 받기** | 미실시 | 방침에는 '보호자 동의를 받아 처리'라고 적었지만, 수첩·편지 입력 전에 따로 받는 동의 절차(체크박스 등)는 아직 없음 |
 | **P1** | **백엔드 LiveKit Agent 클라우드 배포 및 실통화 오디오/비디오 종단 테스트** | 대기 | 현재 로컬 실행 중인 `backend/agent.py`를 LiveKit Cloud Agents / Docker 서버에 상시 배포 후 실제 브라우저 마이크·아바타 종단 통화 검수 |
 | **P2** | **모바일 앱 출시 시 인앱결제 심사** | 대기 | iOS Apple IAP (`appleIapProvider.ts`) · Android Google Play (`googlePlayProvider.ts`) 연결 및 스토어 심사 |
 | **P2** | **2차 정밀 검수 · 부하 테스트 · 모니터링** | 예정 | Vercel 스테이징 배포 후 다중 동시 접속 부하 테스트 및 에러 알림(Sentry 등) 연동 |
