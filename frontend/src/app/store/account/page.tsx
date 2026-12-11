@@ -137,8 +137,9 @@ export default function StoreAccountPage() {
       return;
     }
     const percent = Math.round(preview.unusedRatio * 100);
+    const feeNote = preview.lateFeeApplied ? " (결제 후 7일이 지나 위약금 10% 공제)" : "";
     const ok = window.confirm(
-      `남은 이용분 ${percent}% 기준으로 ${preview.refundAmount.toLocaleString("ko-KR")}원이 환불되고, 남은 이용권은 회수됩니다. 진행할까요?`
+      `남은 이용분 ${percent}% 기준으로 ${preview.refundAmount.toLocaleString("ko-KR")}원${feeNote}이 환불되고, 남은 이용권과 편지는 회수됩니다. 진행할까요?`
     );
     if (!ok) return;
 

@@ -70,7 +70,8 @@ santa/
     │       ├── 007_trim_10m_features.sql         # 10분권 혜택 문구에서 상점 상단과 겹치는 '연결 실패 시 차감 없음' 제거
     │       ├── 008_trim_5m_features.sql          # 5분권 혜택 문구의 겹치는 차감 안내 2줄 제거
     │       ├── 009_paid_letters.sql              # 산타 편지 유료화: 이용권별 편지 횟수(5분 1·10분 2·30분 3통)·편지지 등급 컬럼
-    │       └── 010_funnel_daily.sql              # 가입·결제 흐름 단계별 하루 방문 수 집계 (개인 식별 정보 없음)
+    │       ├── 010_funnel_daily.sql              # 가입·결제 흐름 단계별 하루 방문 수 집계 (개인 식별 정보 없음)
+    │       └── 011_refund_terms_summary.sql      # 일회성 이용권 약관 요약 문구를 새 환불 정책(7일 후 90%)에 맞춤
     ├── scripts/                        # `node`로 직접 실행 (package.json scripts에 미등록)
     │   ├── migrate-postgres.mjs              # 마이그레이션 적용 (DIRECT_URL, IPv4 환경은 Session Pooler 폴백)
     │   ├── migrate-sqlite-to-postgres.mjs    # 기존 SQLite 데이터 → PostgreSQL 이전 + 체크섬 검증
@@ -98,7 +99,7 @@ santa/
         │   │   ├── checkout/page.tsx           # 주문 생성 → 결제 승인
         │   │   └── account/page.tsx            # 잔여 시간·구매 내역·환불·구독 해지·구매 복원
         │   ├── admin/page.tsx                  # 관리자 콘솔 (상품·가격, 이용권, 결제·환불, 통화 원가, 동시 통화 수, 가입·결제 흐름, 감사 로그)
-        │   ├── legal/page.tsx                  # 이용약관·개인정보처리방침(처리위탁·국외 이전 표 PROCESSORS)·환불 정책
+        │   ├── legal/page.tsx                  # 이용약관·개인정보처리방침(처리위탁 DOMESTIC_PROCESSORS, 국외 이전 OVERSEAS_TRANSFERS: 개인정보를 실제로 받는 업체만)·환불 정책
         │   └── api/
         │       ├── auth/{email,session,logout,test-login}/ # 이메일 로그인·가입, 로그인 상태, 로그아웃, 비운영 전용 테스트 로그인
         │       ├── connection-details/route.ts # 통화 권한 확인(authorizeCallSession) 후 LiveKit Token & 메타데이터 발급
@@ -188,14 +189,14 @@ santa/
    - 로그인은 Supabase Auth(이메일·구글·카카오)를 서버에서만 호출해 신원을 확인하고, `linkAuthIdentity()`로 `users.auth_user_id`에 연결합니다. 세션의 기준은 계속 HMAC 쿠키입니다. 처음 로그인하면 현재 비로그인 사용자를 그대로 회원으로 바꾸고, 다른 기기에서 기존 계정으로 로그인하면 그 계정으로 전환합니다 (그 기기의 비로그인 사용 기록은 버림). 설정 방법은 `docs/AUTH_SETUP_GUIDE.md`, 결정 이유는 `context-notes.md`를 참고하세요.
    - PG 심사용 예외 로그인: `REVIEW_LOGIN_EMAIL`·`REVIEW_LOGIN_PASSWORD`가 둘 다 있으면 그 이메일은 Supabase를 거치지 않고 서버가 직접 확인해 `review:<email>` 계정으로 연결합니다. 운영에서도 켜지므로 심사가 끝나면 환경변수를 지웁니다.
    - 일회성 이용권은 5분 5,900원 · 10분 9,900원 · 30분 23,900원 3종이고, 상점은 3칸 카드로 보여 주며 '크리스마스 출시 특가' 표시와, 작은 이용권 여러 장보다 싼 금액(예: '10분권 3장보다 5,800원 절약', 실제 판매가끼리 비교)만 붙입니다. 유효기간은 5분·10분 90일, 30분 180일입니다. 10분·30분권은 `premium_content`라서 사면 오로라 편지지·이브 스페셜 산타 추적(프리미엄)이 같은 유효기간으로 열리고, 환불하면 함께 회수됩니다. 시즌 패스는 이 특전과 가격이 겹쳐 판매를 멈췄습니다 (이미 산 사람의 혜택은 유지). 실제로 판 적 없는 정가에 취소선을 긋는 할인 표시는 표시광고법상 허위 할인으로 볼 수 있어 쓰지 않습니다.
-   - **산타 편지는 유료입니다.** 통화 이용권에 편지 횟수가 들어 있습니다 (5분권 1통 · 10분권 2통 · 30분권 3통, `products.grant_letter_count`). 편지지는 등급(`letter_theme_rank`)으로 엽니다: 클래식은 모든 편지, 황금 왁스실은 10분권 이상, 오로라 특급은 30분권. 편지 횟수·등급은 통화 이용권 행(`entitlements.remaining_letters`·`letter_theme_rank`)에 함께 기록해 유효기간·환불 회수를 같이 따르고, 쓸 때 만료가 빠른 이용권부터 1통씩 뺍니다 (`consumeLetterCreditTx`). 환불액은 통화 시간 기준이며 편지 사용은 환불액에 넣지 않고, 환불하면 남은 편지도 회수합니다. 편지 단독 상품은 없습니다. 편지 쓰기는 회원만 가능하고(비회원 401, 남은 편지 없음 402 `LETTER_CREDITS_REQUIRED`, 편지지 등급 부족 403 `LETTER_THEME_LOCKED`), 답장은 DeepSeek(`DEEPSEEK_MODEL`, 기본 `deepseek-flash`, 생각 모드 `thinking: disabled`)이 8초 안에 쓰고 실패하면 고정 문장으로 대신합니다. Gemini API는 약관상 18세 미만이 쓰는 앱에 쓸 수 없어 편지에 쓰지 않습니다.
+   - **산타 편지는 유료입니다.** 통화 이용권에 편지 횟수가 들어 있습니다 (5분권 1통 · 10분권 2통 · 30분권 3통, `products.grant_letter_count`). 편지지는 등급(`letter_theme_rank`)으로 엽니다: 클래식은 모든 편지, 황금 왁스실은 10분권 이상, 오로라 특급은 30분권. 편지 횟수·등급은 통화 이용권 행(`entitlements.remaining_letters`·`letter_theme_rank`)에 함께 기록해 유효기간·환불 회수를 같이 따르고, 쓸 때 만료가 빠른 이용권부터 1통씩 뺍니다 (`consumeLetterCreditTx`). 편지 사용분도 환불액 계산에 들어가며(아래 환불 규칙), 환불하면 남은 편지도 회수합니다. 편지 단독 상품은 없습니다. 편지 쓰기는 회원만 가능하고(비회원 401, 남은 편지 없음 402 `LETTER_CREDITS_REQUIRED`, 편지지 등급 부족 403 `LETTER_THEME_LOCKED`), 답장은 DeepSeek(`DEEPSEEK_MODEL`, 기본 `deepseek-flash`, 생각 모드 `thinking: disabled`)이 8초 안에 쓰고 실패하면 고정 문장으로 대신합니다. Gemini API는 약관상 18세 미만이 쓰는 앱에 쓸 수 없어 편지에 쓰지 않습니다.
    - 정기 구독(`subscription` 상품)은 지금 화면에서 숨겨 둡니다 (`lib/features.ts`의 `SHOW_SUBSCRIPTIONS`). 서버 API·DB 상품·관리자 콘솔은 그대로이며, 스위치를 `true`로 바꾸면 스토어 탭·비교 표·구독 관리·환불 정책 문구가 다시 보입니다.
    - 통화 시간은 서버가 잽니다. 프론트가 `call-sessions/[id]/event`로 `connected` → `conversation_started` → `heartbeat` → `end`(또는 `failed`)를 보내고, 남은 시간이 60초·30초일 때와 소진됐을 때 `warning`을 돌려줍니다.
    - 차감은 `conversation_started` 이후 시간만 합니다. 대화 시작 전에 끝나거나 연결에 실패하면 0초 차감입니다. 하트비트가 45초 넘게 끊긴 세션은 다음 통화 권한 확인 때 자동 정산됩니다.
    - **동시 통화 상한:** `MAX_CONCURRENT_CALLS`를 넣으면 서버 전체에서 그 수까지만 통화를 발급합니다. 넘으면 503 `SANTA_BUSY`로 응답하고, 통화 화면은 아이에게 '산타할아버지가 다른 친구와 통화 중이에요' 대기 화면을 보여 주며 20초마다 자동으로 다시 겁니다. 발급 후 60초 안에 연결되지 않은 세션과 하트비트가 45초 넘게 끊긴 세션은 세지 않고, 세고 발급하는 사이는 `pg_advisory_xact_lock`으로 한 줄로 세웁니다. 비어 있으면 제한하지 않으므로 Anam·ElevenLabs·LiveKit 등 요금제의 동시 접속 한도 중 가장 작은 값으로 맞춥니다. 관리자 콘솔 '통화·API원가' 탭 맨 위에 지금 통화 수와 상한이 보입니다.
    - **이탈 측정:** 레이아웃의 `FunnelTracker`가 방문·로그인 화면·상점·결제 화면·통화 화면을 브라우저당 하루 한 번 `/api/funnel`로 알리고 `funnel_daily`에 날짜·단계별 수만 쌓습니다 (사용자 ID·IP 저장 없음, 사용자 행 생성 없음). 회원 가입·주문·결제 완료·통화 시작·편지는 실제 데이터에서 그날 사용자 수로 셉니다. 관리자 콘솔 '가입·결제 흐름' 탭에서 오늘·어제·7일·14일과 방문 대비 비율을 봅니다.
    - 결제 승인·웹훅은 멱등 처리하고, 환불하면 지급했던 이용권을 회수합니다. 잔액은 `usage_ledger` 원장으로 다시 계산합니다 (`recomputeUserBalanceTx`).
-   - 환불은 남은 이용분 비례입니다. 환불액은 결제 금액 × 남은 비율(시간·횟수 중 작은 쪽)이고 1원 미만은 버립니다. 미사용이면 전액, 통화 중이면 거절(`REFUND_BLOCKED_CALL_IN_PROGRESS`). 관리자만 `fullRefund`로 전액 환불할 수 있습니다.
+   - 환불은 남은 이용분 비례입니다. 환불액은 결제 금액 × 남은 비율(통화 시간·통화 횟수·편지 중 가장 많이 쓴 쪽 기준)이고 1원 미만은 버립니다. 결제 승인 후 7일(청약철회 기간, `WITHDRAWAL_PERIOD_DAYS`)이 지나면 그 금액에서 위약금 10%(`LATE_REFUND_FEE_PERCENT`)를 뺍니다 (`lateFeeApplied`). 통화 중이면 거절(`REFUND_BLOCKED_CALL_IN_PROGRESS`). 관리자만 `fullRefund`로 위약금 없이 전액 환불할 수 있습니다.
    - 토스 상점관리자에서 직접 취소한 결제는 웹훅(`payment.cancelled`)으로 받아 취소 비율만큼 이용권을 회수합니다 (`syncExternalCancelTx`).
    - 토스 승인 전에 paymentKey를 payments 행(pending)으로 먼저 기록하고, 승인 응답을 놓친 주문은 구매 복원 때 `reconcilePendingPgOrders()`가 토스에 다시 조회해 맞춥니다.
    - 한 사용자의 하루(KST) 결제 합계는 5만원 미만입니다 (`DAILY_PURCHASE_LIMIT_KRW`, 초과 시 `PRODUCT_DAILY_LIMIT_EXCEEDED`).

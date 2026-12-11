@@ -442,7 +442,7 @@ function CheckoutContent() {
                   <span className="font-medium text-[#F2DA9A] text-right max-w-[190px]">
                     {product.billingCycle !== "none"
                       ? "언제든 다음 결제일 전 해지 가능"
-                      : "미사용 시 7일 내 전액 · 이후 남은 이용분 비례 환불"}
+                      : "7일 이내 남은 이용분 환불 · 7일 후 남은 이용분의 90% 환불"}
                   </span>
                 </div>
               </div>

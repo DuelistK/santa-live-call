@@ -566,14 +566,20 @@ async function run() {
     assert.equal(r.status, 201);
     assert.equal(r.json.availableLetters, 1);
 
-    // 10분권 환불: 남은 편지 1통과 황금 왁스실 등급이 함께 회수, 환불액은 통화 시간 기준(미사용 → 전액)
+    // 10분권 환불: 남은 편지 1통과 황금 왁스실 등급이 함께 회수.
+    // 환불액은 통화 시간과 편지 중 더 많이 쓴 쪽 기준 (통화 0분, 편지 2통 중 1통 → 남은 비율 1/2 → 4,950원)
+    const preview10 = await api(`/api/payments/refund?orderId=${encodeURIComponent(order10)}`, { userId: u });
+    assert.equal(preview10.status, 200);
+    assert.equal(preview10.json.unusedRatio, 0.5);
+    assert.equal(preview10.json.lateFeeApplied, false);
+    assert.equal(preview10.json.refundAmount, 4950);
     const ref = await api("/api/payments/refund", {
       method: "POST",
       userId: u,
       body: { orderId: order10, reason: "편지 회수 테스트" },
     });
     assert.equal(ref.status, 200);
-    assert.equal(ref.json.refundAmount, 9900);
+    assert.equal(ref.json.refundAmount, 4950);
     st = await letterState();
     assert.equal(st.availableLetters, 0);
     assert.equal(st.letterThemeRank, 0);
