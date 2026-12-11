@@ -51,3 +51,8 @@ export function getBusinessInfo(): BusinessInfo {
     siteUrl: readEnv("BUSINESS_SITE_URL"),
   };
 }
+
+/** 검색엔진·공유 미리보기에 쓰는 사이트 주소 (끝의 / 제외). 환경변수가 없으면 운영 주소 */
+export function getSiteUrl(): string {
+  return (readEnv("BUSINESS_SITE_URL") || "https://santaring.app").replace(/\/+$/, "");
+}
