@@ -5,6 +5,7 @@ import { ConnectionDetailsResponse, SecretSantaNote } from "@/types/santa";
 import { attachSessionCookie, getOrCreateSessionUser } from "@/lib/auth";
 import { DatabaseError } from "@/lib/db";
 import { authorizeCallSession } from "@/lib/payments/service";
+import { guardianConsentRequiredResponse, hasGuardianConsent } from "@/lib/guardianConsent";
 
 export async function POST(req: NextRequest) {
   try {
@@ -26,6 +27,36 @@ export async function POST(req: NextRequest) {
     };
 
     const roomName = `santa-room-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+
+    const livekitUrl =
+      process.env.LIVEKIT_URL || process.env.NEXT_PUBLIC_LIVEKIT_URL || "";
+    const apiKey = process.env.LIVEKIT_API_KEY || "";
+    const apiSecret = process.env.LIVEKIT_API_SECRET || "";
+
+    const isConfigured =
+      Boolean(livekitUrl && apiKey && apiSecret) &&
+      !livekitUrl.includes("your-project") &&
+      !apiKey.startsWith("APxxxx");
+
+    // 실제 통화는 아이 정보를 외부 처리 업체로 보내므로 보호자 계정과 보호자 동의가 있어야 한다 (데모 모드는 밖으로 보내지 않음)
+    if (isConfigured) {
+      if (!user.isMember) {
+        return attachSessionCookie(
+          NextResponse.json(
+            {
+              error: "보호자 로그인 후 산타와 통화할 수 있어요.",
+              code: "LOGIN_REQUIRED_FOR_CALL",
+            },
+            { status: 402 }
+          ),
+          user
+        );
+      }
+      if (!(await hasGuardianConsent(user.id))) {
+        return attachSessionCookie(guardianConsentRequiredResponse(), user);
+      }
+    }
+
 
     // 1~4. 사용자 인증, 이용권/구독 권한, 잔여 통화 시간, 멀티 인스턴스 동시 통화 방지(PostgreSQL FOR UPDATE)
     const auth = await authorizeCallSession({
@@ -53,16 +84,6 @@ export async function POST(req: NextRequest) {
       );
       return attachSessionCookie(errRes, user);
     }
-
-    const livekitUrl =
-      process.env.LIVEKIT_URL || process.env.NEXT_PUBLIC_LIVEKIT_URL || "";
-    const apiKey = process.env.LIVEKIT_API_KEY || "";
-    const apiSecret = process.env.LIVEKIT_API_SECRET || "";
-
-    const isConfigured =
-      Boolean(livekitUrl && apiKey && apiSecret) &&
-      !livekitUrl.includes("your-project") &&
-      !apiKey.startsWith("APxxxx");
 
     const participantName = metadata.childName || "child-user";
 

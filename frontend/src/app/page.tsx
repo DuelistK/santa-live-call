@@ -1765,6 +1765,11 @@ export default function HomePage() {
               />
             </div>
 
+            {/* 수첩은 기기에만 저장된다는 안내 (외부로 보낼 때만 보호자 동의를 받음) */}
+            <p className="text-[11px] leading-relaxed text-[#C9C1B0]/80 text-center">
+              수첩 내용은 이 기기에만 저장돼요. 산타와 통화하거나 편지를 보낼 때 처음 한 번 보호자 동의를 받은 뒤 사용해요.
+            </p>
+
             {/* 시트 하단 액션 버튼 */}
             <div className="grid grid-cols-2 gap-3 pt-1">
               <button
