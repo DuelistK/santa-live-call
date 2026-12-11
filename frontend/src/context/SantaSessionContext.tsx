@@ -15,6 +15,7 @@ export interface CachedCommerceStatus {
   hasPremiumContent: boolean;
   hasPaidPass: boolean;
   availableSeconds: number;
+  availableCalls: number;
 }
 
 export const DEFAULT_SANTA_NOTE: SecretSantaNote = {
@@ -99,6 +100,7 @@ const DEFAULT_COMMERCE_STATUS: CachedCommerceStatus = {
   hasPremiumContent: false,
   hasPaidPass: false,
   availableSeconds: 0,
+  availableCalls: 0,
 };
 
 const SantaSessionContext = createContext<SantaSessionContextValue | undefined>(undefined);
@@ -119,7 +121,7 @@ export function SantaSessionProvider({ children }: { children: React.ReactNode }
       const res = await fetch("/api/commerce/me", { cache: "no-store" });
       if (!res.ok) return;
       const data = (await res.json()) as {
-        balance?: { availableSeconds?: number; hasPremiumContent?: boolean };
+        balance?: { availableSeconds?: number; availableCalls?: number; hasPremiumContent?: boolean };
         orders?: Array<{ status?: string }>;
       };
       const hasPremiumContent = Boolean(data?.balance?.hasPremiumContent);
@@ -131,6 +133,7 @@ export function SantaSessionProvider({ children }: { children: React.ReactNode }
         hasPremiumContent,
         hasPaidPass,
         availableSeconds: Number(data?.balance?.availableSeconds || 0),
+        availableCalls: Number(data?.balance?.availableCalls || 0),
       };
       setCommerceStatus(next);
       try {
@@ -179,6 +182,7 @@ export function SantaSessionProvider({ children }: { children: React.ReactNode }
             hasPremiumContent: Boolean(parsedCommerce.hasPremiumContent),
             hasPaidPass: Boolean(parsedCommerce.hasPaidPass),
             availableSeconds: Number(parsedCommerce.availableSeconds || 0),
+            availableCalls: Number(parsedCommerce.availableCalls || 0),
           });
         }
       }

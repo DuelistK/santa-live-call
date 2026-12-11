@@ -34,7 +34,6 @@ import {
 } from "lucide-react";
 import { useSantaSession } from "@/context/SantaSessionContext";
 import { SantaAvatarMode, SecretSantaNote } from "@/types/santa";
-import { UsageBalance } from "@/types/commerce";
 import {
   NorthPoleBackdrop,
   SantaSnowglobePortal,
@@ -290,6 +289,7 @@ export default function HomePage() {
     parentUnlocked,
     unlockParentGate,
     lockParentGate,
+    commerceStatus,
   } = useSantaSession();
 
   const [entryView, setEntryView] = useState<"checking" | "story" | "home">(
@@ -305,8 +305,7 @@ export default function HomePage() {
   const [showIncomingPicker, setShowIncomingPicker] = useState(false);
   const [showLabSheet, setShowLabSheet] = useState(false);
   const [daysToChristmas, setDaysToChristmas] = useState<number | null>(null);
-  const [balance, setBalance] = useState<UsageBalance | null>(null);
-  const [balanceFailed, setBalanceFailed] = useState(false);
+  const balance = commerceStatus.loaded ? commerceStatus : null;
   const [claimedAdventDays, setClaimedAdventDays] = useState<number[]>([]);
   const [selectedAdventDay, setSelectedAdventDay] = useState<number | null>(null);
   const [todayDayOfMonth, setTodayDayOfMonth] = useState<number>(8);
@@ -365,22 +364,12 @@ export default function HomePage() {
     return () => clearInterval(clockTimer);
   }, []);
 
-  // 서버 렌더와 날짜가 어긋나지 않도록 마운트 후 브라우저 시간으로 계산 + 서버 잔액 & 어드벤트 동기화
+  // 서버 렌더와 날짜가 어긋나지 않도록 마운트 후 브라우저 시간으로 계산 + 어드벤트 동기화
   useEffect(() => {
     let active = true;
     const now = new Date();
     setDaysToChristmas(getDaysUntilChristmas(now));
     setTodayDayOfMonth(now.getMonth() === 11 ? now.getDate() : -1);
-
-    setBalanceFailed(false);
-    fetch("/api/commerce/me", { cache: "no-store" })
-      .then((r) => (r.ok ? r.json() : Promise.reject(new Error("me"))))
-      .then((data) => {
-        if (active && data?.balance) setBalance(data.balance as UsageBalance);
-      })
-      .catch(() => {
-        if (active) setBalanceFailed(true);
-      });
 
     fetch(`/api/advent?childProfileId=${encodeURIComponent(activeProfileId)}`, { cache: "no-store" })
       .then((r) => (r.ok ? r.json() : null))
@@ -613,11 +602,7 @@ export default function HomePage() {
             >
               <Clock className="w-3.5 h-3.5 text-[#DFBC68] shrink-0" />
               <span className="tabular-nums font-semibold">
-                {balance
-                  ? formatBalanceTime(balance.availableSeconds)
-                  : balanceFailed
-                  ? "이용권 확인"
-                  : "불러오는 중"}
+                {balance ? formatBalanceTime(balance.availableSeconds) : "0분 0초"}
               </span>
               {balance && balance.availableCalls > 0 && (
                 <span className="text-[10px] text-[#EDD18B] pl-1 border-l border-white/15">

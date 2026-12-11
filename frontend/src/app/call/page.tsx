@@ -525,6 +525,7 @@ export default function CallPage() {
     setRecordedVideo,
     parentUnlocked,
     unlockParentGate,
+    refreshCommerceStatus,
   } = useSantaSession();
 
   const displayName =
@@ -1799,7 +1800,9 @@ export default function CallPage() {
       void sendSessionEvent(
         conversationStartedSentRef.current ? "end" : "failed",
         conversationStartedSentRef.current ? "user_or_auto_end" : "ended_before_conversation"
-      );
+      ).finally(() => {
+        void refreshCommerceStatus();
+      });
     }
 
     // 연결 완료 전(dialing) 취소한 경우에는 가짜 통화 리포트를 만들지 않고 홈으로 돌아간다
