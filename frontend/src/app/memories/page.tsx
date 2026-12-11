@@ -2,6 +2,7 @@
 // 하단 탭 4: 추억 (산타 통화 기록 · 비밀 리포트 · 하이라이트 영상 · 산타 편지 · 착한 어린이 임명장 발급)
 
 import React, { useEffect, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   Images,
@@ -14,6 +15,8 @@ import {
   Download,
   Film,
   Share2,
+  Lock,
+  Crown,
 } from "lucide-react";
 import { NorthPoleBackdrop } from "@/components/NorthPoleBackdrop";
 import { BottomTabNav } from "@/components/BottomTabNav";
@@ -39,11 +42,29 @@ export default function MemoriesPage() {
     (!recordedVideoProfileId || recordedVideoProfileId === activeProfileId);
 
   const [letters, setLetters] = useState<SantaLetterRecord[]>([]);
+  const [hasPremium, setHasPremium] = useState(false);
+  const [premiumLoaded, setPremiumLoaded] = useState(false);
   const [certBusy, setCertBusy] = useState(false);
   const [certPreviewUrl, setCertPreviewUrl] = useState<string | null>(null);
 
   const childName =
     note.childName && note.childName !== "우리 아이" ? note.childName : "우리 아이";
+
+  useEffect(() => {
+    let active = true;
+    fetch("/api/commerce/me", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (active && data?.balance?.hasPremiumContent) setHasPremium(true);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setPremiumLoaded(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -67,6 +88,7 @@ export default function MemoriesPage() {
   );
 
   const handleGenerateCertificate = async () => {
+    if (!hasPremium || certBusy) return;
     setCertBusy(true);
     try {
       const latest = callHistory[callHistory.length - 1];
@@ -133,34 +155,78 @@ export default function MemoriesPage() {
           </div>
         </section>
 
-        {/* 착한 어린이 공식 임명장 발급 */}
+        {/* 착한 어린이 공식 임명장 발급 (10분·30분 이용권 프리미엄 특전) */}
         <section className="rounded-[20px] bg-gradient-to-r from-[#182644] to-[#121C30] border border-[#DFBC68]/35 p-4 space-y-3">
-          <div className="flex items-start justify-between gap-3">
+          <div className="flex items-start justify-between gap-2">
             <div className="space-y-1">
-              <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#EDD18B]">
-                <Award className="w-4 h-4 text-[#DFBC68]" />
-                <span>북극 공식 착한 어린이 임명장</span>
-              </span>
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#EDD18B]">
+                  <Award className="w-4 h-4 text-[#DFBC68]" />
+                  <span>북극 공식 착한 어린이 임명장</span>
+                </span>
+                <span className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full bg-[#DFBC68]/18 border border-[#DFBC68]/45 text-[9px] font-bold text-[#EDD18B]">
+                  <Crown className="w-2.5 h-2.5" />
+                  <span>10분·30분 특전</span>
+                </span>
+              </div>
               <p className="text-xs text-[#C9C1B0] leading-relaxed">
                 {childName}의 칭찬과 약속이 담긴 고해상도 크리스마스 증서 이미지를 저장할 수 있어요.
               </p>
             </div>
           </div>
-          <button
-            type="button"
-            disabled={certBusy}
-            onClick={handleGenerateCertificate}
-            className="w-full h-10 rounded-full bg-[#DFBC68] hover:bg-[#e8ca7e] text-[#0E1628] text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer"
-          >
-            <Download className="w-3.5 h-3.5" />
-            <span>{certBusy ? "임명장 만드는 중..." : "착한 어린이 임명장 저장하기"}</span>
-          </button>
-          {certPreviewUrl && (
-            <img
-              src={certPreviewUrl}
-              alt="착한 어린이 임명장 미리보기"
-              className="w-40 mx-auto rounded-xl border border-[#DFBC68]/40 shadow-lg"
-            />
+
+          {!premiumLoaded ? (
+            <div className="h-10 rounded-full bg-white/[0.06] animate-pulse" />
+          ) : hasPremium ? (
+            <>
+              <button
+                type="button"
+                disabled={certBusy}
+                onClick={handleGenerateCertificate}
+                className="w-full h-10 rounded-full bg-[#DFBC68] hover:bg-[#e8ca7e] text-[#0E1628] text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer disabled:opacity-50"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>{certBusy ? "임명장 만드는 중..." : "착한 어린이 임명장 저장하기"}</span>
+              </button>
+              {certPreviewUrl && (
+                <img
+                  src={certPreviewUrl}
+                  alt="착한 어린이 임명장 미리보기"
+                  className="w-40 mx-auto rounded-xl border border-[#DFBC68]/40 shadow-lg"
+                />
+              )}
+            </>
+          ) : (
+            <div className="space-y-3">
+              {/* 잠금 미리보기 티저 카드 */}
+              <div className="relative rounded-2xl overflow-hidden border border-[#DFBC68]/30 bg-gradient-to-b from-[#FAF3DF] to-[#EFE0B9] px-4 py-4 text-center">
+                <div className="blur-[2.5px] opacity-80 select-none pointer-events-none space-y-1.5 text-[#3A2714]">
+                  <p className="text-[9px] tracking-[0.2em] font-bold text-[#8A611E]">
+                    NORTH POLE OFFICIAL CERTIFICATE
+                  </p>
+                  <p className="font-story text-base font-bold">착한 어린이 임명장</p>
+                  <p className="text-xs font-bold text-[#9E1B20]">{childName} 어린이</p>
+                  <p className="text-[10px] leading-relaxed opacity-80">
+                    올 한 해 착하고 씩씩하게 자란 마음을 칭찬하며 북극 공식 착한 어린이로 임명합니다.
+                  </p>
+                </div>
+                <div className="absolute inset-0 bg-[#0A1120]/55 backdrop-blur-[1px] flex flex-col items-center justify-center gap-1.5 px-3">
+                  <span className="w-8 h-8 rounded-full bg-[#DFBC68]/20 border border-[#DFBC68]/60 flex items-center justify-center">
+                    <Lock className="w-4 h-4 text-[#EDD18B]" />
+                  </span>
+                  <span className="text-[11px] font-bold text-[#F7F2E7]">
+                    10분·30분 이용권 구매 시 바로 저장할 수 있어요
+                  </span>
+                </div>
+              </div>
+              <Link
+                href="/store"
+                className="w-full h-10 rounded-full btn-velvet-crimson text-xs font-bold text-[#F7F2E7] flex items-center justify-center gap-1.5 transition"
+              >
+                <Crown className="w-3.5 h-3.5 text-[#EDD18B]" />
+                <span>10분·30분 이용권 보러 가기</span>
+              </Link>
+            </div>
           )}
         </section>
 
