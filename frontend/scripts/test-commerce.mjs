@@ -77,11 +77,11 @@ async function run() {
     assert.equal(r.status, 200);
     products = r.json.products;
     assert.ok(products.length >= 5); // 일회성 3종 + 구독 2종 (구독은 화면에서만 숨김)
-    // 005·006 출시 가격표: 5분 5,900 · 10분 9,900 · 30분 23,900원, 유효기간 90 · 90 · 180일, 3회권·15분권은 판매 중지
+    // 005·006·015 출시 가격표: 5분 5,900 · 10분 9,900 · 30분 23,900원, 유효기간 모두 90일 통일, 3회권·15분권은 판매 중지
     const lineup = {
       prod_time_5m: [5900, 300, 90],
       prod_time_10m: [9900, 600, 90],
-      prod_time_30m: [23900, 1800, 180],
+      prod_time_30m: [23900, 1800, 90],
     };
     for (const [id, [price, seconds, days]] of Object.entries(lineup)) {
       const p = products.find((x) => x.id === id);

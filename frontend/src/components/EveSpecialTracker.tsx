@@ -72,7 +72,7 @@ function buildRadio(childName: string, giftHint: string) {
     { at: DELIVERY_END + 2 * 60, text: "산타할아버지는 따뜻한 코코아를 마시며 쉬고 있어요." },
   ];
   const hint = giftHint.trim();
-  if (hint) {
+  if (hint && hint !== "크리스마스 깜짝 선물") {
     messages.push({ at: 10 * 60, text: `썰매 짐칸에 '${hint}' 선물 상자를 실었어요.` });
   }
   return messages.sort((a, b) => a.at - b.at);
@@ -94,7 +94,8 @@ export function EveSpecialTracker({
     if (pathRef.current) setPathLength(pathRef.current.getTotalLength());
   }, []);
 
-  const name = childName.trim();
+  const rawName = childName.trim();
+  const name = rawName && rawName !== "우리 아이" ? rawName : "";
   const eveStart = new Date(now.getFullYear(), 11, 24, 0, 0, 0);
   const minutes = Math.floor((now.getTime() - eveStart.getTime()) / MIN);
   const phase = minutes < DEPART ? "preparing" : minutes < DELIVERY_END ? "flying" : "delivered";

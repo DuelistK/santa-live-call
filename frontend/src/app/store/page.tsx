@@ -48,14 +48,8 @@ function formatPrice(amount: number, currency: string) {
 const LAUNCH_PROMO_LABEL = "크리스마스 출시 특가";
 /** 일회성 이용권 중 처음에 골라 두는 추천 상품 */
 const RECOMMENDED_PRODUCT_ID = "prod_time_10m";
-
-/** 분당 가격: 나누어떨어지지 않으면 반올림하고 '약'을 붙인다 */
-function formatPerMinute(p: Product) {
-  const mins = p.grantSeconds / 60;
-  if (!mins || p.grantCallCount > 0) return null;
-  const per = p.priceAmount / mins;
-  return `분당 ${Number.isInteger(per) ? "" : "약 "}${Math.round(per).toLocaleString("ko-KR")}원`;
-}
+/** 일회성 이용권 중 최대 혜택 상품 */
+const BEST_VALUE_PRODUCT_ID = "prod_time_30m";
 
 /**
  * 더 작은 이용권을 여러 장 사는 것보다 얼마나 싼지 (실제 판매가끼리 비교, 정가 할인 표시가 아님).
@@ -104,15 +98,27 @@ function StoreContent() {
   const { parentUnlocked, unlockParentGate } = useSantaSession();
 
   const initialTab = (searchParams.get("tab") as StoreTab) || "one_time";
+  const authCode = searchParams.get("code");
   const [activeTab, setActiveTab] = useState<StoreTab>(
     ["one_time", ...(SHOW_SUBSCRIPTIONS ? ["subscription"] : [])].includes(initialTab)
       ? initialTab
       : "one_time"
   );
+
+  // 이전 이메일 인증 링크가 /store?code=...로 바로 들어온 경우 /auth/confirm으로 넘겨 로그인 처리
+  useEffect(() => {
+    if (authCode) {
+      window.location.replace(
+        `/auth/confirm?next=${encodeURIComponent("/store")}&code=${encodeURIComponent(authCode)}`
+      );
+    }
+  }, [authCode]);
   const [products, setProducts] = useState<Product[]>([]);
   const [balance, setBalance] = useState<UsageBalance | null>(null);
   const [mockAllowed, setMockAllowed] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
   const [pickedOneTimeId, setPickedOneTimeId] = useState<string>(RECOMMENDED_PRODUCT_ID);
   const [showCompare, setShowCompare] = useState(false);
@@ -120,21 +126,28 @@ function StoreContent() {
   const [pendingProductId, setPendingProductId] = useState<string | null>(null);
 
   useEffect(() => {
-    Promise.all([
-      fetch("/api/commerce/products").then((r) => r.json()),
-      fetch("/api/commerce/me").then((r) => r.json()),
+    setLoadError(null);
+    Promise.allSettled([
+      fetch("/api/commerce/products", { cache: "no-store" }).then((r) =>
+        r.ok ? r.json() : Promise.reject(new Error("products"))
+      ),
+      fetch("/api/commerce/me", { cache: "no-store" }).then((r) =>
+        r.ok ? r.json() : Promise.reject(new Error("me"))
+      ),
     ])
-      .then(([prodData, meData]) => {
-        if (Array.isArray(prodData?.products)) {
-          setProducts(prodData.products);
+      .then(([prodRes, meRes]) => {
+        if (prodRes.status === "fulfilled" && Array.isArray(prodRes.value?.products)) {
+          setProducts(prodRes.value.products);
+          setMockAllowed(Boolean(prodRes.value?.mockPaymentAllowed));
+        } else {
+          setLoadError("상품 목록을 불러오지 못했어요. 잠시 후 다시 시도해 주세요.");
         }
-        setMockAllowed(Boolean(prodData?.mockPaymentAllowed));
-        if (meData?.balance) {
-          setBalance(meData.balance);
+        if (meRes.status === "fulfilled" && meRes.value?.balance) {
+          setBalance(meRes.value.balance);
         }
       })
       .finally(() => setLoading(false));
-  }, []);
+  }, [reloadKey]);
 
   const filteredProducts = products.filter((p) => {
     if (!SHOW_SUBSCRIPTIONS && p.productType === "subscription") return false;
@@ -264,12 +277,29 @@ function StoreContent() {
               />
             ))}
           </div>
+        ) : loadError ? (
+          <section className="rounded-[22px] bg-[#121C30]/95 border border-red-400/30 p-5 text-center space-y-3">
+            <p className="text-xs text-red-200">{loadError}</p>
+            <button
+              type="button"
+              onClick={() => {
+                setLoading(true);
+                setReloadKey((k) => k + 1);
+              }}
+              className="px-4 py-2 rounded-full bg-[#DFBC68] text-[#0E1628] text-xs font-bold cursor-pointer"
+            >
+              다시 불러오기
+            </button>
+          </section>
         ) : (
           <div className="space-y-3">
             {activeTab === "one_time" && filteredProducts.length > 0 && (
               <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label="일회성 이용권 선택">
                 {filteredProducts.map((p) => {
                   const picked = p.id === pickedOneTime?.id;
+                  const isRecommended = p.id === RECOMMENDED_PRODUCT_ID;
+                  const isBestValue = p.id === BEST_VALUE_PRODUCT_ID;
+                  const saving = savingsVsSmaller(p, filteredProducts);
                   return (
                     <button
                       key={p.id}
@@ -277,35 +307,54 @@ function StoreContent() {
                       role="radio"
                       aria-checked={picked}
                       onClick={() => setPickedOneTimeId(p.id)}
-                      className={`text-left rounded-2xl p-3 border transition cursor-pointer ${
+                      className={`relative flex flex-col text-left rounded-2xl p-3 border transition cursor-pointer ${
                         picked
-                          ? "bg-[#1A2640] border-[#DFBC68] shadow-[0_0_18px_rgba(223,188,104,0.18)]"
-                          : "bg-[#121C30]/95 border-[#F6E8C6]/12 hover:border-[#F6E8C6]/30"
+                          ? "bg-[#1A2640] border-[#DFBC68] shadow-[0_0_20px_rgba(223,188,104,0.22)]"
+                          : isRecommended || isBestValue
+                          ? "bg-[#141F36]/95 border-[#DFBC68]/25 hover:border-[#DFBC68]/50"
+                          : "bg-[#121C30]/80 border-[#F6E8C6]/10 hover:border-[#F6E8C6]/25"
                       }`}
                     >
-                      <p className="text-[10px] text-[#C9C1B0] truncate">{p.subtitle}</p>
-                      <p className="mt-1 text-lg font-extrabold text-[#F7F2E7]">
+                      <div className="flex items-center justify-between gap-1 min-h-[18px]">
+                        {isRecommended ? (
+                          <span className="inline-flex items-center px-1.5 py-0.5 rounded-full bg-[#DFBC68] text-[#0E1628] text-[9px] font-extrabold leading-none">
+                            인기 추천
+                          </span>
+                        ) : isBestValue ? (
+                          <span className="inline-flex items-center px-1.5 py-0.5 rounded-full bg-emerald-400/20 border border-emerald-400/45 text-emerald-200 text-[9px] font-extrabold leading-none">
+                            최대 혜택
+                          </span>
+                        ) : (
+                          <span className="text-[10px] text-[#C9C1B0]/70 truncate">{p.subtitle}</span>
+                        )}
+                      </div>
+
+                      <p className="mt-1.5 text-lg font-extrabold text-[#F7F2E7] leading-tight">
                         {Math.floor(p.grantSeconds / 60)}분
                       </p>
-                      <span className="mt-1 block w-full rounded-xl bg-[#9E1B20]/35 border border-[#DFBC68]/40 px-1 py-0.5 text-center text-[9px] leading-tight font-semibold text-[#F2DA9A] break-keep">
-                        {LAUNCH_PROMO_LABEL}
-                      </span>
-                      <p className="mt-1.5 text-sm font-extrabold text-[#EDD18B] tabular-nums">
+
+                      <p className="mt-1 text-sm font-extrabold text-[#EDD18B] tabular-nums">
                         {formatPrice(p.priceAmount, p.currency)}
                       </p>
-                      {/* 프리미엄 특전 표시 (없는 상품은 자리만 맞춤) */}
-                      <p className={`mt-0.5 text-[10px] font-semibold text-[#F2DA9A] ${p.premiumContent ? "" : "invisible"}`}>
-                        + 이브 특전
-                      </p>
-                      {/* 작은 이용권 여러 장보다 싼 금액 (없는 상품은 자리만 맞춤) */}
-                      <p className={`mt-0.5 text-[10px] font-semibold text-emerald-300 tabular-nums ${savingsVsSmaller(p, filteredProducts) ? "" : "invisible"}`}>
-                        {savingsVsSmaller(p, filteredProducts)?.short ?? "-"}
-                      </p>
-                      {formatPerMinute(p) && (
-                        <p className="mt-2 pt-2 border-t border-white/10 text-[10px] text-[#C9C1B0] tabular-nums">
-                          {formatPerMinute(p)}
-                        </p>
-                      )}
+
+                      <div className="mt-2 pt-2 border-t border-white/10 space-y-1 flex-1">
+                        {saving && (
+                          <span className="inline-block rounded-md bg-emerald-500/18 border border-emerald-400/35 px-1.5 py-0.5 text-[9.5px] font-bold text-emerald-300 tabular-nums leading-tight">
+                            {saving.short}
+                          </span>
+                        )}
+                        {p.premiumContent && (
+                          <p className="text-[10px] font-bold text-[#F2DA9A] flex items-center gap-0.5">
+                            <Crown className="w-2.5 h-2.5 text-[#DFBC68] shrink-0" />
+                            <span>이브 특전</span>
+                          </p>
+                        )}
+                        {p.grantLetterCount > 0 && (
+                          <p className={`text-[10px] ${p.letterThemeRank > 0 ? "text-[#F7F2E7]/90 font-semibold" : "text-[#C9C1B0]/65"}`}>
+                            편지 {p.grantLetterCount}통
+                          </p>
+                        )}
+                      </div>
                     </button>
                   );
                 })}
@@ -396,9 +445,11 @@ function StoreContent() {
                   ))}
                 </ul>
 
-                <p className="text-[10px] text-[#C9C1B0]/75 leading-relaxed border-t border-white/[0.06] pt-2">
-                  {product.termsSummary}
-                </p>
+                {product.billingCycle !== "none" && (
+                  <p className="text-[10px] text-[#C9C1B0]/75 leading-relaxed border-t border-white/[0.06] pt-2">
+                    {product.termsSummary}
+                  </p>
+                )}
 
                 <div className="grid grid-cols-2 gap-2 pt-0.5">
                   <button
@@ -471,6 +522,17 @@ function StoreContent() {
               {selectedProduct.description}
             </p>
 
+            {selectedProduct.features.length > 0 && (
+              <ul className="space-y-1.5 rounded-xl bg-[#0A1120]/60 border border-white/5 p-3">
+                {selectedProduct.features.map((feat) => (
+                  <li key={feat} className="flex items-start gap-1.5 text-[11px] text-[#F7F2E7]/90">
+                    <Check className="w-3.5 h-3.5 text-[#DFBC68] shrink-0 mt-0.5" />
+                    <span>{feat}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+
             <div className="rounded-xl bg-[#0A1120] border border-white/10 p-3.5 space-y-2 text-xs">
               <div className="flex justify-between">
                 <span className="text-[#C9C1B0]">결제 금액</span>
@@ -484,16 +546,14 @@ function StoreContent() {
                   {formatGrantLabel(selectedProduct)}
                 </span>
               </div>
-              <div className="flex justify-between">
-                <span className="text-[#C9C1B0]">자동 갱신 여부</span>
-                <span className="font-semibold text-[#F7F2E7]">
-                  {selectedProduct.billingCycle === "none"
-                    ? "자동 갱신 없음 (단건)"
-                    : selectedProduct.billingCycle === "yearly"
-                    ? "매년 자동 갱신"
-                    : "매월 자동 갱신"}
-                </span>
-              </div>
+              {SHOW_SUBSCRIPTIONS && selectedProduct.billingCycle !== "none" && (
+                <div className="flex justify-between">
+                  <span className="text-[#C9C1B0]">자동 갱신 여부</span>
+                  <span className="font-semibold text-[#F7F2E7]">
+                    {selectedProduct.billingCycle === "yearly" ? "매년 자동 갱신" : "매월 자동 갱신"}
+                  </span>
+                </div>
+              )}
               <div className="flex justify-between">
                 <span className="text-[#C9C1B0]">산타 편지</span>
                 <span className="font-semibold text-[#F7F2E7]">
@@ -512,10 +572,12 @@ function StoreContent() {
               </div>
             </div>
 
-            <div className="text-[11px] text-[#C9C1B0] bg-[#0A1120]/60 rounded-xl p-3 border border-white/5 leading-relaxed">
-              <strong className="text-[#EDD18B] block mb-1">해지 및 환불 조건</strong>
-              {selectedProduct.termsSummary}
-            </div>
+            {SHOW_SUBSCRIPTIONS && selectedProduct.billingCycle !== "none" && (
+              <div className="text-[11px] text-[#C9C1B0] bg-[#0A1120]/60 rounded-xl p-3 border border-white/5 leading-relaxed">
+                <strong className="text-[#EDD18B] block mb-1">해지 안내</strong>
+                {selectedProduct.termsSummary}
+              </div>
+            )}
 
             <button
               type="button"
@@ -560,79 +622,161 @@ function StoreContent() {
               <table className="w-full text-[11px] text-left border-collapse">
                 <thead>
                   <tr className="border-b border-white/10 text-[#EDD18B]">
-                    <th className="py-2 pr-2">구분</th>
-                    {compareProducts.map((p) => (
-                      <th key={p.id} className="py-2 px-2">
-                        {Math.floor(p.grantSeconds / 60)}분
-                      </th>
-                    ))}
+                    <th className="py-2 pr-2 font-semibold text-[#C9C1B0]">혜택</th>
+                    {compareProducts.map((p) => {
+                      const isRec = p.id === RECOMMENDED_PRODUCT_ID;
+                      const isBest = p.id === BEST_VALUE_PRODUCT_ID;
+                      return (
+                        <th
+                          key={p.id}
+                          className={`py-2 px-2 text-center align-bottom ${
+                            isRec || isBest ? "bg-[#DFBC68]/[0.07] rounded-t-lg" : ""
+                          }`}
+                        >
+                          {isRec && (
+                            <span className="block mx-auto mb-1 w-fit px-1.5 py-0.5 rounded-full bg-[#DFBC68] text-[#0E1628] text-[9px] font-extrabold leading-none">
+                              인기
+                            </span>
+                          )}
+                          {isBest && (
+                            <span className="block mx-auto mb-1 w-fit px-1.5 py-0.5 rounded-full bg-emerald-400/20 border border-emerald-400/45 text-emerald-200 text-[9px] font-extrabold leading-none">
+                              최대 혜택
+                            </span>
+                          )}
+                          <span className={`text-xs font-extrabold ${isRec || isBest ? "text-[#F7F2E7]" : "text-[#C9C1B0]"}`}>
+                            {Math.floor(p.grantSeconds / 60)}분
+                          </span>
+                        </th>
+                      );
+                    })}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-white/[0.06] text-[#F7F2E7]/85">
                   <tr>
-                    <td className="py-2 pr-2 text-[#C9C1B0]">가격</td>
-                    {compareProducts.map((p) => (
-                      <td key={p.id} className="py-2 px-2 tabular-nums whitespace-nowrap">{formatPrice(p.priceAmount, p.currency)}</td>
-                    ))}
+                    <td className="py-2.5 pr-2 text-[#C9C1B0]">가격</td>
+                    {compareProducts.map((p) => {
+                      const highlight = p.id === RECOMMENDED_PRODUCT_ID || p.id === BEST_VALUE_PRODUCT_ID;
+                      return (
+                        <td
+                          key={p.id}
+                          className={`py-2.5 px-2 text-center tabular-nums whitespace-nowrap ${
+                            highlight ? "bg-[#DFBC68]/[0.07] font-bold text-[#EDD18B]" : "text-[#C9C1B0]/85"
+                          }`}
+                        >
+                          {formatPrice(p.priceAmount, p.currency)}
+                        </td>
+                      );
+                    })}
                   </tr>
                   <tr>
-                    <td className="py-2 pr-2 text-[#C9C1B0]">분당 가격</td>
-                    {compareProducts.map((p) => (
-                      <td key={p.id} className="py-2 px-2 tabular-nums whitespace-nowrap">{formatPerMinute(p)?.replace("분당 ", "") ?? "-"}</td>
-                    ))}
+                    <td className="py-2.5 pr-2 text-[#C9C1B0]">절약 혜택</td>
+                    {compareProducts.map((p) => {
+                      const saving = savingsVsSmaller(p, compareProducts);
+                      const highlight = p.id === RECOMMENDED_PRODUCT_ID || p.id === BEST_VALUE_PRODUCT_ID;
+                      return (
+                        <td
+                          key={p.id}
+                          className={`py-2.5 px-2 text-center whitespace-nowrap ${
+                            highlight ? "bg-[#DFBC68]/[0.07]" : ""
+                          }`}
+                        >
+                          {saving ? (
+                            <span className="inline-block rounded-full bg-emerald-500/20 border border-emerald-400/40 px-1.5 py-0.5 text-[10px] font-bold text-emerald-300 tabular-nums">
+                              {saving.short}
+                            </span>
+                          ) : (
+                            <span className="text-[#C9C1B0]/25">-</span>
+                          )}
+                        </td>
+                      );
+                    })}
                   </tr>
                   <tr>
-                    <td className="py-2 pr-2 text-[#C9C1B0]">유효기간</td>
-                    {compareProducts.map((p) => (
-                      <td key={p.id} className="py-2 px-2">{p.validityDays ? `${p.validityDays}일` : "-"}</td>
-                    ))}
+                    <td className="py-2.5 pr-2 text-[#C9C1B0]">이브 산타 추적</td>
+                    {compareProducts.map((p) => {
+                      const highlight = p.id === RECOMMENDED_PRODUCT_ID || p.id === BEST_VALUE_PRODUCT_ID;
+                      return (
+                        <td
+                          key={p.id}
+                          className={`py-2.5 px-2 text-center ${highlight ? "bg-[#DFBC68]/[0.07]" : ""}`}
+                        >
+                          {p.premiumContent ? (
+                            <span className="inline-flex items-center justify-center gap-0.5 font-bold text-[#EDD18B]">
+                              <Check className="w-3 h-3 text-[#DFBC68]" />
+                              포함
+                            </span>
+                          ) : (
+                            <span className="text-[#C9C1B0]/25">-</span>
+                          )}
+                        </td>
+                      );
+                    })}
                   </tr>
                   <tr>
-                    <td className="py-2 pr-2 text-[#C9C1B0]">작은 이용권 대비</td>
-                    {compareProducts.map((p) => (
-                      <td key={p.id} className="py-2 px-2 text-emerald-300 whitespace-nowrap">
-                        {savingsVsSmaller(p, compareProducts)?.short ?? "-"}
-                      </td>
-                    ))}
+                    <td className="py-2.5 pr-2 text-[#C9C1B0]">산타 편지</td>
+                    {compareProducts.map((p) => {
+                      const highlight = p.id === RECOMMENDED_PRODUCT_ID || p.id === BEST_VALUE_PRODUCT_ID;
+                      return (
+                        <td
+                          key={p.id}
+                          className={`py-2.5 px-2 text-center tabular-nums ${
+                            highlight ? "bg-[#DFBC68]/[0.07] font-bold text-[#F7F2E7]" : "text-[#C9C1B0]/75"
+                          }`}
+                        >
+                          {p.grantLetterCount > 0 ? `${p.grantLetterCount}통` : <span className="text-[#C9C1B0]/25">-</span>}
+                        </td>
+                      );
+                    })}
                   </tr>
                   <tr>
-                    <td className="py-2 pr-2 text-[#C9C1B0]">산타 편지</td>
-                    {compareProducts.map((p) => (
-                      <td key={p.id} className="py-2 px-2 tabular-nums">
-                        {p.grantLetterCount > 0 ? `${p.grantLetterCount}통` : "-"}
-                      </td>
-                    ))}
+                    <td className="py-2.5 pr-2 text-[#C9C1B0]">프리미엄 편지지</td>
+                    {compareProducts.map((p) => {
+                      const highlight = p.id === RECOMMENDED_PRODUCT_ID || p.id === BEST_VALUE_PRODUCT_ID;
+                      return (
+                        <td
+                          key={p.id}
+                          className={`py-2.5 px-2 text-center ${highlight ? "bg-[#DFBC68]/[0.07]" : ""}`}
+                        >
+                          {p.letterThemeRank >= 2 ? (
+                            <span className="font-bold text-[#EDD18B]">황금·오로라</span>
+                          ) : p.letterThemeRank === 1 ? (
+                            <span className="font-semibold text-[#F2DA9A]">황금 왁스실</span>
+                          ) : (
+                            <span className="text-[#C9C1B0]/25">-</span>
+                          )}
+                        </td>
+                      );
+                    })}
                   </tr>
                   <tr>
-                    <td className="py-2 pr-2 text-[#C9C1B0]">프리미엄 편지지</td>
-                    {compareProducts.map((p) => (
-                      <td key={p.id} className={`py-2 px-2 ${p.letterThemeRank > 0 ? "text-[#EDD18B]" : ""}`}>
-                        {p.letterThemeRank >= 2 ? "황금·오로라" : p.letterThemeRank === 1 ? "황금 왁스실" : "-"}
-                      </td>
-                    ))}
-                  </tr>
-                  <tr>
-                    <td className="py-2 pr-2 text-[#C9C1B0]">이브 산타 추적</td>
-                    {compareProducts.map((p) => (
-                      <td key={p.id} className={`py-2 px-2 ${p.premiumContent ? "text-[#EDD18B]" : ""}`}>
-                        {p.premiumContent ? "포함" : "-"}
-                      </td>
-                    ))}
-                  </tr>
-                  <tr>
-                    <td className="py-2 pr-2 text-[#C9C1B0]">자동 갱신</td>
-                    {compareProducts.map((p) => (
-                      <td key={p.id} className="py-2 px-2">없음</td>
-                    ))}
-                  </tr>
-                  <tr>
-                    <td className="py-2 pr-2 text-[#C9C1B0]">연결 실패 시 차감</td>
-                    {compareProducts.map((p) => (
-                      <td key={p.id} className="py-2 px-2">없음</td>
-                    ))}
+                    <td className="py-2.5 pr-2 text-[#C9C1B0]">유효기간</td>
+                    {compareProducts.map((p) => {
+                      const highlight = p.id === RECOMMENDED_PRODUCT_ID || p.id === BEST_VALUE_PRODUCT_ID;
+                      return (
+                        <td
+                          key={p.id}
+                          className={`py-2.5 px-2 text-center tabular-nums ${
+                            highlight ? "bg-[#DFBC68]/[0.07] rounded-b-lg text-[#F7F2E7]" : "text-[#C9C1B0]/65"
+                          }`}
+                        >
+                          {p.validityDays ? `${p.validityDays}일` : "-"}
+                        </td>
+                      );
+                    })}
                   </tr>
                 </tbody>
               </table>
+            </div>
+
+            <div className="rounded-xl bg-[#0A1120]/75 border border-[#DFBC68]/20 px-3 py-2.5 space-y-1 text-[11px] text-[#F2DA9A]">
+              <p className="flex items-center gap-1.5">
+                <Check className="w-3.5 h-3.5 text-[#DFBC68] shrink-0" />
+                <span>자동 결제 없음 · 여러 번 나눠서 통화 가능</span>
+              </p>
+              <p className="flex items-center gap-1.5">
+                <Check className="w-3.5 h-3.5 text-[#DFBC68] shrink-0" />
+                <span>연결 실패나 대화 시작 전 종료 시 시간 차감 없음</span>
+              </p>
             </div>
 
             <button

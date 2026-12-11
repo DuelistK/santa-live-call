@@ -183,21 +183,30 @@ export default function AdminPage() {
   };
 
   const toggleProductActive = async (p: Product) => {
-    await fetch("/api/admin/products", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        id: p.id,
-        code: p.code,
-        name: p.name,
-        productType: p.productType,
-        priceAmount: p.priceAmount,
-        grantSeconds: p.grantSeconds,
-        isActive: !p.isActive,
-      }),
-    });
-    showToast(`${p.name} 판매 상태가 변경되었습니다.`);
-    await loadOverview(dataFilter);
+    try {
+      const res = await fetch("/api/admin/products", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: p.id,
+          code: p.code,
+          name: p.name,
+          productType: p.productType,
+          priceAmount: p.priceAmount,
+          grantSeconds: p.grantSeconds,
+          isActive: !p.isActive,
+        }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        showToast(data?.error || "판매 상태 변경에 실패했습니다.");
+        return;
+      }
+      showToast(`${p.name} 판매 상태가 변경되었습니다.`);
+      await loadOverview(dataFilter);
+    } catch {
+      showToast("네트워크 오류로 판매 상태를 변경하지 못했습니다.");
+    }
   };
 
   if (!authenticated) {

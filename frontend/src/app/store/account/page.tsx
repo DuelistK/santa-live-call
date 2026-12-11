@@ -1,7 +1,7 @@
 "use client";
 // 보유 이용권 · 구독 관리 · 구독 해지 · 구매 내역 · 환불 · 구매 복원 및 동기화 화면
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -33,6 +33,26 @@ function formatDate(iso: string | null | undefined): string {
   return iso.slice(0, 10);
 }
 
+const LEDGER_REASON_LABELS: Record<string, string> = {
+  purchase_grant: "이용권 충전",
+  subscription_grant: "구독 이용권 지급",
+  welcome_grant: "첫 로그인 체험 시간",
+  call_deduct: "영상통화 사용",
+  refund_revoke: "환불로 이용권 회수",
+  expire_revoke: "유효기간 만료",
+  admin_adjust: "이용권 조정",
+};
+
+function formatDeltaSeconds(delta: number): string {
+  const sign = delta >= 0 ? "+" : "-";
+  const abs = Math.abs(delta);
+  const m = Math.floor(abs / 60);
+  const s = abs % 60;
+  if (m > 0 && s > 0) return `${sign}${m}분 ${s}초`;
+  if (m > 0) return `${sign}${m}분`;
+  return `${sign}${s}초`;
+}
+
 export default function StoreAccountPage() {
   const router = useRouter();
   const [summary, setSummary] = useState<UserCommerceSummary | null>(null);
@@ -43,35 +63,61 @@ export default function StoreAccountPage() {
     null
   );
   const [cancelReason, setCancelReason] = useState("당분간 이용 계획이 없어서");
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [authState, setAuthState] = useState<{ isMember: boolean; email: string | null } | null>(
     null
   );
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const showToast = useCallback((msg: string) => {
+    setToast(msg);
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => setToast(null), 4500);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    };
+  }, []);
 
   const loadSummary = useCallback(async () => {
+    setLoadError(null);
     try {
-      const res = await fetch("/api/commerce/me");
+      const res = await fetch("/api/commerce/me", { cache: "no-store" });
       if (res.ok) {
         setSummary((await res.json()) as UserCommerceSummary);
+      } else {
+        setLoadError("이용권 내역을 불러오지 못했어요. 잠시 후 다시 시도해 주세요.");
       }
       // 첫 방문자의 세션 쿠키가 두 번 만들어지지 않도록 이용권 조회 뒤에 로그인 상태를 확인
-      const authRes = await fetch("/api/auth/session");
+      const authRes = await fetch("/api/auth/session", { cache: "no-store" });
       if (authRes.ok) {
         setAuthState(await authRes.json());
       }
+    } catch {
+      setLoadError("네트워크 연결을 확인한 뒤 다시 시도해 주세요.");
     } finally {
       setLoading(false);
     }
   }, []);
 
   const handleLogout = async () => {
+    if (busyMsg) return;
     setBusyMsg("로그아웃 중...");
     try {
-      await fetch("/api/auth/logout", { method: "POST" });
+      const res = await fetch("/api/auth/logout", { method: "POST" });
+      if (!res.ok) {
+        showToast("로그아웃하지 못했어요. 잠시 후 다시 시도해 주세요.");
+        return;
+      }
       setSummary(null);
       setAuthState(null);
       setLoading(true);
       await loadSummary();
       showToast("로그아웃했어요.");
+    } catch {
+      showToast("네트워크 오류로 로그아웃하지 못했어요.");
     } finally {
       setBusyMsg(null);
     }
@@ -81,18 +127,20 @@ export default function StoreAccountPage() {
     loadSummary();
   }, [loadSummary]);
 
-  const showToast = (msg: string) => {
-    setToast(msg);
-    setTimeout(() => setToast(null), 4000);
-  };
-
   const handleRestore = async () => {
+    if (busyMsg) return;
     setBusyMsg("구매 내역을 다시 불러오는 중...");
     try {
       const res = await fetch("/api/payments/restore", { method: "POST" });
-      const data = await res.json();
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        showToast(data?.error || "구매 내역을 불러오지 못했어요.");
+        return;
+      }
       showToast(data?.message || "구매 내역을 다시 불러왔어요.");
       await loadSummary();
+    } catch {
+      showToast("네트워크 오류로 구매 내역을 불러오지 못했어요.");
     } finally {
       setBusyMsg(null);
     }
@@ -103,6 +151,7 @@ export default function StoreAccountPage() {
     action: "cancel" | "renew" | "fail_renewal" | "expire",
     reason?: string
   ) => {
+    if (busyMsg) return;
     setBusyMsg("구독 상태 업데이트 중...");
     try {
       const res = await fetch(`/api/payments/subscriptions/${subId}`, {
@@ -110,22 +159,29 @@ export default function StoreAccountPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action, reason }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => null);
       if (data?.managementUrl) {
         showToast(data.message || "플랫폼 구독 관리 페이지에서 해지해 주세요.");
+      } else if (!res.ok) {
+        showToast(data?.error || "구독 상태를 변경하지 못했어요.");
       } else {
-        showToast(data?.message || data?.error || "구독 상태를 반영했습니다.");
+        showToast(data?.message || "구독 상태를 반영했습니다.");
       }
       setCancelTargetSub(null);
       await loadSummary();
+    } catch {
+      showToast("네트워크 오류로 구독 상태를 변경하지 못했어요.");
     } finally {
       setBusyMsg(null);
     }
   };
 
   const handleRefundOrder = async (orderId: string) => {
+    if (busyMsg) return;
     // 실제 환불 전에 남은 이용분 기준 예상 환불액을 보여 주고 확인을 받는다
-    const preview = await fetch(`/api/payments/refund?orderId=${encodeURIComponent(orderId)}`)
+    const preview = await fetch(`/api/payments/refund?orderId=${encodeURIComponent(orderId)}`, {
+      cache: "no-store",
+    })
       .then((r) => r.json())
       .catch(() => null);
     if (!preview || typeof preview.refundAmount !== "number") {
@@ -150,17 +206,19 @@ export default function StoreAccountPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ orderId, reason: "보호자 환불 요청" }),
       });
-      const data = await res.json();
-      if (res.ok && data.ok) {
+      const data = await res.json().catch(() => null);
+      if (res.ok && data?.ok) {
         showToast(
           data.duplicate
             ? "이미 환불이 처리된 주문입니다."
-            : `${(data.refundAmount || 0).toLocaleString("ko-KR")}원 환불 완료 · 남은 ${data.revokedSeconds || 0}초가 회수되었습니다.`
+            : `${(data.refundAmount || 0).toLocaleString("ko-KR")}원 환불 완료 · 남은 ${formatDeltaSeconds(-(data.revokedSeconds || 0)).replace(/^-/, "")}가 회수되었습니다.`
         );
       } else {
         showToast(data?.error || "환불을 처리하지 못했습니다.");
       }
       await loadSummary();
+    } catch {
+      showToast("네트워크 오류로 환불 상태를 확인하지 못했어요. 잠시 후 다시 확인해 주세요.");
     } finally {
       setBusyMsg(null);
     }
@@ -238,8 +296,24 @@ export default function StoreAccountPage() {
           </div>
         )}
 
-        {loading || !summary ? (
+        {loading ? (
           <div className="h-40 rounded-2xl bg-[#121C30]/60 animate-pulse" />
+        ) : loadError || !summary ? (
+          <section className="rounded-[22px] bg-[#121C30]/95 border border-red-400/30 p-5 text-center space-y-3">
+            <p className="text-xs text-red-200">
+              {loadError || "이용권 정보를 불러오지 못했어요."}
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                setLoading(true);
+                void loadSummary();
+              }}
+              className="px-4 py-2 rounded-full bg-[#DFBC68] text-[#0E1628] text-xs font-bold cursor-pointer"
+            >
+              다시 불러오기
+            </button>
+          </section>
         ) : (
           <>
             {/* 1. 보유 이용권 요약 + 구매 복원/동기화 */}
@@ -274,14 +348,17 @@ export default function StoreAccountPage() {
                 </p>
               )}
 
-              <button
-                type="button"
-                onClick={handleRestore}
-                className="w-full h-10 rounded-xl bg-[#0A1120] hover:bg-[#17233B] border border-[#F6E8C6]/15 text-xs font-semibold text-[#EDD18B] flex items-center justify-center gap-1.5 cursor-pointer"
-              >
-                <RefreshCw className="w-3.5 h-3.5" />
-                <span>구매 내역 다시 불러오기</span>
-              </button>
+              {authState?.isMember && (
+                <button
+                  type="button"
+                  disabled={Boolean(busyMsg)}
+                  onClick={handleRestore}
+                  className="w-full h-10 rounded-xl bg-[#0A1120] hover:bg-[#17233B] border border-[#F6E8C6]/15 text-xs font-semibold text-[#EDD18B] flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-45"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  <span>구매 내역 다시 불러오기</span>
+                </button>
+              )}
             </section>
 
             {/* 2. 구독 관리 (SHOW_SUBSCRIPTIONS가 false면 숨김) */}
@@ -443,13 +520,14 @@ export default function StoreAccountPage() {
                       </div>
                       {ord.status === "paid" &&
                         (summary.mockPaymentAllowed || !ord.isTest) && (
-                          <div className="pt-1">
+                          <div className="pt-1 flex justify-end">
                             <button
                               type="button"
+                              disabled={Boolean(busyMsg)}
                               onClick={() => handleRefundOrder(ord.id)}
-                              className="px-2.5 py-1 rounded-lg bg-white/[0.06] hover:bg-red-500/20 border border-white/10 text-[10px] text-red-200 cursor-pointer"
+                              className="text-[10px] text-[#C9C1B0]/65 hover:text-[#F7F2E7] underline underline-offset-2 cursor-pointer disabled:opacity-40"
                             >
-                              환불 신청 (남은 이용분 기준)
+                              환불 신청
                             </button>
                           </div>
                         )}
@@ -474,7 +552,9 @@ export default function StoreAccountPage() {
                       className="flex items-center justify-between gap-2 py-2 px-3 rounded-xl bg-[#0A1120] border border-white/[0.06] text-[11px]"
                     >
                       <div className="min-w-0">
-                        <div className="text-[#F7F2E7] truncate">{row.note || row.reason}</div>
+                        <div className="text-[#F7F2E7] truncate">
+                          {row.note || LEDGER_REASON_LABELS[row.reason] || row.reason}
+                        </div>
                         <div className="text-[10px] text-[#C9C1B0]/70">
                           {formatDate(row.createdAt)} · 잔액{" "}
                           {Math.floor(row.balanceAfterSeconds / 60)}분{" "}
@@ -486,8 +566,7 @@ export default function StoreAccountPage() {
                           row.deltaSeconds >= 0 ? "text-emerald-300" : "text-rose-300"
                         }`}
                       >
-                        {row.deltaSeconds >= 0 ? "+" : ""}
-                        {row.deltaSeconds}초
+                        {formatDeltaSeconds(row.deltaSeconds)}
                       </span>
                     </div>
                   ))}

@@ -2,10 +2,26 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getExistingSessionUser } from "@/lib/auth";
 import { DatabaseError, getDb } from "@/lib/db";
+import { hasCurrentTermsAgreement, termsAgreementRequiredResponse } from "@/lib/terms";
 
 // 백엔드 산타(agent.py)의 기본 목소리와 같다
 const DEFAULT_SANTA_VOICE_ID = "2uGLkMtcMeMQGcTp1GNS";
 const VOICE_TIMEOUT_MS = 20_000;
+const VOICE_RATE_WINDOW_MS = 10 * 60_000;
+const VOICE_RATE_MAX_PER_WINDOW = 20;
+const voiceRateMap = new Map<string, number[]>();
+
+function isVoiceRateLimited(userId: string): boolean {
+  const now = Date.now();
+  const recent = (voiceRateMap.get(userId) || []).filter((ts) => now - ts < VOICE_RATE_WINDOW_MS);
+  if (recent.length >= VOICE_RATE_MAX_PER_WINDOW) {
+    voiceRateMap.set(userId, recent);
+    return true;
+  }
+  recent.push(now);
+  voiceRateMap.set(userId, recent);
+  return false;
+}
 
 function readEnv(...names: string[]): string {
   for (const name of names) {
@@ -21,8 +37,17 @@ export async function GET(
 ) {
   try {
     const user = await getExistingSessionUser(req);
-    if (!user) {
+    if (!user?.isMember) {
       return NextResponse.json({ error: "로그인이 필요해요", code: "LOGIN_REQUIRED" }, { status: 401 });
+    }
+    if (!(await hasCurrentTermsAgreement(user.id))) {
+      return termsAgreementRequiredResponse();
+    }
+    if (isVoiceRateLimited(user.id)) {
+      return NextResponse.json(
+        { error: "잠시 뒤 다시 들어 주세요.", code: "RATE_LIMITED" },
+        { status: 429 }
+      );
     }
     const { id } = await context.params;
     const db = await getDb();

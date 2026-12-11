@@ -42,12 +42,24 @@ export class PGPaymentProvider implements PaymentProvider {
   readonly id = "pg" as const;
 
   get label(): string {
-    return this.isTestOnly ? "토스페이먼츠 (테스트 키 · 실제 과금 없음)" : "토스페이먼츠";
+    return this.isTestOnly
+      ? "신용·체크카드 · 간편결제 (테스트 키 · 실제 과금 없음)"
+      : "신용·체크카드 · 간편결제";
   }
 
   /** 테스트 키로 받은 결제는 실제 돈이 오가지 않으므로 테스트 주문으로 기록 */
   get isTestOnly(): boolean {
     return readEnv("PG_SECRET_KEY").startsWith("test_");
+  }
+
+  /** 주문서형 결제위젯 초기화용 공개 클라이언트 키 (미설정이면 null) */
+  getClientKey(): string | null {
+    return this.isConfigured() ? readEnv("PG_CLIENT_KEY") : null;
+  }
+
+  /** 토스 규칙(22자 이상, 추측하기 어려운 값)에 맞춘 회원 식별값 */
+  buildCustomerKey(userId: string): string {
+    return crypto.createHash("sha256").update(`toss-customer:${userId}`).digest("hex");
   }
 
   isConfigured(): boolean {
@@ -135,8 +147,7 @@ export class PGPaymentProvider implements PaymentProvider {
       checkoutAction: "client_sdk",
       sdkPayload: {
         clientKey: readEnv("PG_CLIENT_KEY"),
-        // 토스 규칙: 22자 이상, 추측하기 어려운 값
-        customerKey: crypto.createHash("sha256").update(`toss-customer:${order.userId}`).digest("hex"),
+        customerKey: this.buildCustomerKey(order.userId),
         orderId: order.id,
         orderName: product.name.slice(0, 100),
         amount: order.amount,

@@ -306,6 +306,7 @@ export default function HomePage() {
   const [showLabSheet, setShowLabSheet] = useState(false);
   const [daysToChristmas, setDaysToChristmas] = useState<number | null>(null);
   const [balance, setBalance] = useState<UsageBalance | null>(null);
+  const [balanceFailed, setBalanceFailed] = useState(false);
   const [claimedAdventDays, setClaimedAdventDays] = useState<number[]>([]);
   const [selectedAdventDay, setSelectedAdventDay] = useState<number | null>(null);
   const [todayDayOfMonth, setTodayDayOfMonth] = useState<number>(8);
@@ -366,25 +367,33 @@ export default function HomePage() {
 
   // 서버 렌더와 날짜가 어긋나지 않도록 마운트 후 브라우저 시간으로 계산 + 서버 잔액 & 어드벤트 동기화
   useEffect(() => {
+    let active = true;
     const now = new Date();
     setDaysToChristmas(getDaysUntilChristmas(now));
-    setTodayDayOfMonth(now.getDate());
+    setTodayDayOfMonth(now.getMonth() === 11 ? now.getDate() : -1);
 
-    fetch("/api/commerce/me")
-      .then((r) => (r.ok ? r.json() : null))
+    setBalanceFailed(false);
+    fetch("/api/commerce/me", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error("me"))))
       .then((data) => {
-        if (data?.balance) setBalance(data.balance as UsageBalance);
+        if (active && data?.balance) setBalance(data.balance as UsageBalance);
       })
-      .catch(() => {});
+      .catch(() => {
+        if (active) setBalanceFailed(true);
+      });
 
-    fetch(`/api/advent?childProfileId=${encodeURIComponent(activeProfileId)}`)
+    fetch(`/api/advent?childProfileId=${encodeURIComponent(activeProfileId)}`, { cache: "no-store" })
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
-        if (Array.isArray(data?.claimedDays)) {
+        if (active && Array.isArray(data?.claimedDays)) {
           setClaimedAdventDays(data.claimedDays);
         }
       })
       .catch(() => {});
+
+    return () => {
+      active = false;
+    };
   }, [activeProfileId]);
 
   const handleOpenAdventDay = async (day: number) => {
@@ -480,7 +489,8 @@ export default function HomePage() {
   };
 
   const executeParentAction = (
-    target: "sheet" | "incoming" | "eve_incoming" | "guardian_menu" | "store" | "subscription" | "account"
+    target: "sheet" | "incoming" | "eve_incoming" | "guardian_menu" | "store" | "subscription" | "account",
+    eveAtOverrideMs?: number
   ) => {
     if (target === "sheet") {
       setDraft(note);
@@ -488,8 +498,9 @@ export default function HomePage() {
     } else if (target === "incoming") {
       setShowIncomingPicker(true);
     } else if (target === "eve_incoming") {
-      if (pendingEveAtMs !== null) {
-        router.push(`/call?incomingAt=${pendingEveAtMs}`);
+      const targetAtMs = eveAtOverrideMs ?? pendingEveAtMs;
+      if (targetAtMs !== null) {
+        router.push(`/call?incomingAt=${targetAtMs}`);
         setPendingEveAtMs(null);
       }
     } else if (target === "guardian_menu") {
@@ -504,11 +515,15 @@ export default function HomePage() {
   };
 
   const requestOpenParentFeature = (
-    target: "sheet" | "incoming" | "eve_incoming" | "guardian_menu" | "store" | "subscription" | "account"
+    target: "sheet" | "incoming" | "eve_incoming" | "guardian_menu" | "store" | "subscription" | "account",
+    eveAtOverrideMs?: number
   ) => {
     if (parentUnlocked) {
-      executeParentAction(target);
+      executeParentAction(target, eveAtOverrideMs);
       return;
+    }
+    if (eveAtOverrideMs !== undefined) {
+      setPendingEveAtMs(eveAtOverrideMs);
     }
     setPendingParentAction(target);
     setShowParentGate(true);
@@ -545,8 +560,7 @@ export default function HomePage() {
   };
 
   const handleReserveEveCall = (atMs: number) => {
-    setPendingEveAtMs(atMs);
-    requestOpenParentFeature("eve_incoming");
+    requestOpenParentFeature("eve_incoming", atMs);
   };
 
   const handleStartIncomingCall = (delaySec: number) => {
@@ -599,7 +613,11 @@ export default function HomePage() {
             >
               <Clock className="w-3.5 h-3.5 text-[#DFBC68] shrink-0" />
               <span className="tabular-nums font-semibold">
-                {balance ? formatBalanceTime(balance.availableSeconds) : "불러오는 중"}
+                {balance
+                  ? formatBalanceTime(balance.availableSeconds)
+                  : balanceFailed
+                  ? "이용권 확인"
+                  : "불러오는 중"}
               </span>
               {balance && balance.availableCalls > 0 && (
                 <span className="text-[10px] text-[#EDD18B] pl-1 border-l border-white/15">
@@ -912,7 +930,7 @@ export default function HomePage() {
           <div className="grid grid-cols-5 gap-1.5">
             {Array.from({ length: 25 }, (_, i) => i + 1).map((day) => {
               const opened = claimedAdventDays.includes(day);
-              const isToday = day === Math.min(25, todayDayOfMonth);
+              const isToday = todayDayOfMonth > 0 && day === Math.min(25, todayDayOfMonth);
               return (
                 <button
                   key={day}
@@ -1049,20 +1067,22 @@ export default function HomePage() {
                 <ChevronRight className="w-4 h-4 text-[#C9C1B0]" />
               </button>
 
-              <button
-                type="button"
-                onClick={() => {
-                  setShowGuardianMenu(false);
-                  setShowLabSheet(true);
-                }}
-                className="w-full p-3 rounded-xl bg-[#0A1120] hover:bg-[#17233B] border border-[#F6E8C6]/10 flex items-center justify-between text-left transition cursor-pointer"
-              >
-                <span className="flex items-center gap-2.5 text-xs font-semibold text-[#F7F2E7]">
-                  <SlidersHorizontal className="w-4 h-4 text-[#DFBC68]" />
-                  <span>영상 모드 · 산타 목소리 설정</span>
-                </span>
-                <ChevronRight className="w-4 h-4 text-[#C9C1B0]" />
-              </button>
+              {process.env.NODE_ENV !== "production" && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowGuardianMenu(false);
+                    setShowLabSheet(true);
+                  }}
+                  className="w-full p-3 rounded-xl bg-[#0A1120] hover:bg-[#17233B] border border-[#F6E8C6]/10 flex items-center justify-between text-left transition cursor-pointer"
+                >
+                  <span className="flex items-center gap-2.5 text-xs font-semibold text-[#F7F2E7]">
+                    <SlidersHorizontal className="w-4 h-4 text-[#DFBC68]" />
+                    <span>[개발] 영상 모드 · 산타 목소리 실험실</span>
+                  </span>
+                  <ChevronRight className="w-4 h-4 text-[#C9C1B0]" />
+                </button>
+              )}
 
               <button
                 type="button"
@@ -1088,29 +1108,31 @@ export default function HomePage() {
                 <ChevronRight className="w-4 h-4 text-[#C9C1B0]" />
               </button>
 
-              <div className="grid grid-cols-2 gap-2 pt-1">
+              <div className={process.env.NODE_ENV !== "production" ? "grid grid-cols-2 gap-2 pt-1" : "pt-1"}>
                 <button
                   type="button"
                   onClick={() => {
                     setShowGuardianMenu(false);
                     router.push("/legal");
                   }}
-                  className="p-2.5 rounded-xl bg-[#0A1120] hover:bg-[#17233B] border border-white/10 text-[11px] font-medium text-[#C9C1B0] flex items-center justify-center gap-1.5 cursor-pointer"
+                  className="w-full p-2.5 rounded-xl bg-[#0A1120] hover:bg-[#17233B] border border-white/10 text-[11px] font-medium text-[#C9C1B0] flex items-center justify-center gap-1.5 cursor-pointer"
                 >
                   <FileText className="w-3.5 h-3.5 text-[#DFBC68]" />
                   <span>약관·개인정보·환불</span>
                 </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowGuardianMenu(false);
-                    router.push("/admin");
-                  }}
-                  className="p-2.5 rounded-xl bg-[#0A1120] hover:bg-[#17233B] border border-white/10 text-[11px] font-medium text-[#C9C1B0] flex items-center justify-center gap-1.5 cursor-pointer"
-                >
-                  <ShieldCheck className="w-3.5 h-3.5 text-[#DFBC68]" />
-                  <span>관리자 콘솔</span>
-                </button>
+                {process.env.NODE_ENV !== "production" && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowGuardianMenu(false);
+                      router.push("/admin");
+                    }}
+                    className="p-2.5 rounded-xl bg-[#0A1120] hover:bg-[#17233B] border border-white/10 text-[11px] font-medium text-[#C9C1B0] flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <ShieldCheck className="w-3.5 h-3.5 text-[#DFBC68]" />
+                    <span>관리자 콘솔</span>
+                  </button>
+                )}
               </div>
             </div>
 
@@ -1428,11 +1450,8 @@ export default function HomePage() {
                     <button
                       type="button"
                       onClick={() => {
-                        handleSaveAndClose(false);
-                        setTimeout(() => {
-                          switchProfile(prof.id);
-                          setIsSheetOpen(true);
-                        }, 0);
+                        setNote(draft);
+                        switchProfile(prof.id);
                       }}
                       className={`h-8 px-3 rounded-full text-xs font-bold transition ${
                         isSelected
@@ -1445,7 +1464,15 @@ export default function HomePage() {
                     {isSelected && profiles.length > 1 && (
                       <button
                         type="button"
-                        onClick={() => removeChildProfile(prof.id)}
+                        onClick={() => {
+                          if (
+                            window.confirm(
+                              `'${tabName}' 프로필과 저장된 통화 기록·도장을 삭제할까요?`
+                            )
+                          ) {
+                            removeChildProfile(prof.id);
+                          }
+                        }}
                         aria-label="프로필 삭제"
                         className="ml-1 w-7 h-7 rounded-full bg-white/[0.06] hover:bg-red-500/25 text-[#FAF7F2]/60 hover:text-red-300 flex items-center justify-center transition"
                       >

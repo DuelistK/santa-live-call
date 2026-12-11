@@ -5,8 +5,10 @@ import { DatabaseError } from "@/lib/db";
 import { listProducts } from "@/lib/payments/service";
 import {
   getAvailableProvidersForClient,
+  getPaymentProvider,
   isMockPaymentAllowed,
 } from "@/lib/payments/policy";
+import type { PGPaymentProvider } from "@/lib/payments/providers/pgProvider";
 
 export async function GET(req: NextRequest) {
   try {
@@ -17,10 +19,12 @@ export async function GET(req: NextRequest) {
       user.platform,
       user.country
     );
+    const pgProvider = getPaymentProvider("pg") as PGPaymentProvider;
 
     const res = NextResponse.json({
       products,
       availableProviders,
+      pgWidgetClientKey: pgProvider.getClientKey(),
       mockPaymentAllowed: isMockPaymentAllowed(),
       platform: user.platform,
       country: user.country,

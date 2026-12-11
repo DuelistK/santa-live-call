@@ -1,6 +1,6 @@
 // 구독 해지 및 (개발/테스트 전용) 갱신·실패·만료 시뮬레이션 API (PostgreSQL 비동기)
 import { NextRequest, NextResponse } from "next/server";
-import { attachSessionCookie, getOrCreateSessionUser, requireMember } from "@/lib/auth";
+import { attachSessionCookie, getExistingSessionUser, requireMember } from "@/lib/auth";
 import { DatabaseError } from "@/lib/db";
 import {
   cancelUserSubscription,
@@ -12,9 +12,9 @@ export async function POST(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
-    const user = await getOrCreateSessionUser(req);
+    const user = await getExistingSessionUser(req);
     const loginRequired = requireMember(user);
-    if (loginRequired) return loginRequired;
+    if (loginRequired || !user) return loginRequired!;
     const { id } = await context.params;
     const body = (await req.json()) as {
       action?: "cancel" | "renew" | "fail_renewal" | "expire";

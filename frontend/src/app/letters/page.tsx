@@ -83,6 +83,8 @@ export default function LettersPage() {
   const [letterThemeRank, setLetterThemeRank] = useState(0);
   const [isMember, setIsMember] = useState(false);
   const [loaded, setLoaded] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
   const [theme, setTheme] = useState<string>("classic");
   const [message, setMessage] = useState("");
   const [sending, setSending] = useState(false);
@@ -92,17 +94,28 @@ export default function LettersPage() {
     note.childName && note.childName !== "우리 아이" ? note.childName : "우리 아이";
 
   useEffect(() => {
-    fetch(`/api/letters?childProfileId=${encodeURIComponent(activeProfileId)}`)
-      .then((r) => (r.ok ? r.json() : null))
+    let active = true;
+    setLoaded(false);
+    setLoadError(null);
+    fetch(`/api/letters?childProfileId=${encodeURIComponent(activeProfileId)}`, { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error("load"))))
       .then((data) => {
+        if (!active) return;
         if (Array.isArray(data?.letters)) setLetters(data.letters);
         setAvailableLetters(Number(data?.availableLetters || 0));
         setLetterThemeRank(Number(data?.letterThemeRank || 0));
         setIsMember(Boolean(data?.isMember));
       })
-      .catch(() => {})
-      .finally(() => setLoaded(true));
-  }, [activeProfileId]);
+      .catch(() => {
+        if (active) setLoadError("편지함을 불러오지 못했어요. 잠시 후 다시 시도해 주세요.");
+      })
+      .finally(() => {
+        if (active) setLoaded(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, [activeProfileId, reloadKey]);
 
   const handleSendLetter = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -121,7 +134,7 @@ export default function LettersPage() {
           theme,
         }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => null);
       if (data?.code === "TERMS_AGREEMENT_REQUIRED") {
         router.push(`/login/terms?next=${encodeURIComponent("/letters")}`);
         return;
@@ -137,6 +150,8 @@ export default function LettersPage() {
         setMessage("");
         setFeedback("북극 우체통으로 편지가 도착해 산타할아버지가 답장을 보냈어요!");
       }
+    } catch {
+      setFeedback("네트워크 연결이 불안정해 편지를 보내지 못했어요. 잠시 후 다시 시도해 주세요.");
     } finally {
       setSending(false);
     }
@@ -160,8 +175,31 @@ export default function LettersPage() {
           </p>
         </header>
 
-        {/* 남은 편지가 없으면 잠금 안내, 있으면 작성 폼 */}
-        {loaded && availableLetters <= 0 ? (
+        {/* 마지막 편지를 보낸 직후에도 답장 도착 안내가 사라지지 않도록 작성 폼 바깥에 표시 */}
+        {feedback && (
+          <div
+            role="status"
+            className="rounded-2xl bg-[#DFBC68]/15 border border-[#DFBC68]/40 px-4 py-3 text-xs text-[#F7F2E7] leading-relaxed"
+          >
+            {feedback}
+          </div>
+        )}
+
+        {/* 로딩 중 스켈레톤 / 오류 재시도 / 남은 편지 잠금 / 작성 폼 */}
+        {!loaded ? (
+          <div className="h-44 rounded-[22px] bg-[#121C30]/60 border border-white/5 animate-pulse" />
+        ) : loadError ? (
+          <section className="rounded-[22px] bg-[#121C30]/95 border border-red-400/30 p-5 space-y-3 text-center">
+            <p className="text-xs text-red-200">{loadError}</p>
+            <button
+              type="button"
+              onClick={() => setReloadKey((k) => k + 1)}
+              className="px-4 py-2 rounded-full bg-[#DFBC68] text-[#0E1628] text-xs font-bold cursor-pointer"
+            >
+              다시 불러오기
+            </button>
+          </section>
+        ) : availableLetters <= 0 ? (
           <section className="rounded-[22px] bg-[#121C30]/95 border border-[#DFBC68]/25 p-5 space-y-3 text-center shadow-lg">
             <Lock className="w-6 h-6 text-[#DFBC68] mx-auto" />
             <p className="text-sm font-bold text-[#F7F2E7]">
@@ -171,7 +209,7 @@ export default function LettersPage() {
               5분권 1통 · 10분권 2통 · 30분권 3통
             </p>
             <Link
-              href={isMember ? "/store" : "/login?next=%2Fstore"}
+              href={isMember ? "/store" : "/login?next=%2Fletters"}
               className="inline-flex items-center justify-center w-full h-11 rounded-full btn-velvet-crimson text-xs font-bold text-[#F7F2E7]"
             >
               {isMember ? "이용권 보러 가기" : "보호자 로그인하기"}
@@ -182,9 +220,10 @@ export default function LettersPage() {
           onSubmit={handleSendLetter}
           className="rounded-[22px] bg-[#121C30]/95 border border-[#DFBC68]/25 p-4 space-y-3 shadow-lg"
         >
-          <p className="text-[11px] font-semibold text-[#EDD18B]">
-            남은 편지 {availableLetters}통
-          </p>
+          <div className="flex items-center justify-between text-[11px]">
+            <p className="font-semibold text-[#EDD18B]">남은 편지 {availableLetters}통</p>
+            <span className="text-[#C9C1B0] tabular-nums">{message.length}/500</span>
+          </div>
 
           {/* 편지지 테마 */}
           <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
@@ -223,13 +262,15 @@ export default function LettersPage() {
             })}
           </div>
 
-          {/* 어린 아이용 빠른 문장 칩 */}
+          {/* 어린 아이용 빠른 문장 칩 (500자 제한 유지) */}
           <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
             {QUICK_PROMPTS.map((q) => (
               <button
                 key={q}
                 type="button"
-                onClick={() => setMessage((prev) => (prev ? `${prev} ${q}` : q))}
+                onClick={() =>
+                  setMessage((prev) => (prev ? `${prev} ${q}` : q).slice(0, 500))
+                }
                 className="px-2.5 py-1 rounded-full bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-[11px] text-[#F2DA9A] shrink-0 cursor-pointer"
               >
                 + {q.slice(0, 18)}...
@@ -241,19 +282,15 @@ export default function LettersPage() {
             rows={4}
             maxLength={500}
             value={message}
-            onChange={(e) => setMessage(e.target.value)}
+            onChange={(e) => setMessage(e.target.value.slice(0, 500))}
             placeholder="산타할아버지께 보내고 싶은 이야기를 적어보세요..."
-            className="w-full rounded-xl bg-[#0A1120] border border-white/15 p-3 text-xs text-[#F7F2E7] placeholder-[#C9C1B0]/45 focus:outline-none focus:border-[#DFBC68] resize-none leading-relaxed"
+            className="w-full rounded-xl bg-[#0A1120] border border-white/15 p-3 text-xs text-[#F7F2E7] placeholder-[#C9C1B0]/45 focus:outline-none focus:border-[#DFBC68] resize-none leading-relaxed select-text"
           />
-
-          {feedback && (
-            <p className="text-[11px] text-[#EDD18B] leading-relaxed">{feedback}</p>
-          )}
 
           <button
             type="submit"
             disabled={!message.trim() || sending}
-            className="w-full h-11 rounded-full btn-velvet-crimson disabled:opacity-45 text-xs font-bold text-[#F7F2E7] flex items-center justify-center gap-1.5 transition cursor-pointer"
+            className="w-full h-11 rounded-full btn-velvet-crimson disabled:opacity-45 disabled:cursor-not-allowed text-xs font-bold text-[#F7F2E7] flex items-center justify-center gap-1.5 transition cursor-pointer"
           >
             <Send className="w-3.5 h-3.5" />
             <span>{sending ? "북극 우체통으로 보내는 중..." : "산타에게 편지 보내기"}</span>

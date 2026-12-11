@@ -6,31 +6,48 @@ import { ClientPlatform } from "@/types/commerce";
 
 const USER_COOKIE_NAME = "santa_uid_session";
 const ADMIN_COOKIE_NAME = "santa_admin_session";
+const ADMIN_SESSION_TTL_SEC = 60 * 60 * 8;
 
-function getSigningSecret(): string {
-  const envSecret =
-    process.env.SANTA_SESSION_SECRET ||
-    process.env.LIVEKIT_API_SECRET ||
-    "santa-local-dev-session-secret-change-in-prod";
-  return envSecret;
+function getBaseSigningSecret(): string {
+  const configured = process.env.SANTA_SESSION_SECRET?.trim();
+  if (configured && configured.length >= 16) {
+    return configured;
+  }
+  if (process.env.NODE_ENV === "production") {
+    throw new Error("SANTA_SESSION_SECRET_REQUIRED_IN_PRODUCTION");
+  }
+  return (
+    process.env.LIVEKIT_API_SECRET?.trim() ||
+    "santa-local-dev-session-secret-change-in-prod"
+  );
 }
 
-function signToken(payload: string): string {
+/** 사용자·관리자 쿠키 서명 키를 용도별로 분리한다 */
+function deriveKey(purpose: "user" | "admin"): Buffer {
+  const base = getBaseSigningSecret();
+  if (purpose === "user") {
+    // 기존 발급된 사용자 쿠키(santa_uid_session)와 호환 유지
+    return Buffer.from(base);
+  }
+  return crypto.createHmac("sha256", base).update("santa-admin-session-v2").digest();
+}
+
+function signToken(payload: string, purpose: "user" | "admin" = "user"): string {
   const sig = crypto
-    .createHmac("sha256", getSigningSecret())
+    .createHmac("sha256", deriveKey(purpose))
     .update(payload)
     .digest("base64url");
   return `${payload}.${sig}`;
 }
 
-function verifyToken(token: string | undefined): string | null {
+function verifyToken(token: string | undefined, purpose: "user" | "admin" = "user"): string | null {
   if (!token) return null;
   const idx = token.lastIndexOf(".");
   if (idx <= 0) return null;
   const payload = token.slice(0, idx);
   const sig = token.slice(idx + 1);
   const expected = crypto
-    .createHmac("sha256", getSigningSecret())
+    .createHmac("sha256", deriveKey(purpose))
     .update(payload)
     .digest("base64url");
   const sigBuf = Buffer.from(sig);
@@ -38,6 +55,12 @@ function verifyToken(token: string | undefined): string | null {
   if (sigBuf.length !== expBuf.length) return null;
   if (!crypto.timingSafeEqual(sigBuf, expBuf)) return null;
   return payload;
+}
+
+function timingSafeStringEqual(a: string, b: string): boolean {
+  const ha = crypto.createHash("sha256").update(a).digest();
+  const hb = crypto.createHash("sha256").update(b).digest();
+  return crypto.timingSafeEqual(ha, hb);
 }
 
 export interface SessionUser {
@@ -53,9 +76,12 @@ export interface SessionUser {
 }
 
 function detectPlatform(req: NextRequest): ClientPlatform {
-  const explicit = req.headers.get("x-santa-platform")?.toLowerCase();
-  if (explicit === "ios" || explicit === "android" || explicit === "web") {
-    return explicit;
+  // 운영 환경에서는 클라이언트가 임의 헤더로 결제 플랫폼 정책을 우회하지 못하게 막는다
+  if (process.env.NODE_ENV !== "production") {
+    const explicit = req.headers.get("x-santa-platform")?.toLowerCase();
+    if (explicit === "ios" || explicit === "android" || explicit === "web") {
+      return explicit;
+    }
   }
   const ua = req.headers.get("user-agent") || "";
   if (ua.includes("SantaNativeiOS")) return "ios";
@@ -64,10 +90,9 @@ function detectPlatform(req: NextRequest): ClientPlatform {
 }
 
 function detectCountry(req: NextRequest): string {
-  const country =
-    req.headers.get("x-santa-country") ||
-    req.headers.get("x-vercel-ip-country") ||
-    "KR";
+  const devOverride =
+    process.env.NODE_ENV !== "production" ? req.headers.get("x-santa-country") : null;
+  const country = devOverride || req.headers.get("x-vercel-ip-country") || "KR";
   return country.toUpperCase().slice(0, 2);
 }
 
@@ -300,16 +325,14 @@ export function detectClientContext(req: NextRequest): { platform: ClientPlatfor
   return { platform: detectPlatform(req), country: detectCountry(req) };
 }
 
-/** 결제 관련 API에서 비회원이면 401 응답을, 회원이면 null을 돌려줍니다. */
-export function requireMember(user: SessionUser): NextResponse | null {
-  if (user.isMember) return null;
-  return attachSessionCookie(
-    NextResponse.json(
-      { error: "결제는 로그인한 보호자 회원만 할 수 있어요.", code: "LOGIN_REQUIRED" },
-      { status: 401 }
-    ),
-    user
+/** 결제 관련 API에서 비회원이면 401 응답을, 회원이면 null을 돌려줍니다. (비인증 요청에 DB 사용자를 만들지 않음) */
+export function requireMember(user: SessionUser | null): NextResponse | null {
+  if (user?.isMember) return null;
+  const res = NextResponse.json(
+    { error: "결제는 로그인한 보호자 회원만 할 수 있어요.", code: "LOGIN_REQUIRED" },
+    { status: 401 }
   );
+  return user ? attachSessionCookie(res, user) : res;
 }
 
 export function setUserSessionCookie(res: NextResponse, userId: string): NextResponse {
@@ -362,30 +385,35 @@ export function verifyAdminRequest(req: NextRequest): { ok: boolean; actorId: st
   }
 
   const headerKey = req.headers.get("x-admin-key")?.trim();
-  if (headerKey && headerKey.length === expected.length) {
-    const a = Buffer.from(headerKey);
-    const b = Buffer.from(expected);
-    if (crypto.timingSafeEqual(a, b)) {
-      return { ok: true, actorId: "admin_key_header" };
-    }
+  if (headerKey && timingSafeStringEqual(headerKey, expected)) {
+    return { ok: true, actorId: "admin_key_header" };
   }
 
   const cookieVal = req.cookies.get(ADMIN_COOKIE_NAME)?.value;
-  const verified = verifyToken(cookieVal);
+  const verified = verifyToken(cookieVal, "admin");
   if (verified && verified.startsWith("admin:")) {
-    return { ok: true, actorId: verified };
+    // 서버 측 만료 시각(exp) 검증: 유출된 쿠키가 영구 유효하지 않도록 제한
+    const expSep = verified.lastIndexOf("|exp=");
+    if (expSep > 0) {
+      const actorId = verified.slice(0, expSep);
+      const expSec = Number(verified.slice(expSep + 5));
+      if (Number.isFinite(expSec) && expSec > Math.floor(Date.now() / 1000)) {
+        return { ok: true, actorId };
+      }
+    }
   }
 
   return { ok: false, actorId: "" };
 }
 
 export function setAdminCookie(res: NextResponse, actorId = "admin:console"): NextResponse {
-  res.cookies.set(ADMIN_COOKIE_NAME, signToken(actorId), {
+  const expSec = Math.floor(Date.now() / 1000) + ADMIN_SESSION_TTL_SEC;
+  res.cookies.set(ADMIN_COOKIE_NAME, signToken(`${actorId}|exp=${expSec}`, "admin"), {
     httpOnly: true,
     sameSite: "lax",
     secure: process.env.NODE_ENV === "production",
     path: "/",
-    maxAge: 60 * 60 * 8,
+    maxAge: ADMIN_SESSION_TTL_SEC,
   });
   return res;
 }

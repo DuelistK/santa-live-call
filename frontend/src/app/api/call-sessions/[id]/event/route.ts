@@ -1,6 +1,6 @@
 // 영상통화 진행 중 PostgreSQL 서버 기준 시간 측정, 하트비트, 60/30초 안내, 연결 실패 미차감 및 종료 정산 API
 import { NextRequest, NextResponse } from "next/server";
-import { attachSessionCookie, getOrCreateSessionUser } from "@/lib/auth";
+import { attachSessionCookie, getExistingSessionUser } from "@/lib/auth";
 import { DatabaseError } from "@/lib/db";
 import { recordCallSessionEvent } from "@/lib/payments/service";
 
@@ -9,7 +9,10 @@ export async function POST(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
-    const user = await getOrCreateSessionUser(req);
+    const user = await getExistingSessionUser(req);
+    if (!user) {
+      return NextResponse.json({ error: "CALL_SESSION_NOT_FOUND" }, { status: 404 });
+    }
     const { id } = await context.params;
 
     const raw = await req.text();
