@@ -99,7 +99,7 @@ santa/
         │   │   ├── checkout/page.tsx           # 주문 생성 → 결제 승인
         │   │   └── account/page.tsx            # 잔여 시간·구매 내역·환불·구독 해지·구매 복원
         │   ├── admin/page.tsx                  # 관리자 콘솔 (상품·가격, 이용권, 결제·환불, 통화 원가, 동시 통화 수, 가입·결제 흐름, 감사 로그)
-        │   ├── legal/page.tsx                  # 이용약관·개인정보처리방침(처리위탁 DOMESTIC_PROCESSORS, 국외 이전 OVERSEAS_TRANSFERS: 개인정보를 실제로 받는 업체만)·환불 정책
+        │   ├── legal/page.tsx                  # 이용약관·개인정보처리방침(본문은 목적 중심·업체명 없음, 법정 공개 업체는 '업체 상세보기'의 DOMESTIC_PROCESSORS·OVERSEAS_TRANSFERS)·환불 정책
         │   └── api/
         │       ├── auth/{email,session,logout,test-login}/ # 이메일 로그인·가입, 로그인 상태, 로그아웃, 비운영 전용 테스트 로그인
         │       ├── connection-details/route.ts # 통화 권한 확인(authorizeCallSession) 후 LiveKit Token & 메타데이터 발급

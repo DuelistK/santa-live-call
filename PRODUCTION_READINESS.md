@@ -46,6 +46,8 @@
 | **P1** | **법무·사업자 정보 기재** | 대기 | `/legal` 페이지에 실제 상호·사업자번호·통신판매업번호·고객센터 정보 반영 |
 | **P1** | **개인정보 처리위탁·국외 이전 표에 AI 언어 모델 제공사 기재** | 완료 (2026-12-11) | `OVERSEAS_TRANSFERS`에 DeepSeek(중국) 기재. 통화 LLM을 바꾸거나 더하면(`LLM_PROVIDER`) 이 표도 함께 고침 |
 | **P1** | **운영 DB에 011 마이그레이션 적용** | 미실시 | 상점·결제 화면의 약관 요약 문구를 새 환불 정책에 맞춤 (`node --env-file=.env.local scripts/migrate-postgres.mjs`) |
+| **P0** | **AI 업체 학습·보관 설정 정리 (아동 정보)** | 미실시 | DeepSeek는 API 입력을 학습에 쓸 수 있고 끄는 방법이 공개돼 있지 않으며 중국 서버에 보관(기간 미공개). ElevenLabs는 기본적으로 학습에 쓰고 만 18세 미만 이용을 금지, Anam은 무보관(ZDR) 아니면 녹화 30일 보관·만 16세 미만 대상 아님. 학습에 쓰면 위탁이 아니라 제3자 제공으로 볼 수 있음. ElevenLabs 'Improve the models' 끄기, Anam ZDR 문의, 아이 이름 가명 처리 또는 학습하지 않는 LLM으로 교체 검토 |
+| **P1** | **LiveKit Cloud 세션 녹화 기록 확인·삭제** | 미실시 | `record=False`를 넣기 전에는 프로젝트 설정을 따랐음. 대시보드에서 저장된 통화 녹음·대화 기록이 있으면 삭제하고 프로젝트 녹화 설정도 끔 |
 | **P1** | **만 14세 미만 아동 정보 수집 시 보호자 동의 받기** | 미실시 | 방침에는 '보호자 동의를 받아 처리'라고 적었지만, 수첩·편지 입력 전에 따로 받는 동의 절차(체크박스 등)는 아직 없음 |
 | **P1** | **백엔드 LiveKit Agent 클라우드 배포 및 실통화 오디오/비디오 종단 테스트** | 대기 | 현재 로컬 실행 중인 `backend/agent.py`를 LiveKit Cloud Agents / Docker 서버에 상시 배포 후 실제 브라우저 마이크·아바타 종단 통화 검수 |
 | **P2** | **모바일 앱 출시 시 인앱결제 심사** | 대기 | iOS Apple IAP (`appleIapProvider.ts`) · Android Google Play (`googlePlayProvider.ts`) 연결 및 스토어 심사 |

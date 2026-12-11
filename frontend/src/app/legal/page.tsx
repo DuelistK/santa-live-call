@@ -15,13 +15,13 @@ type LegalTab = "terms" | "privacy" | "refund";
 const POLICY_EFFECTIVE_DATE = "2026년 12월 11일";
 
 /**
- * 개인정보를 실제로 받는 업체만 적는다 (최소 공개).
- * 아이 음성·영상·이름 등과 연결되지 않는 정보만 받는 업체(산타 음성 합성, 산타 얼굴 영상)와
- * 로그인 수단 제공자(카카오·구글)는 처리위탁·국외 이전에 해당하지 않아 적지 않는다.
- * 업체를 바꾸거나 더하면 이 목록도 함께 고친다.
+ * 법정 공개 대상 업체 (개인정보보호법 제26조 처리위탁, 제28조의8 국외 이전).
+ * 아이·보호자 정보를 실제로 받는 업체만 적는다. 산타 대사·음성에도 아이 이름과 보호자·아이가 말한 내용이
+ * 들어가므로 산타 목소리·영상 업체도 포함한다. 로그인 수단 제공자(카카오·구글)는 위탁이 아니라 적지 않는다.
+ * 본문에는 업체명·기술명을 쓰지 않고, 이 목록은 '상세보기'에만 보여 준다. 업체를 바꾸면 함께 고친다.
  */
 const DOMESTIC_PROCESSORS: { name: string; task: string }[] = [
-  { name: "Supabase, Inc. (보관 위치: 대한민국)", task: "회원·결제·편지 정보 보관, 로그인 처리" },
+  { name: "Supabase, Inc.", task: "회원·결제·편지 정보 보관, 로그인" },
   { name: "(주)토스페이먼츠", task: "결제 및 결제 취소" },
 ];
 
@@ -38,8 +38,8 @@ const OVERSEAS_TRANSFERS: {
     name: "Vercel, Inc.",
     contact: "privacy@vercel.com",
     country: "미국",
-    items: "회원·결제·편지 정보 등 서비스 이용 중 주고받는 정보",
-    purpose: "서비스 운영 서버",
+    items: "서비스 이용 중 주고받는 정보",
+    purpose: "서비스 운영",
     when: "서비스 이용 시 네트워크로 전송",
     retention: "위탁 계약 종료 시까지",
   },
@@ -47,28 +47,46 @@ const OVERSEAS_TRANSFERS: {
     name: "LiveKit Incorporated",
     contact: "privacy@livekit.io",
     country: "미국",
-    items: "통화 중 아이 음성·영상, 산타 수첩 내용",
+    items: "아이 음성·영상, 산타 수첩 내용",
     purpose: "영상통화 연결",
-    when: "통화 중 실시간 전송",
-    retention: "통화가 끝나면 보관하지 않음",
+    when: "통화 중 네트워크로 전송",
+    retention: "통화 종료 시까지",
   },
   {
     name: "Deepgram, Inc.",
     contact: "security@deepgram.com",
     country: "미국",
-    items: "통화 중 아이 음성",
-    purpose: "음성을 글자로 변환",
-    when: "통화 중 실시간 전송",
-    retention: "처리 후 업체 정책에 따라 삭제",
+    items: "아이 음성",
+    purpose: "음성 인식",
+    when: "통화 중 네트워크로 전송",
+    retention: "업체 정책에 따름",
   },
   {
     name: "Hangzhou DeepSeek Artificial Intelligence Co., Ltd.",
     contact: "privacy@deepseek.com",
     country: "중국",
-    items: "아이 이름·나이, 산타 수첩 내용, 통화 중 대화 글자, 편지 내용",
-    purpose: "산타 대답과 편지 답장 작성",
-    when: "통화 중 또는 편지를 보낼 때 전송",
-    retention: "처리 후 업체 정책에 따라 삭제",
+    items: "아이 이름·나이, 산타 수첩 내용, 대화 내용, 편지 내용",
+    purpose: "산타 대화와 편지 답장 작성",
+    when: "통화 중 또는 편지를 보낼 때 네트워크로 전송",
+    retention: "업체 정책에 따름",
+  },
+  {
+    name: "Eleven Labs Inc.",
+    contact: "dpo@elevenlabs.io",
+    country: "미국",
+    items: "산타 대사 (아이 이름과 대화 내용이 포함될 수 있음)",
+    purpose: "산타 목소리 생성",
+    when: "통화 중 또는 편지 답장을 들을 때 네트워크로 전송",
+    retention: "업체 정책에 따름",
+  },
+  {
+    name: "Anam AI Ltd",
+    contact: "support@anam.ai",
+    country: "영국 (처리 서버: 유럽·미국)",
+    items: "산타 음성 (아이 이름과 대화 내용이 포함될 수 있음)",
+    purpose: "산타 영상 생성",
+    when: "통화 중 네트워크로 전송",
+    retention: "업체 정책에 따름",
   },
 ];
 
@@ -260,38 +278,33 @@ function LegalContent() {
               <p className="text-[11px] text-[#9B9384]">시행일 {POLICY_EFFECTIVE_DATE}</p>
               <p>{company}(이하 &lsquo;회사&rsquo;)는 서비스에 꼭 필요한 개인정보만 처리합니다.</p>
 
-              <Section title="1. 회사가 보관하는 개인정보와 목적">
+              <Section title="1. 처리 목적과 항목">
                 <Bullets
                   items={[
-                    "회원: 이메일, 로그인 방식 (회원 확인, 이용권 보관)",
-                    "결제: 주문·결제·환불 기록 (결제, 환불, 법정 기록 보관)",
-                    "이용권: 통화 시간·편지 지급과 사용 기록, 통화 시각 (이용 시간 차감, 환불 계산)",
-                    "산타 편지: 아이 이름·나이, 편지 내용과 답장 (편지 보관함 제공)",
-                    "자동 생성: 로그인 기록(접속 일시, IP 주소), 로그인 유지용 쿠키 (보안, 부정 이용 방지)",
+                    "회원 관리: 이메일, 로그인 방식",
+                    "결제·환불: 주문·결제·환불 기록 (카드번호 등 결제수단 정보는 결제사가 직접 받으며 회사는 보관하지 않음)",
+                    "이용권 관리: 통화 시간·편지 지급과 사용 기록, 통화 시각",
+                    "산타 편지: 아이 이름·나이, 편지 내용과 답장",
+                    "산타 통화: 아이 음성·영상, 산타 수첩 내용(아이 이름·나이·칭찬·약속·선물 힌트), 대화 내용",
+                    "보안·부정 이용 방지: 로그인 기록(접속 일시, IP 주소), 로그인 유지용 쿠키",
                   ]}
                 />
-                <p>카드번호 등 결제수단 정보는 결제사가 직접 받으며, 회사는 받거나 보관하지 않습니다.</p>
               </Section>
 
-              <Section title="2. 이용자 기기에만 저장되는 정보">
-                <p>
-                  산타 수첩(아이 이름·나이·칭찬·약속·선물 힌트), 칭찬 도장, 통화 리포트와 대화 기록, 통화 하이라이트 영상은 이용자의 기기에만 저장되며 회사는 보관하지 않습니다.
-                </p>
+              <Section title="2. 보관하지 않는 정보">
+                <Bullets
+                  items={[
+                    "산타 통화의 음성·영상·대화 내용은 통화하는 동안에만 처리하며, 회사는 녹음·녹화하거나 보관하지 않습니다.",
+                    "산타 수첩, 칭찬 도장, 통화 리포트, 하이라이트 영상은 이용자의 기기에만 저장되며 회사는 보관하지 않습니다.",
+                  ]}
+                />
               </Section>
 
-              <Section title="3. 통화 중에만 처리하는 정보">
-                <p>
-                  통화 중 아이 음성·영상, 산타 수첩 내용, 대화 글자는 산타의 대답을 만들기 위해 통화하는 동안에만 처리하며, 회사는 녹음·녹화하거나 보관하지 않습니다. 카메라는 통화 화면에서 끌 수 있습니다.
-                </p>
+              <Section title="3. 만 14세 미만 아동">
+                <p>아이 정보는 법정대리인인 보호자가 직접 입력하며, 회사는 보호자의 동의를 받아 처리합니다.</p>
               </Section>
 
-              <Section title="4. 만 14세 미만 아동">
-                <p>
-                  아이 정보는 법정대리인인 보호자가 직접 입력하며, 회사는 보호자의 동의를 받아 처리합니다.
-                </p>
-              </Section>
-
-              <Section title="5. 보유 기간과 파기">
+              <Section title="4. 보유 기간과 파기">
                 <p>회원 탈퇴 시 지체 없이 파기합니다. 다만 법령에 따라 아래 기록은 정해진 기간 동안 보관합니다.</p>
                 <Bullets
                   items={[
@@ -302,46 +315,53 @@ function LegalContent() {
                 />
               </Section>
 
-              <Section title="6. 처리위탁">
-                <Bullets items={DOMESTIC_PROCESSORS.map((p) => `${p.name}: ${p.task}`)} />
-              </Section>
-
-              <Section title="7. 국외 이전">
+              <Section title="5. 처리위탁과 국외 이전">
                 <p>
-                  서비스 제공을 위해 아래와 같이 개인정보를 국외로 이전합니다. 통화나 편지 기능을 이용하지 않으면 해당 업체로는 이전되지 않으며, 이 경우 그 기능을 이용할 수 없습니다.
+                  회사는 서비스 운영, 결제, 영상통화, 산타 대화·목소리·영상 생성을 외부 전문 업체에 맡기며, 이 중 일부 업체는 해외에서 정보를 처리합니다. 통화나 편지 기능을 이용하지 않으면 해당 업무의 업체로는 정보가 전달되지 않으며, 이 경우 그 기능을 이용할 수 없습니다.
                 </p>
-                <div className="space-y-2">
-                  {OVERSEAS_TRANSFERS.map((p) => (
-                    <div
-                      key={p.name}
-                      className="rounded-xl bg-[#0E1628]/70 border border-[#F6E8C6]/10 p-3 space-y-0.5"
-                    >
-                      <p className="font-semibold text-[#F7F2E7]">{p.name}</p>
-                      <p>국가: {p.country} · 연락처: {p.contact}</p>
-                      <p>항목: {p.items}</p>
-                      <p>목적: {p.purpose}</p>
-                      <p>시기·방법: {p.when}</p>
-                      <p>보유: {p.retention}</p>
+                <details className="group rounded-xl bg-[#0E1628]/70 border border-[#F6E8C6]/10 p-3">
+                  <summary className="cursor-pointer font-semibold text-[#F2DA9A] list-none flex items-center justify-between">
+                    <span>업체 상세보기</span>
+                    <span className="text-[10px] text-[#9B9384] group-open:hidden">펼치기</span>
+                    <span className="text-[10px] text-[#9B9384] hidden group-open:inline">접기</span>
+                  </summary>
+                  <div className="mt-3 space-y-3">
+                    <div className="space-y-1">
+                      <p className="font-semibold text-[#F7F2E7]">처리위탁</p>
+                      <Bullets items={DOMESTIC_PROCESSORS.map((p) => `${p.name}: ${p.task}`)} />
                     </div>
-                  ))}
-                </div>
+                    <div className="space-y-2">
+                      <p className="font-semibold text-[#F7F2E7]">국외 이전</p>
+                      {OVERSEAS_TRANSFERS.map((p) => (
+                        <div key={p.name} className="rounded-lg border border-[#F6E8C6]/10 p-2.5 space-y-0.5">
+                          <p className="font-semibold text-[#F7F2E7]">{p.name}</p>
+                          <p>국가: {p.country} · 연락처: {p.contact}</p>
+                          <p>항목: {p.items}</p>
+                          <p>목적: {p.purpose}</p>
+                          <p>시기·방법: {p.when}</p>
+                          <p>보유: {p.retention}</p>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </details>
               </Section>
 
-              <Section title="8. 이용자와 보호자의 권리">
+              <Section title="6. 이용자와 보호자의 권리">
                 <p>
                   개인정보 열람·정정·삭제·처리 정지와 회원 탈퇴는 고객센터{contact ? `(${contact})` : ""}로 요청할 수 있으며, 본인 또는 법정대리인임을 확인한 뒤 처리합니다.
                 </p>
               </Section>
 
-              <Section title="9. 쿠키">
+              <Section title="7. 쿠키">
                 <p>로그인 유지에 필요한 쿠키만 쓰며, 광고·분석용 쿠키는 쓰지 않습니다.</p>
               </Section>
 
-              <Section title="10. 안전성 확보 조치">
+              <Section title="8. 안전성 확보 조치">
                 <p>전송 구간 암호화, 접근 권한 제한, 관리자 인증 등 법령이 정한 보호 조치를 합니다.</p>
               </Section>
 
-              <Section title="11. 개인정보 보호책임자">
+              <Section title="9. 개인정보 보호책임자">
                 <Bullets
                   items={[
                     `성명: ${info?.privacyOfficer || "고객센터로 문의"}`,
