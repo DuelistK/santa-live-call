@@ -117,6 +117,8 @@ function LegalContent() {
   const contact = [info?.phone && `전화 ${info.phone}`, info?.email && `이메일 ${info.email}`]
     .filter(Boolean)
     .join(" · ");
+  // 개인정보 요청과 분쟁 접수는 기록이 남는 이메일로만 받는다 (전화번호는 법정 사업자 정보로 하단에만 표시)
+  const emailContact = info?.email ? `이메일 ${info.email}` : "";
   const initial = (searchParams.get("tab") as LegalTab) || "terms";
   const [tab, setTab] = useState<LegalTab>(
     ["terms", "privacy", "refund"].includes(initial) ? initial : "terms"
@@ -259,9 +261,9 @@ function LegalContent() {
                 </p>
               </Section>
 
-              <Section title="제12조 (분쟁 해결)">
+              <Section title="제12조 (불만·분쟁 처리)">
                 <p>
-                  문의와 불만은 고객센터{contact ? `(${contact})` : ""}로 접수합니다. 분쟁은 대한민국 법을 따르며, 소송은 민사소송법에 따른 관할 법원에서 진행합니다.
+                  서비스 이용 중 불편이나 분쟁은 {emailContact || "고객센터 이메일"}로 접수해 주세요. 회사는 접수 내용을 확인하고 처리 결과를 지체 없이 알려 드립니다.
                 </p>
               </Section>
 
@@ -359,7 +361,7 @@ function LegalContent() {
 
               <Section title="6. 이용자와 보호자의 권리">
                 <p>
-                  개인정보 열람·정정·삭제·처리 정지와 회원 탈퇴는 고객센터{contact ? `(${contact})` : ""}로 요청할 수 있으며, 본인 또는 법정대리인임을 확인한 뒤 처리합니다.
+                  개인정보 열람·정정·삭제·처리 정지와 회원 탈퇴는 {emailContact || "고객센터 이메일"}로 요청할 수 있으며, 회원 계정 이메일로 보내 주시면 본인 또는 법정대리인임을 확인한 뒤 처리합니다.
                 </p>
               </Section>
 
@@ -375,12 +377,9 @@ function LegalContent() {
                 <Bullets
                   items={[
                     `성명: ${info?.privacyOfficer || "고객센터로 문의"}`,
-                    `연락처: ${info?.privacyOfficerEmail || contact || "고객센터로 문의"}`,
+                    `연락처: ${info?.privacyOfficerEmail || info?.email || "고객센터 이메일로 문의"}`,
                   ]}
                 />
-                <p>
-                  개인정보 침해 신고·상담: 개인정보침해신고센터(국번 없이 118), 개인정보분쟁조정위원회(1833-6972)
-                </p>
               </Section>
             </>
           )}
