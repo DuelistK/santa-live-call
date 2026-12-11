@@ -110,11 +110,14 @@ export async function POST(req: NextRequest) {
 
   try {
     if (mode === "signup") {
+      const confirmUrl = new URL("/auth/confirm", origin);
+      confirmUrl.searchParams.set("next", next);
       const { data, error } = await supabase.client.auth.signUp({
         email,
         password,
         options: {
-          emailRedirectTo: `${origin}${next}`,
+          // 기본 메일 템플릿({{ .ConfirmationURL }})과 커스텀 token_hash 템플릿 모두 /auth/confirm으로 모이게 한다
+          emailRedirectTo: confirmUrl.toString(),
           // 가입 인증을 마친 뒤 앱 사용자와 연결할 때 이 동의를 기록한다 (lib/terms.ts)
           data: {
             terms_version: TERMS_VERSION,

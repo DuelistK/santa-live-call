@@ -27,6 +27,7 @@ export async function GET(req: NextRequest) {
       return NextResponse.redirect(loginUrl);
     }
     const res = NextResponse.redirect(new URL(next, origin));
+    res.headers.set("Cache-Control", "no-store");
     const login = await completeAppLogin(req, res, data.user);
     // 처음 가입했거나 동의 기록이 없는 회원은 약관 확인 화면을 한 번 거친다
     if (!login.termsAgreed) res.headers.set("Location", new URL(termsPagePath(next), origin).toString());

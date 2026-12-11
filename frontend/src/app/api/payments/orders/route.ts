@@ -1,6 +1,6 @@
 // 주문 생성 API (상품 가격·혜택은 클라이언트 입력을 무시하고 PostgreSQL 서버 DB에서만 검증·계산)
 import { NextRequest, NextResponse } from "next/server";
-import { attachSessionCookie, getOrCreateSessionUser, requireMember } from "@/lib/auth";
+import { attachSessionCookie, getExistingSessionUser, requireMember } from "@/lib/auth";
 import { DatabaseError } from "@/lib/db";
 import { createOrder } from "@/lib/payments/service";
 import { hasCurrentTermsAgreement, termsAgreementRequiredResponse } from "@/lib/terms";
@@ -8,9 +8,9 @@ import { PaymentProviderId } from "@/types/commerce";
 
 export async function POST(req: NextRequest) {
   try {
-    const user = await getOrCreateSessionUser(req);
+    const user = await getExistingSessionUser(req);
     const loginRequired = requireMember(user);
-    if (loginRequired) return loginRequired;
+    if (loginRequired || !user) return loginRequired!;
     // 약관 동의 기록이 없는 회원(기존 회원 포함)은 결제 전에 한 번 동의한다
     if (!(await hasCurrentTermsAgreement(user.id))) {
       return attachSessionCookie(termsAgreementRequiredResponse(), user);

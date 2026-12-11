@@ -516,8 +516,16 @@ const BUSY_RETRY_SEC = 20;
 
 export default function CallPage() {
   const router = useRouter();
-  const { note, activeProfileId, setReport, appendReportToHistory, setRecordedVideo } =
-    useSantaSession();
+  const {
+    isHydrated,
+    note,
+    activeProfileId,
+    setReport,
+    appendReportToHistory,
+    setRecordedVideo,
+    parentUnlocked,
+    unlockParentGate,
+  } = useSantaSession();
 
   const displayName =
     note.childName && note.childName !== "우리 아이" ? note.childName : "";
@@ -794,6 +802,15 @@ export default function CallPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ...note, childProfileId: activeProfileId }),
       });
+      // 약관 확인을 건너뛴 회원은 약관 화면을 한 번 거친 뒤 통화 화면으로 돌아온다
+      if (res.status === 403) {
+        const blocked = (await res.json().catch(() => ({}))) as { code?: string };
+        if (blocked.code === "TERMS_AGREEMENT_REQUIRED") {
+          const here = `${window.location.pathname}${window.location.search}`;
+          router.replace(`/login/terms?next=${encodeURIComponent(here)}`);
+          return;
+        }
+      }
       const errData =
         res.status === 402 || res.status === 409 || res.status === 503
           ? ((await res.json().catch(() => ({}))) as {
@@ -829,15 +846,10 @@ export default function CallPage() {
     } finally {
       tokenFetchInFlightRef.current = false;
     }
-  }, [note]);
+  }, [activeProfileId, note, router]);
 
   useEffect(() => {
     setRecordedVideo(null);
-    if (!initialTokenFetchedRef.current) {
-      initialTokenFetchedRef.current = true;
-      fetchConnectionToken();
-    }
-
     // 녹화 캔버스에서 첫 프레임부터 실사 산타가 그려지도록 배경 이미지를 사전 로드
     if (typeof window !== "undefined") {
       const preloadImg = new window.Image();
@@ -846,6 +858,16 @@ export default function CallPage() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // 예약 대기(waiting)·벨 울림(ringing) 중에는 토큰을 미리 발급하지 않아 15분 TTL 만료와 동시통화 슬롯 점유를 막고,
+  // localStorage 프로필 하이드레이션 후 실제 통화 연결(dialing) 시점에만 토큰을 발급한다
+  useEffect(() => {
+    if (!isHydrated || callPhase !== "dialing") return;
+    if (!initialTokenFetchedRef.current) {
+      initialTokenFetchedRef.current = true;
+      void fetchConnectionToken();
+    }
+  }, [isHydrated, callPhase, fetchConnectionToken]);
 
   // 통화 연결 시 4종 멀티 모션 루프 비디오(Listening / Nodding / Talking / Laughing) 자동 재생 보장
   useEffect(() => {
@@ -1768,6 +1790,8 @@ export default function CallPage() {
   // 통화 종료 -> 서버 사용량 정산 + 녹화 영상 Blob 생성 및 리포트 저장 후 /report 화면으로 이동
   const handleEndCall = () => {
     if (callPhase === "ending") return;
+    const endedBeforeConnect =
+      callPhase !== "connected" || (!conversationStartedSentRef.current && elapsedSec < 3);
     setCallPhase("ending");
 
     if (callSessionIdRef.current && !sessionSettledRef.current) {
@@ -1778,6 +1802,12 @@ export default function CallPage() {
       );
     }
 
+    // 연결 완료 전(dialing) 취소한 경우에는 가짜 통화 리포트를 만들지 않고 홈으로 돌아간다
+    if (endedBeforeConnect) {
+      router.replace("/");
+      return;
+    }
+
     const finalChildName = displayName || "우리 아이";
     const finalGifts =
       detectedGifts.length > 0
@@ -1786,7 +1816,7 @@ export default function CallPage() {
 
     const finalReport = {
       childName: finalChildName,
-      callDurationSec: Math.max(elapsedSec, 15),
+      callDurationSec: Math.max(elapsedSec, 1),
       detectedGifts: finalGifts,
       conversationSummary: `${finalChildName}와(과) 따뜻한 인사를 나누며 '${note.praise}'에 대해 칭찬해 주었고, 크리스마스 소원(${finalGifts.join(", ")})에 대해 즐겁게 대화했습니다.`,
       missionPromise: `'${note.mission}' 약속을 산타할아버지와 손가락 걸고 지키기로 다짐했습니다.`,
@@ -1806,9 +1836,10 @@ export default function CallPage() {
         const ext = mimeType.includes("mp4") ? "mp4" : "webm";
         const blob = new Blob(recordedChunksRef.current, { type: mimeType });
         const url = URL.createObjectURL(blob);
-        setRecordedVideo(url, ext);
+        setRecordedVideo(url, ext, activeProfileId);
       }
-      router.push("/report");
+      // 리포트에서 뒤로가기 눌렀을 때 /call로 되돌아가 새 유료 통화가 자동 시작되지 않도록 replace 사용
+      router.replace("/report");
     };
 
     const recorder = mediaRecorderRef.current;
@@ -1889,7 +1920,13 @@ export default function CallPage() {
             {isBalanceShort ? (
               <button
                 type="button"
-                onClick={() => setShowStoreGate(true)}
+                onClick={() => {
+                  if (parentUnlocked) {
+                    router.push(needsLogin ? "/login?next=%2Fstore" : "/store");
+                  } else {
+                    setShowStoreGate(true);
+                  }
+                }}
                 className="w-full h-12 rounded-full bg-[#DFBC68] hover:bg-[#e8ca7e] text-[#0E1628] font-semibold text-xs flex items-center justify-center gap-1.5 transition cursor-pointer"
               >
                 <Lock className="w-3.5 h-3.5" />
@@ -1919,6 +1956,7 @@ export default function CallPage() {
           open={showStoreGate}
           onClose={() => setShowStoreGate(false)}
           onVerified={() => {
+            unlockParentGate();
             setShowStoreGate(false);
             router.push(needsLogin ? "/login?next=%2Fstore" : "/store");
           }}

@@ -2,6 +2,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getExistingSessionUser } from "@/lib/auth";
 import { DatabaseError } from "@/lib/db";
+import { getPaymentProvider } from "@/lib/payments/policy";
+import type { PGPaymentProvider } from "@/lib/payments/providers/pgProvider";
 import { isSupabaseAuthConfigured } from "@/lib/supabaseAuth";
 import { hasCurrentTermsAgreement } from "@/lib/terms";
 
@@ -9,13 +11,20 @@ export async function GET(req: NextRequest) {
   try {
     // 방문만으로 사용자가 생기지 않도록 기존 사용자만 조회 (없으면 비회원)
     const user = await getExistingSessionUser(req);
-    return NextResponse.json({
-      isMember: user?.isMember ?? false,
-      email: user?.email ?? null,
-      // 회원인데 현재 약관 버전에 동의한 기록이 없으면 false (결제 전에 약관 확인 화면으로 보냄)
-      termsAgreed: user?.isMember ? await hasCurrentTermsAgreement(user.id) : false,
-      authConfigured: isSupabaseAuthConfigured(),
-    });
+    const pgProvider = getPaymentProvider("pg") as PGPaymentProvider;
+    const pgCustomerKey =
+      user?.isMember && pgProvider.isConfigured() ? pgProvider.buildCustomerKey(user.id) : null;
+    return NextResponse.json(
+      {
+        isMember: user?.isMember ?? false,
+        email: user?.email ?? null,
+        // 회원인데 현재 약관 버전에 동의한 기록이 없으면 false (결제 전에 약관 확인 화면으로 보냄)
+        termsAgreed: user?.isMember ? await hasCurrentTermsAgreement(user.id) : false,
+        authConfigured: isSupabaseAuthConfigured(),
+        pgCustomerKey,
+      },
+      { headers: { "Cache-Control": "no-store" } }
+    );
   } catch (err) {
     if (err instanceof DatabaseError && err.isConnectionError) {
       return NextResponse.json({ error: err.message, code: err.code }, { status: 503 });

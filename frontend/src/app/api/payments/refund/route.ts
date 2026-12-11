@@ -2,7 +2,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
   attachSessionCookie,
-  getOrCreateSessionUser,
+  getExistingSessionUser,
   requireMember,
   verifyAdminRequest,
 } from "@/lib/auth";
@@ -12,9 +12,9 @@ import { previewRefund, refundOrder } from "@/lib/payments/service";
 /** 예상 환불액 조회 (보호자 확인용) */
 export async function GET(req: NextRequest) {
   try {
-    const user = await getOrCreateSessionUser(req);
+    const user = await getExistingSessionUser(req);
     const loginRequired = requireMember(user);
-    if (loginRequired) return loginRequired;
+    if (loginRequired || !user) return loginRequired!;
     const orderId = req.nextUrl.searchParams.get("orderId") || "";
     const result = await previewRefund({ orderId, userId: user.id });
     return attachSessionCookie(NextResponse.json(result), user);
@@ -29,11 +29,11 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
-    const user = await getOrCreateSessionUser(req);
+    const user = await getExistingSessionUser(req);
     const adminCheck = verifyAdminRequest(req);
     if (!adminCheck.ok) {
       const loginRequired = requireMember(user);
-      if (loginRequired) return loginRequired;
+      if (loginRequired || !user) return loginRequired!;
     }
     const body = (await req.json()) as {
       orderId?: string;
@@ -43,21 +43,20 @@ export async function POST(req: NextRequest) {
     };
 
     if (!body.orderId) {
-      return attachSessionCookie(
-        NextResponse.json({ error: "orderId가 필요합니다." }, { status: 400 }),
-        user
-      );
+      const errRes = NextResponse.json({ error: "orderId가 필요합니다." }, { status: 400 });
+      return user ? attachSessionCookie(errRes, user) : errRes;
     }
 
     const result = await refundOrder({
       orderId: body.orderId,
-      userId: user.id,
+      userId: user?.id || adminCheck.actorId,
       reason: body.reason || "보호자 환불 요청",
       isAdmin: adminCheck.ok,
       fullRefund: adminCheck.ok && body.fullRefund === true,
     });
 
-    return attachSessionCookie(NextResponse.json(result), user);
+    const okRes = NextResponse.json(result);
+    return user ? attachSessionCookie(okRes, user) : okRes;
   } catch (err) {
     if (err instanceof DatabaseError && err.isConnectionError) {
       return NextResponse.json({ error: err.message, code: err.code }, { status: 503 });

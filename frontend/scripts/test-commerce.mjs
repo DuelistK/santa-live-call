@@ -77,11 +77,11 @@ async function run() {
     assert.equal(r.status, 200);
     products = r.json.products;
     assert.ok(products.length >= 5); // 일회성 3종 + 구독 2종 (구독은 화면에서만 숨김)
-    // 005·006 출시 가격표: 5분 5,900 · 10분 9,900 · 30분 23,900원, 유효기간 90 · 90 · 180일, 3회권·15분권은 판매 중지
+    // 005·006·015 출시 가격표: 5분 5,900 · 10분 9,900 · 30분 23,900원, 유효기간 모두 90일 통일, 3회권·15분권은 판매 중지
     const lineup = {
       prod_time_5m: [5900, 300, 90],
       prod_time_10m: [9900, 600, 90],
-      prod_time_30m: [23900, 1800, 180],
+      prod_time_30m: [23900, 1800, 90],
     };
     for (const [id, [price, seconds, days]] of Object.entries(lineup)) {
       const p = products.find((x) => x.id === id);
@@ -235,7 +235,7 @@ async function run() {
   }
 
   // 2. 보호자 미확인 주문 차단
-  await check("1-c. 회원 가입 약관 동의 (이메일 가입 동의 필수 · 동의 없는 회원 결제 차단 · 버전 기록 · 중복 동의 멱등)", async () => {
+  await check("1-c. 회원 가입 약관 동의 (이메일 가입 동의 필수 · 동의 없는 회원 결제·편지·통화 차단 · 버전 기록 · 중복 동의 멱등)", async () => {
     const prod = products.find((p) => p.id === "prod_time_5m");
     // 이메일 가입은 만 19세 이상 보호자 확인과 약관 동의 없이는 Supabase로 보내지 않는다
     const signup = await api("/api/auth/email", {
@@ -269,6 +269,24 @@ async function run() {
     });
     assert.equal(blocked.status, 403);
     assert.equal(blocked.json.code, "TERMS_AGREEMENT_REQUIRED");
+    // 편지도 동의 전에는 쓰지 못한다
+    const letterBlocked = await api("/api/letters", {
+      method: "POST",
+      userId: uid,
+      body: { childProfileId: "default", childName: "서준", childAge: "6", childMessage: "안녕하세요", theme: "classic" },
+    });
+    assert.equal(letterBlocked.status, 403);
+    assert.equal(letterBlocked.json.code, "TERMS_AGREEMENT_REQUIRED");
+    // 실제 통화(LiveKit 설정 시)도 동의 전에는 발급하지 않는다 (데모 모드는 밖으로 보내지 않아 제외)
+    const callBlocked = await api("/api/connection-details", {
+      method: "POST",
+      userId: uid,
+      body: { childName: "서준", childProfileId: "default" },
+    });
+    if (callBlocked.json?.demoMode !== true) {
+      assert.equal(callBlocked.status, 403);
+      assert.equal(callBlocked.json.code, "TERMS_AGREEMENT_REQUIRED");
+    }
 
     // 나이 확인이나 약관 동의 중 하나라도 빠지면 기록하지 않는다
     const partial = await api("/api/auth/terms", { method: "POST", userId: uid, body: { agreeTerms: true } });

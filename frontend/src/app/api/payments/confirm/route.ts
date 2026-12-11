@@ -1,14 +1,14 @@
 // 서버 측 결제 검증 및 승인 API (PostgreSQL 행 잠금 + 멱등 지급)
 import { NextRequest, NextResponse } from "next/server";
-import { attachSessionCookie, getOrCreateSessionUser, requireMember } from "@/lib/auth";
+import { attachSessionCookie, getExistingSessionUser, requireMember } from "@/lib/auth";
 import { DatabaseError } from "@/lib/db";
 import { confirmOrderPayment } from "@/lib/payments/service";
 
 export async function POST(req: NextRequest) {
   try {
-    const user = await getOrCreateSessionUser(req);
+    const user = await getExistingSessionUser(req);
     const loginRequired = requireMember(user);
-    if (loginRequired) return loginRequired;
+    if (loginRequired || !user) return loginRequired!;
     const body = (await req.json()) as {
       orderId?: string;
       providerTxId?: string;
@@ -50,6 +50,18 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: err.message, code: err.code }, { status: 503 });
     }
     const msg = err instanceof Error ? err.message : "PAYMENT_CONFIRM_FAILED";
+    if (msg === "ORDER_EXPIRED") {
+      return NextResponse.json(
+        { error: "주문 유효 시간(30분)이 지났어요. 다시 주문을 진행해 주세요.", code: msg },
+        { status: 400 }
+      );
+    }
+    if (msg === "PRODUCT_DAILY_LIMIT_EXCEEDED") {
+      return NextResponse.json(
+        { error: "하루 결제 한도(5만원 미만)를 넘어 승인할 수 없어요.", code: msg },
+        { status: 400 }
+      );
+    }
     const status = msg.startsWith("MOCK_BLOCKED")
       ? 403
       : msg === "ORDER_NOT_FOUND"

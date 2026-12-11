@@ -4,5 +4,11 @@ import { checkDatabaseHealth } from "@/lib/db";
 
 export async function GET() {
   const health = await checkDatabaseHealth();
+  if (process.env.NODE_ENV === "production") {
+    return NextResponse.json(
+      { ok: health.ok, status: health.ok ? "healthy" : "unhealthy" },
+      { status: health.ok ? 200 : 503 }
+    );
+  }
   return NextResponse.json(health, { status: health.ok ? 200 : 503 });
 }

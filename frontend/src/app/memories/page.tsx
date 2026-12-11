@@ -26,12 +26,17 @@ export default function MemoriesPage() {
   const router = useRouter();
   const {
     note,
+    activeProfileId,
     callHistory,
     setReport,
     habitStamps,
     recordedVideoUrl,
     recordedVideoExt,
+    recordedVideoProfileId,
   } = useSantaSession();
+  const showRecordedVideo =
+    Boolean(recordedVideoUrl) &&
+    (!recordedVideoProfileId || recordedVideoProfileId === activeProfileId);
 
   const [letters, setLetters] = useState<SantaLetterRecord[]>([]);
   const [certBusy, setCertBusy] = useState(false);
@@ -41,13 +46,17 @@ export default function MemoriesPage() {
     note.childName && note.childName !== "우리 아이" ? note.childName : "우리 아이";
 
   useEffect(() => {
-    fetch("/api/letters")
+    let active = true;
+    fetch(`/api/letters?childProfileId=${encodeURIComponent(activeProfileId)}`, { cache: "no-store" })
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
-        if (Array.isArray(data?.letters)) setLetters(data.letters);
+        if (active && Array.isArray(data?.letters)) setLetters(data.letters);
       })
       .catch(() => {});
-  }, []);
+    return () => {
+      active = false;
+    };
+  }, [activeProfileId]);
 
   const allGifts = Array.from(
     new Set(
@@ -155,8 +164,8 @@ export default function MemoriesPage() {
           )}
         </section>
 
-        {/* 방금 녹화된 하이라이트 영상이 있는 경우 */}
-        {recordedVideoUrl && (
+        {/* 방금 녹화된 하이라이트 영상이 있는 경우 (현재 선택된 아이의 영상만 표시) */}
+        {showRecordedVideo && recordedVideoUrl && (
           <section className="rounded-[20px] bg-[#121C30]/95 border border-[#DFBC68]/30 p-4 space-y-2.5">
             <div className="flex items-center justify-between text-xs font-semibold">
               <span className="inline-flex items-center gap-1.5 text-[#EDD18B]">

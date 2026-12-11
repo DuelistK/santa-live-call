@@ -4,6 +4,7 @@ import { attachSessionCookie, getExistingSessionUser } from "@/lib/auth";
 import { DatabaseError, generateId, getDb, lockUserForUpdate, runInTransaction } from "@/lib/db";
 import { consumeLetterCreditTx, recomputeUserBalanceTx } from "@/lib/payments/service";
 import { SantaLetterRecord } from "@/types/commerce";
+import { hasCurrentTermsAgreement, termsAgreementRequiredResponse } from "@/lib/terms";
 
 /** 편지지별 필요한 등급: 0 클래식(모든 편지) · 1 황금 왁스실(10분권 이상) · 2 오로라 특급(30분권) */
 const THEME_RANK: Record<string, number> = {
@@ -45,9 +46,12 @@ async function generateAiReply(childName: string, childAge: string, message: str
   // 백엔드 산타(agent.py)와 같은 업체·모델 이름을 쓴다
   const model = process.env.DEEPSEEK_MODEL || "deepseek-flash";
   const baseUrl = (process.env.DEEPSEEK_BASE_URL || "https://api.deepseek.com").replace(/\/+$/, "");
-  const name = childName && childName !== "우리 아이" ? childName : "";
+  const cleanedName = childName.replace(/[\r\n\t\x00-\x1f\x7f]+/g, " ").trim().slice(0, 30);
+  const name = cleanedName && cleanedName !== "우리 아이" ? cleanedName : "";
+  const ageNum = parseInt(String(childAge).trim(), 10);
+  const safeAge = Number.isFinite(ageNum) && ageNum >= 0 && ageNum <= 15 ? String(ageNum) : "6";
 
-  const systemPrompt = `너는 북극 산타 마을의 산타할아버지야. ${name ? `${name}(${childAge}세)` : `${childAge}세 어린이`}가 보낸 편지에 답장을 써.
+  const systemPrompt = `너는 북극 산타 마을의 산타할아버지야. ${name ? `${name}(${safeAge}세)` : `${safeAge}세 어린이`}가 보낸 편지에 답장을 써.
 규칙:
 - 중후하고 인자한 할아버지의 다정한 반말로 쓴다 ("~단다", "~구나", "~렴").
 - 3~4문장, ${MAX_REPLY_CHARS}자 이내. 편지 내용에 나온 구체적인 이야기를 한 가지 이상 짚어서 답한다.
@@ -164,6 +168,9 @@ export async function POST(req: NextRequest) {
         { error: "보호자 로그인 후 이용권을 준비하면 산타에게 편지를 쓸 수 있어요.", code: "LOGIN_REQUIRED" },
         { status: 401 }
       );
+    }
+    if (!(await hasCurrentTermsAgreement(user.id))) {
+      return termsAgreementRequiredResponse();
     }
 
     const body = (await req.json()) as {

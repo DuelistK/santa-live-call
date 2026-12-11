@@ -28,7 +28,24 @@ export default function TrackerPage() {
   const [checkedItems, setCheckedItems] = useState<string[]>([]);
   const [hasPremium, setHasPremium] = useState(false);
   const [premiumLoaded, setPremiumLoaded] = useState(false);
-  const { note } = useSantaSession();
+  const { note, activeProfileId } = useSantaSession();
+
+  // 체크리스트를 기기에 저장해 탭을 오가도 초기화되지 않게 유지
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem(`santa_eve_checklist_${activeProfileId}`);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) {
+          setCheckedItems(parsed.filter((v): v is string => typeof v === "string"));
+          return;
+        }
+      }
+      setCheckedItems([]);
+    } catch {
+      setCheckedItems([]);
+    }
+  }, [activeProfileId]);
 
   useEffect(() => {
     // 개발 환경 전용: ?eveAt=2026-12-24T21:30 으로 이브 시각을 미리 볼 수 있다 (운영 빌드에서는 제거됨)
@@ -55,23 +72,30 @@ export default function TrackerPage() {
   // 이브 스페셜 예고는 올해 이브가 끝나기 전까지만 보인다
   const eveNotOverYet = now ? !(now.getMonth() === 11 && now.getDate() > 25) : false;
 
+  const isChristmasDay = Boolean(now && now.getMonth() === 11 && now.getDate() === 25);
   const currentYear = now ? now.getFullYear() : 2026;
   const target = new Date(currentYear, 11, 25, 0, 0, 0);
-  if (now && now > target) {
+  if (now && !isChristmasDay && now > target) {
     target.setFullYear(currentYear + 1);
   }
-  const diffMs = now ? Math.max(0, target.getTime() - now.getTime()) : 0;
+  const diffMs = now && !isChristmasDay ? Math.max(0, target.getTime() - now.getTime()) : 0;
   const days = Math.floor(diffMs / 86_400_000);
   const hours = Math.floor((diffMs % 86_400_000) / 3_600_000);
   const mins = Math.floor((diffMs % 3_600_000) / 60_000);
   const secs = Math.floor((diffMs % 60_000) / 1000);
 
-  const activeStageIndex = days <= 0 ? 3 : days <= 1 ? 2 : days <= 7 ? 1 : 0;
+  const activeStageIndex = isChristmasDay || days <= 0 ? 3 : days <= 1 ? 2 : days <= 7 ? 1 : 0;
 
   const toggleCheck = (item: string) => {
-    setCheckedItems((prev) =>
-      prev.includes(item) ? prev.filter((x) => x !== item) : [...prev, item]
-    );
+    setCheckedItems((prev) => {
+      const next = prev.includes(item) ? prev.filter((x) => x !== item) : [...prev, item];
+      try {
+        window.localStorage.setItem(`santa_eve_checklist_${activeProfileId}`, JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
   };
 
   return (

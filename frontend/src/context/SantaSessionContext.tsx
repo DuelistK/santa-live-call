@@ -60,6 +60,7 @@ const INITIAL_PROFILE: ChildProfile = {
 };
 
 interface SantaSessionContextValue {
+  isHydrated: boolean;
   note: SecretSantaNote;
   setNote: (next: SecretSantaNote) => void;
   report: SantaReportData;
@@ -79,18 +80,21 @@ interface SantaSessionContextValue {
   lockParentGate: () => void;
   recordedVideoUrl: string | null;
   recordedVideoExt: string;
-  setRecordedVideo: (url: string | null, ext?: string) => void;
+  recordedVideoProfileId: string | null;
+  setRecordedVideo: (url: string | null, ext?: string, profileId?: string) => void;
 }
 
 const SantaSessionContext = createContext<SantaSessionContextValue | undefined>(undefined);
 
 export function SantaSessionProvider({ children }: { children: React.ReactNode }) {
+  const [isHydrated, setIsHydrated] = useState(false);
   const [profiles, setProfiles] = useState<ChildProfile[]>([INITIAL_PROFILE]);
   const [activeProfileId, setActiveProfileId] = useState<string>(INITIAL_PROFILE.id);
   const [report, setReportState] = useState<SantaReportData>(DEFAULT_SANTA_REPORT);
   const [parentUnlocked, setParentUnlocked] = useState<boolean>(false);
   const [recordedVideoUrl, setRecordedVideoUrl] = useState<string | null>(null);
   const [recordedVideoExt, setRecordedVideoExt] = useState<string>("webm");
+  const [recordedVideoProfileId, setRecordedVideoProfileId] = useState<string | null>(null);
 
   useEffect(() => {
     try {
@@ -114,19 +118,27 @@ export function SantaSessionProvider({ children }: { children: React.ReactNode }
       setParentUnlocked(unlocked);
     } catch {
       // ignore storage errors
+    } finally {
+      setIsHydrated(true);
     }
   }, []);
 
-  const persistProfiles = (nextProfiles: ChildProfile[], nextActiveId?: string) => {
-    setProfiles(nextProfiles);
-    try {
-      window.localStorage.setItem(STORAGE_PROFILES_KEY, JSON.stringify(nextProfiles));
-      if (nextActiveId) {
-        window.localStorage.setItem(STORAGE_ACTIVE_PROFILE_KEY, nextActiveId);
+  const updateProfiles = (
+    updater: (prev: ChildProfile[]) => ChildProfile[],
+    nextActiveId?: string
+  ) => {
+    setProfiles((prev) => {
+      const nextProfiles = updater(prev);
+      try {
+        window.localStorage.setItem(STORAGE_PROFILES_KEY, JSON.stringify(nextProfiles));
+        if (nextActiveId) {
+          window.localStorage.setItem(STORAGE_ACTIVE_PROFILE_KEY, nextActiveId);
+        }
+      } catch {
+        // ignore
       }
-    } catch {
-      // ignore
-    }
+      return nextProfiles;
+    });
   };
 
   const activeProfile =
@@ -149,10 +161,8 @@ export function SantaSessionProvider({ children }: { children: React.ReactNode }
   };
 
   const setNote = (next: SecretSantaNote) => {
-    const updated = profiles.map((p) =>
-      p.id === activeProfile.id ? { ...p, note: next } : p
-    );
-    persistProfiles(updated);
+    const targetId = activeProfile.id;
+    updateProfiles((prev) => prev.map((p) => (p.id === targetId ? { ...p, note: next } : p)));
   };
 
   const switchProfile = (profileId: string) => {
@@ -172,36 +182,45 @@ export function SantaSessionProvider({ children }: { children: React.ReactNode }
       habitStamps: [],
       reports: [],
     };
-    const nextList = [...profiles, newProf];
     setActiveProfileId(newId);
-    persistProfiles(nextList, newId);
+    updateProfiles((prev) => [...prev, newProf], newId);
   };
 
   const removeChildProfile = (profileId: string) => {
-    if (profiles.length <= 1) return;
-    const filtered = profiles.filter((p) => p.id !== profileId);
-    const nextActive = filtered[0].id;
-    setActiveProfileId(nextActive);
-    persistProfiles(filtered, nextActive);
+    setProfiles((prev) => {
+      if (prev.length <= 1) return prev;
+      const filtered = prev.filter((p) => p.id !== profileId);
+      const nextActive = filtered[0].id;
+      setActiveProfileId(nextActive);
+      try {
+        window.localStorage.setItem(STORAGE_PROFILES_KEY, JSON.stringify(filtered));
+        window.localStorage.setItem(STORAGE_ACTIVE_PROFILE_KEY, nextActive);
+      } catch {
+        // ignore
+      }
+      return filtered;
+    });
   };
 
   const toggleHabitStamp = (slotId: string) => {
-    const updated = profiles.map((p) => {
-      if (p.id !== activeProfile.id) return p;
-      const exists = p.habitStamps.includes(slotId);
-      const nextStamps = exists
-        ? p.habitStamps.filter((id) => id !== slotId)
-        : [...p.habitStamps, slotId];
-      return { ...p, habitStamps: nextStamps };
-    });
-    persistProfiles(updated);
+    const targetId = activeProfile.id;
+    updateProfiles((prev) =>
+      prev.map((p) => {
+        if (p.id !== targetId) return p;
+        const exists = p.habitStamps.includes(slotId);
+        const nextStamps = exists
+          ? p.habitStamps.filter((id) => id !== slotId)
+          : [...p.habitStamps, slotId];
+        return { ...p, habitStamps: nextStamps };
+      })
+    );
   };
 
   const resetHabitStamps = () => {
-    const updated = profiles.map((p) =>
-      p.id === activeProfile.id ? { ...p, habitStamps: [] } : p
+    const targetId = activeProfile.id;
+    updateProfiles((prev) =>
+      prev.map((p) => (p.id === targetId ? { ...p, habitStamps: [] } : p))
     );
-    persistProfiles(updated);
   };
 
   const appendReportToHistory = (newReport: SantaReportData) => {
@@ -210,12 +229,14 @@ export function SantaSessionProvider({ children }: { children: React.ReactNode }
       id: newReport.id || `rep-${Date.now()}`,
       createdAt: newReport.createdAt || new Date().toISOString(),
     };
-    const updated = profiles.map((p) =>
-      p.id === activeProfile.id
-        ? { ...p, reports: [...p.reports.slice(-9), stampedReport] }
-        : p
+    const targetId = activeProfile.id;
+    updateProfiles((prev) =>
+      prev.map((p) =>
+        p.id === targetId
+          ? { ...p, reports: [...p.reports.slice(-9), stampedReport] }
+          : p
+      )
     );
-    persistProfiles(updated);
   };
 
   const setReport: React.Dispatch<React.SetStateAction<SantaReportData>> = (updater) => {
@@ -248,7 +269,7 @@ export function SantaSessionProvider({ children }: { children: React.ReactNode }
     }
   };
 
-  const setRecordedVideo = (url: string | null, ext = "webm") => {
+  const setRecordedVideo = (url: string | null, ext = "webm", profileId?: string) => {
     setRecordedVideoUrl((prevUrl) => {
       if (prevUrl && prevUrl !== url) {
         try {
@@ -260,11 +281,13 @@ export function SantaSessionProvider({ children }: { children: React.ReactNode }
       return url;
     });
     setRecordedVideoExt(ext);
+    setRecordedVideoProfileId(url ? profileId ?? activeProfile.id : null);
   };
 
   return (
     <SantaSessionContext.Provider
       value={{
+        isHydrated,
         note: enrichedNote,
         setNote,
         report,
@@ -284,6 +307,7 @@ export function SantaSessionProvider({ children }: { children: React.ReactNode }
         lockParentGate,
         recordedVideoUrl,
         recordedVideoExt,
+        recordedVideoProfileId,
         setRecordedVideo,
       }}
     >

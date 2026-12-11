@@ -167,10 +167,15 @@ class SecretSantaNote:
     lastPromise: str = ""
     lastGifts: str = ""
     stampsCollected: int = 0
+    maxDurationSec: int = 0
 
     @classmethod
     def from_raw(cls, raw_metadata: Optional[str], attributes: Optional[dict[str, str]] = None) -> "SecretSantaNote":
-        """Room/Participant metadata(JSON) 또는 Participant attributes에서 부모 설정값을 추출합니다."""
+        """Room/Participant metadata(JSON) 또는 Participant attributes에서 부모 설정값을 안전하게 추출합니다."""
+        def _clean(val: Any, fallback: str, max_len: int) -> str:
+            text = re.sub(r"[\r\n\t\x00-\x1f\x7f]+", " ", str(val or "")).strip()[:max_len]
+            return text or fallback
+
         data: dict[str, Any] = {}
         if raw_metadata:
             try:
@@ -183,7 +188,7 @@ class SecretSantaNote:
                         data["lastPromise"] = prev_mem.get("lastPromise", "")
                         last_gifts_list = prev_mem.get("lastGifts")
                         if isinstance(last_gifts_list, list):
-                            data["lastGifts"] = ", ".join(str(g) for g in last_gifts_list)
+                            data["lastGifts"] = ", ".join(str(g) for g in last_gifts_list[:5])
                         data["stampsCollected"] = prev_mem.get("stampsCollected", 0)
             except json.JSONDecodeError:
                 logger.warning("Failed to parse JSON metadata; falling back to attributes/defaults.")
@@ -200,31 +205,47 @@ class SecretSantaNote:
                 "lastPromise",
                 "lastGifts",
                 "stampsCollected",
+                "maxDurationSec",
             ):
                 if attributes.get(key):
                     data[key] = attributes[key]
 
         try:
-            prev_count = int(data.get("previousCallCount") or 0)
+            prev_count = max(0, min(999, int(data.get("previousCallCount") or 0)))
         except (TypeError, ValueError):
             prev_count = 0
 
         try:
-            stamps_num = int(data.get("stampsCollected") or 0)
+            stamps_num = max(0, min(99, int(data.get("stampsCollected") or 0)))
         except (TypeError, ValueError):
             stamps_num = 0
 
+        try:
+            age_num = int(str(data.get("childAge") or cls.childAge).strip())
+            safe_age = str(age_num) if 0 <= age_num <= 15 else cls.childAge
+        except (TypeError, ValueError):
+            safe_age = cls.childAge
+
+        try:
+            max_dur = max(0, min(7200, int(data.get("maxDurationSec") or 0)))
+        except (TypeError, ValueError):
+            max_dur = 0
+
+        raw_avatar = str(data.get("avatarProvider") or "").strip().lower()
+        safe_avatar = raw_avatar if raw_avatar in ("anam", "simli", "hybrid", "loop") else ""
+
         return cls(
-            childName=str(data.get("childName") or cls.childName).strip(),
-            childAge=str(data.get("childAge") or cls.childAge).strip(),
-            praise=str(data.get("praise") or cls.praise).strip(),
-            mission=str(data.get("mission") or cls.mission).strip(),
-            giftHint=str(data.get("giftHint") or cls.giftHint).strip(),
-            avatarProvider=str(data.get("avatarProvider") or "").strip(),
+            childName=_clean(data.get("childName"), cls.childName, 30),
+            childAge=safe_age,
+            praise=_clean(data.get("praise"), cls.praise, 150),
+            mission=_clean(data.get("mission"), cls.mission, 150),
+            giftHint=_clean(data.get("giftHint"), cls.giftHint, 120),
+            avatarProvider=safe_avatar,
             previousCallCount=prev_count,
-            lastPromise=str(data.get("lastPromise") or "").strip(),
-            lastGifts=str(data.get("lastGifts") or "").strip(),
+            lastPromise=_clean(data.get("lastPromise"), "", 150),
+            lastGifts=_clean(data.get("lastGifts"), "", 150),
             stampsCollected=stamps_num,
+            maxDurationSec=max_dur,
         )
 
 
@@ -695,13 +716,16 @@ async def wait_for_child_note(ctx: JobContext) -> SecretSantaNote:
     raw_metadata = participant.metadata or ctx.room.metadata
     attributes = getattr(participant, "attributes", None)
     note = SecretSantaNote.from_raw(raw_metadata=raw_metadata, attributes=attributes)
+    # 개인정보처리방침상 아동 이름·수첩 원문은 로그에 남기지 않고 길이와 운영 메타만 기록
     logger.info(
-        "Loaded SecretSantaNote for child='%s' (%s yrs), praise='%s', mission='%s', giftHint='%s'",
-        note.childName,
+        "Loaded SecretSantaNote (age=%s, avatar=%s, maxDurationSec=%d, nameLen=%d, praiseLen=%d, missionLen=%d, giftLen=%d)",
         note.childAge,
-        note.praise,
-        note.mission,
-        note.giftHint,
+        note.avatarProvider or "default",
+        note.maxDurationSec,
+        len(note.childName),
+        len(note.praise),
+        len(note.mission),
+        len(note.giftHint),
     )
     return note
 
@@ -1002,38 +1026,34 @@ async def entrypoint(ctx: JobContext) -> None:
         except Exception as exc:
             logger.debug("Could not publish live user STT packet: %s", exc)
 
-    # 프론트엔드 DataChannel 메시지('child-chat', 'parent-whisper', 'santa-vision-speak') 수신 연동
+    # 프론트엔드 DataChannel 메시지('child-chat') 수신 연동 (길이·속도 제한 적용, 미사용 특권 토픽은 차단)
+    last_chat_ts = 0.0
+
     @ctx.room.on("data_received")
     def _on_data_received(data_packet: rtc.DataPacket) -> None:
-        nonlocal last_activity_ts, child_turn_count, farewell_requested
+        nonlocal last_activity_ts, child_turn_count, farewell_requested, last_chat_ts
         try:
             topic = data_packet.topic
-            text = data_packet.data.decode("utf-8").strip()
+            if topic != "child-chat":
+                return
+            text = re.sub(r"[\r\n\t\x00-\x1f\x7f]+", " ", data_packet.data.decode("utf-8", errors="ignore")).strip()[:200]
             if not text:
                 return
-
-            if topic == "child-chat":
-                last_activity_ts = asyncio.get_event_loop().time()
-                child_turn_count += 1
-                logger.info("Received child-chat message from frontend (%d chars)", len(text))
-                if any(kw in text for kw in farewell_keywords):
-                    farewell_requested = True
-                    asyncio.create_task(_trigger_graceful_hangup(delay_sec=15.0, reason="farewell_timeout"))
-                asyncio.create_task(extract_gift_keywords_in_background(text, santa_agent))
-                session.generate_reply(
-                    user_input=text,
-                    instructions="아이가 방금 한 말에 대해 산타할아버지로서 1~2문장으로 다정하게 대답하세요.",
-                )
-            elif topic == "parent-whisper":
-                logger.info("Received secret parent-whisper cue (%d chars)", len(text))
-                session.generate_reply(
-                    instructions=f"부모님이 몰래 보낸 연출 지시입니다(아이에게는 비밀로 하세요): {text} — 산타할아버지답게 자연스럽게 1~2문장으로 말해주세요.",
-                )
-            elif topic == "santa-vision-speak":
-                logger.info("Received multimodal vision observation (%d chars)", len(text))
-                session.generate_reply(
-                    instructions=f"방금 카메라로 아이의 모습을 보았습니다. 다음 내용을 자연스러운 산타할아버지 대사(1~2문장)로 아이에게 직접 말해주세요: {text}",
-                )
+            now = asyncio.get_event_loop().time()
+            if (now - last_chat_ts) < 1.5:
+                return
+            last_chat_ts = now
+            last_activity_ts = now
+            child_turn_count += 1
+            logger.info("Received child-chat message from frontend (%d chars)", len(text))
+            if any(kw in text for kw in farewell_keywords):
+                farewell_requested = True
+                asyncio.create_task(_trigger_graceful_hangup(delay_sec=15.0, reason="farewell_timeout"))
+            asyncio.create_task(extract_gift_keywords_in_background(text, santa_agent))
+            session.generate_reply(
+                user_input=text,
+                instructions="아이가 방금 한 말에 대해 산타할아버지로서 1~2문장으로 다정하게 대답하세요.",
+            )
         except Exception as exc:
             logger.warning("Failed to handle data packet: %s", exc)
 
@@ -1147,23 +1167,56 @@ async def entrypoint(ctx: JobContext) -> None:
     await session.generate_reply(instructions=opening_instructions)
     last_activity_ts = asyncio.get_event_loop().time()
 
-    # 6. 침묵 넛지(아이가 한 번도 말을 안 한 상태에서 산타 첫인사 완료 후 18초 무응답 시 1회) & 150초 자연 마무리
+    # 6. 침묵 넛지 & 서버 측 maxDurationSec 강제 종료 가디언 (변조 클라이언트의 무제한 통화 방지)
+    async def _hard_disconnect(reason: str) -> None:
+        await santa_agent.publish_end_call(reason=reason)
+        await asyncio.sleep(1.0)
+        try:
+            await session.aclose()
+        except Exception:
+            pass
+        try:
+            await ctx.room.disconnect()
+        except Exception:
+            pass
+
     async def _call_lifecycle_guardian() -> None:
-        nonlocal nudge_sent, farewell_requested
+        nonlocal nudge_sent, farewell_requested, hangup_sent
         call_started = asyncio.get_event_loop().time()
         wrapup_sent = False
+        max_dur = note.maxDurationSec
         try:
             while ctx.room.connection_state == rtc.ConnectionState.CONN_CONNECTED:
                 await asyncio.sleep(3.0)
-                if farewell_requested or hangup_sent:
-                    break
                 now = asyncio.get_event_loop().time()
+                elapsed = now - call_started
+
+                # 토큰에 실린 잔여 통화 시간(maxDurationSec)을 백엔드에서도 강제한다
+                if max_dur > 0:
+                    if not wrapup_sent and not farewell_requested and max_dur >= 30 and elapsed >= (max_dur - 12):
+                        wrapup_sent = True
+                        farewell_requested = True
+                        session.generate_reply(
+                            instructions=(
+                                f"통화 시간이 거의 끝났습니다. "
+                                f"'우리 {note.childName}, 오늘 이야기 정말 즐거웠단다. 약속 꼭 지키고 다음에 또 만나자. 메리 크리스마스.'라고 "
+                                f"1문장으로 짧고 다정하게 작별 인사를 건네세요."
+                            )
+                        )
+                    if elapsed >= (max_dur + 5):
+                        logger.info("Enforcing maxDurationSec=%d hard disconnect (elapsed=%.1fs)", max_dur, elapsed)
+                        hangup_sent = True
+                        await _hard_disconnect(reason="balance_exhausted")
+                        break
+
+                if farewell_requested or hangup_sent:
+                    continue
 
                 if (
                     not nudge_sent
                     and child_turn_count == 0
                     and (now - last_activity_ts) >= 18.0
-                    and (now - call_started) < 65.0
+                    and elapsed < 65.0
                 ):
                     nudge_sent = True
                     session.generate_reply(
@@ -1174,12 +1227,12 @@ async def entrypoint(ctx: JobContext) -> None:
                         )
                     )
 
-                # 사용자가 대화를 계속 이어가는 동안에는 시간제한 없이 얼마든지 길게 통화할 수 있도록 보장하고,
+                # 사용자가 대화를 계속 이어가는 동안에는 잔여 시간 한도 안에서 길게 통화할 수 있도록 보장하고,
                 # 통화 2분 경과 후 45초 이상 완전 침묵(무응답)이 지속될 때만 자연스럽게 마무리 인사를 건네고 종료합니다.
                 if (
                     not wrapup_sent
                     and not farewell_requested
-                    and (now - call_started) >= 120.0
+                    and elapsed >= 120.0
                     and (now - last_activity_ts) >= 45.0
                 ):
                     wrapup_sent = True

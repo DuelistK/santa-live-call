@@ -10,6 +10,9 @@ import {
   setUserSessionCookie,
 } from "@/lib/auth";
 import { hasCurrentTermsAgreement, recordTermsAgreement, termsAgreementFromMetadata } from "@/lib/terms";
+import { safeNextPath } from "@/lib/safeNext";
+
+export { safeNextPath };
 
 export function isSupabaseAuthConfigured(): boolean {
   return getSupabaseAuthConfig() !== null;
@@ -72,18 +75,6 @@ export function createSupabaseAuthClient(req: NextRequest) {
   };
 
   return { client, applyCookies };
-}
-
-/** 로그인 후 이동할 경로를 같은 사이트 안의 경로로만 제한합니다 (오픈 리다이렉트 방지). */
-export function safeNextPath(next: string | null | undefined, origin?: string): string {
-  const fallback = "/store/account";
-  if (!next) return fallback;
-  let path = next;
-  if (origin && next.startsWith(origin)) {
-    path = next.slice(origin.length) || "/";
-  }
-  if (!path.startsWith("/") || path.startsWith("//") || path.startsWith("/\\")) return fallback;
-  return path;
 }
 
 /**

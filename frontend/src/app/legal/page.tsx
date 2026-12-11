@@ -1,7 +1,7 @@
 "use client";
 // 이용약관 · 개인정보처리방침 · 환불 및 구독 해지 정책 안내 화면
 
-import React, { Suspense, useState } from "react";
+import React, { Suspense, useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ArrowLeft, ShieldCheck } from "lucide-react";
 import { NorthPoleBackdrop } from "@/components/NorthPoleBackdrop";
@@ -116,10 +116,23 @@ function LegalContent() {
   const company = info?.name || "회사";
   // 개인정보 요청·분쟁·환불 접수는 기록이 남는 이메일로만 받는다 (전화번호는 법정 사업자 정보로 하단에만 표시)
   const emailContact = info?.email ? `이메일 ${info.email}` : "";
-  const initial = (searchParams.get("tab") as LegalTab) || "terms";
-  const [tab, setTab] = useState<LegalTab>(
-    ["terms", "privacy", "refund"].includes(initial) ? initial : "terms"
-  );
+  const queryTab = searchParams.get("tab") as LegalTab | null;
+  const resolvedTab: LegalTab =
+    queryTab && ["terms", "privacy", "refund"].includes(queryTab) ? queryTab : "terms";
+  const [tab, setTab] = useState<LegalTab>(resolvedTab);
+
+  // 하단 푸터 링크 등으로 /legal?tab=...가 바뀔 때도 탭 상태를 동기화
+  useEffect(() => {
+    setTab(resolvedTab);
+  }, [resolvedTab]);
+
+  const handleGoBack = () => {
+    if (typeof window !== "undefined" && window.history.length > 1) {
+      router.back();
+    } else {
+      router.push("/");
+    }
+  };
 
   return (
     <div className="relative flex-1 flex flex-col bg-[#0A1120] text-[#F7F2E7] overflow-hidden select-none">
@@ -129,7 +142,7 @@ function LegalContent() {
         <header className="flex items-center justify-between">
           <button
             type="button"
-            onClick={() => router.back()}
+            onClick={handleGoBack}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full glass-pill text-xs font-medium text-[#F7F2E7]/90 cursor-pointer"
           >
             <ArrowLeft className="w-3.5 h-3.5 text-[#DFBC68]" />

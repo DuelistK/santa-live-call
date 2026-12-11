@@ -23,8 +23,17 @@ import { NorthPoleBackdrop } from "@/components/NorthPoleBackdrop";
 
 export default function ReportPage() {
   const router = useRouter();
-  const { note, report, recordedVideoUrl, recordedVideoExt } =
-    useSantaSession();
+  const {
+    note,
+    report,
+    activeProfileId,
+    recordedVideoUrl,
+    recordedVideoExt,
+    recordedVideoProfileId,
+  } = useSantaSession();
+  const showRecordedVideo =
+    Boolean(recordedVideoUrl) &&
+    (!recordedVideoProfileId || recordedVideoProfileId === activeProfileId);
   const [showTranscript, setShowTranscript] = useState(false);
   const [shareToast, setShareToast] = useState<string | null>(null);
 
@@ -113,15 +122,15 @@ export default function ReportPage() {
         </section>
 
         {/* 자동 녹화 하이라이트 영상 카드 */}
-        {recordedVideoUrl && (
+        {showRecordedVideo && recordedVideoUrl && (
           <section className="rounded-[20px] bg-[#121C30]/95 border border-[#DFBC68]/30 p-4 space-y-3 shadow-[0_16px_36px_-12px_rgba(0,0,0,0.6)]">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-semibold text-[#F7F2E7] flex items-center gap-1.5">
                 <Film className="w-4 h-4 text-[#DFBC68]" />
                 <span>오늘의 통화 하이라이트</span>
               </span>
-              <span className="text-[11px] font-medium text-[#DFBC68]">
-                자동 저장됨
+              <span className="text-[10px] font-medium text-[#F2DA9A]">
+                화면을 닫기 전 저장해 주세요
               </span>
             </div>
 

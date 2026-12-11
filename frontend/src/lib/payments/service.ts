@@ -889,6 +889,26 @@ export async function confirmOrderPayment(params: {
     };
   }
 
+  // 30분 넘게 결제되지 않은 오래된 주문은 하루 한도 우회 방지를 위해 승인 차단
+  const orderAgeMs = Date.now() - Date.parse(initialOrder.createdAt);
+  if (Number.isFinite(orderAgeMs) && orderAgeMs > 30 * 60_000) {
+    throw new Error("ORDER_EXPIRED");
+  }
+
+  // 승인 직전 하루 결제 한도(5만원 미만) 재검증 (대기 주문 만료 후 재시도로 한도를 넘는 우회 차단)
+  const kstNow = new Date(Date.now() + 9 * 3600_000);
+  const kstMidnightUtc = new Date(
+    Date.UTC(kstNow.getUTCFullYear(), kstNow.getUTCMonth(), kstNow.getUTCDate()) - 9 * 3600_000
+  ).toISOString();
+  const paidTodayRow = await db.queryOne<{ total: string | number | null }>(
+    `SELECT COALESCE(SUM(amount), 0) AS total FROM orders
+     WHERE user_id = $1 AND created_at >= $2 AND status = 'paid' AND id <> $3`,
+    [initialOrder.userId, kstMidnightUtc, initialOrder.id]
+  );
+  if (Number(paidTodayRow?.total || 0) + initialOrder.amount >= DAILY_PURCHASE_LIMIT_KRW) {
+    throw new Error("PRODUCT_DAILY_LIMIT_EXCEEDED");
+  }
+
   // 토스 결제 키는 승인 요청 전에 먼저 남긴다. 토스는 승인했는데 응답 유실·DB 실패로 기록이 빠져도
   // 구매 복원(reconcilePendingPgOrders)이 이 키로 토스에 다시 물어 이용권을 지급할 수 있게 하기 위함
   if (initialOrder.provider === "pg" && params.pgPaymentKey && params.reportedAmount === initialOrder.amount) {
@@ -927,9 +947,11 @@ export async function confirmOrderPayment(params: {
   });
 
   const safeMeta = sanitizeForStorageOrLog(verification.safeMetadata);
-  // 결과 상태까지 넣어, 응답 유실로 보류(pending) 처리된 뒤 다시 승인된 결과가 중복으로 버려지지 않게 한다
+  // 결과 상태까지 넣어, 응답 유실로 보류(pending) 처리된 뒤 다시 승인된 결과가 중복으로 버려지지 않게 한다.
+  // 운영 환경에서는 클라이언트가 임의 eventId를 주입해 승인 후 미지급을 유도하지 못하게 서버에서만 생성한다.
+  const clientEventId = isMockPaymentAllowed() ? params.eventId : undefined;
   const eventId =
-    params.eventId ||
+    clientEventId ||
     `confirm:${initialOrder.provider}:${initialOrder.id}:${verification.providerTxId || Date.now()}:${verification.status}`;
 
   return runInTransaction(async (tx) => {
@@ -1318,6 +1340,16 @@ export async function processPaymentWebhook(
   const parsed = await provider.verifyAndParseWebhook(rawBody, headers);
   if (!parsed.verified) {
     throw new Error(parsed.error || "WEBHOOK_VERIFICATION_FAILED");
+  }
+
+  // 무시 대상/알 수 없는 이벤트는 DB에 쌓지 않고 바로 200 반환 (비인증 payment_events 테이블 도배 방지)
+  if (parsed.eventType === "unknown") {
+    return {
+      ok: true,
+      duplicate: false,
+      eventId: parsed.eventId,
+      message: "처리 대상이 아닌 웹훅 이벤트입니다.",
+    };
   }
 
   return runInTransaction(async (tx) => {
@@ -2139,9 +2171,11 @@ export async function authorizeCallSession(params: {
     const activeCall = await tx.queryOne<{ id: string }>(
       `SELECT id FROM call_sessions
        WHERE user_id = $1
-         AND status IN ('connected', 'conversation_started')
+         AND (
+           (status IN ('connected', 'conversation_started') AND COALESCE(last_heartbeat_at, started_at, created_at) >= $2)
+           OR (status = 'issued' AND created_at >= $2)
+         )
          AND deducted_at IS NULL
-         AND COALESCE(last_heartbeat_at, started_at, created_at) >= $2
        LIMIT 1`,
       [params.userId, activeCutoff]
     );
@@ -2292,7 +2326,9 @@ export async function recordCallSessionEvent(params: {
       };
     }
 
-    if (params.event === "failed") {
+    // 대화가 아직 시작되기 전 연결 실패만 0초 미차감 허용.
+    // 이미 conversation_started가 기록된 뒤에 failed를 보내 0초 무료 통화를 악용하는 것은 차단하고 실제 경과 시간을 정산한다.
+    if (params.event === "failed" && !session.conversationStartedAt) {
       const settled = await deductCallUsageTx(
         tx,
         session,
