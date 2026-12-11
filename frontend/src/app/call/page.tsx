@@ -591,6 +591,8 @@ export default function CallPage() {
   const laughingLoopVideoRef = useRef<HTMLVideoElement | null>(null);
   const listeningLoopVideoRef = useRef<HTMLVideoElement | null>(null);
   const noddingLoopVideoRef = useRef<HTMLVideoElement | null>(null);
+  const talkingCueIdxRef = useRef(0);
+  const talkingPrecueTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const santaStageImgRef = useRef<HTMLImageElement | null>(null);
   const localMicTrackRef = useRef<MediaStreamTrack | null>(null);
   const remoteAudioTracksRef = useRef<MediaStreamTrack[]>([]);
@@ -869,6 +871,36 @@ export default function CallPage() {
       void fetchConnectionToken();
     }
   }, [isHydrated, callPhase, fetchConnectionToken]);
+
+  // 말하기 레이어가 완전히 투명해진 뒤(320ms) 보이지 않는 상태에서 다음 구간으로 미리 이동(Pre-cue)해
+  // 매 답변마다 다른 표정·움직임으로 끊김 없이 자연스럽게 이어지도록 한다
+  useEffect(() => {
+    if (talkingPrecueTimerRef.current) {
+      clearTimeout(talkingPrecueTimerRef.current);
+      talkingPrecueTimerRef.current = null;
+    }
+    if (callPhase !== "connected" || santaMotionState === "talking") return;
+    talkingPrecueTimerRef.current = setTimeout(() => {
+      const vid = talkingLoopVideoRef.current;
+      if (!vid || latestStateRef.current.santaMotionState === "talking") return;
+      const cues = [0.4, 6.4, 12.6, 18.8, 25.0];
+      talkingCueIdxRef.current = (talkingCueIdxRef.current + 1) % cues.length;
+      const targetSec = cues[talkingCueIdxRef.current];
+      if (Number.isFinite(vid.duration) && vid.duration > targetSec + 1) {
+        try {
+          vid.currentTime = targetSec;
+        } catch {
+          // ignore seek error before metadata ready
+        }
+      }
+    }, 320);
+    return () => {
+      if (talkingPrecueTimerRef.current) {
+        clearTimeout(talkingPrecueTimerRef.current);
+        talkingPrecueTimerRef.current = null;
+      }
+    };
+  }, [callPhase, santaMotionState]);
 
   // 통화 연결 시 4종 멀티 모션 루프 비디오(Listening / Nodding / Talking / Laughing) 자동 재생 보장
   useEffect(() => {
@@ -1429,6 +1461,7 @@ export default function CallPage() {
         let lastChildVoiceAt = 0;
         let prevSpeaking = latestStateRef.current.santaSpeaking;
         let prevMotionState = latestStateRef.current.santaMotionState;
+        let smoothedSantaEnergy = 0;
         let prevWebAudioReady = false;
 
         const syncClonedAudioAndAnalyze = () => {
@@ -1529,7 +1562,10 @@ export default function CallPage() {
           for (let i = 0; i < remoteFreqBuf.length; i += 1) {
             sum += remoteFreqBuf[i];
           }
-          const santaEnergy = sum / remoteFreqBuf.length;
+          const santaEnergyRaw = sum / remoteFreqBuf.length;
+          // 순간 잡음이나 60ms 음절 틈으로 화면이 깜빡이지 않도록 지수 이동 평균으로 부드럽게 평활화
+          smoothedSantaEnergy = smoothedSantaEnergy * 0.4 + santaEnergyRaw * 0.6;
+          const santaEnergy = smoothedSantaEnergy;
 
           let childEnergy = 0;
           if (clonedMicEntry && latestStateRef.current.micEnabled) {
@@ -1548,8 +1584,8 @@ export default function CallPage() {
             lastVoiceActiveAt = now;
             nextSpeaking = true;
 
-            // 음절 에너지 크기에 비례하여 발화 비디오 재생 속도(0.78x ~ 1.28x)를 실시간 조절해 입/수염 박자감 동기화
-            const dynamicRate = Math.min(1.28, Math.max(0.78, 0.76 + (santaEnergy / 38) * 0.48));
+            // 음절 에너지 크기에 비례하여 발화 비디오 재생 속도(0.84x ~ 1.22x)를 실시간 조절해 입/수염 박자감 동기화
+            const dynamicRate = Math.min(1.22, Math.max(0.84, 0.82 + (santaEnergy / 38) * 0.4));
             if (talkingLoopVideoRef.current) {
               talkingLoopVideoRef.current.playbackRate = dynamicRate;
             }
@@ -1565,8 +1601,8 @@ export default function CallPage() {
             } else {
               nextMotionState = "talking";
             }
-          } else if (now - lastVoiceActiveAt > 150) {
-            // 문장 사이 쉼표나 말이 멈추면 0.15초 만에 즉시 입을 다물어(listening/nodding) 립싱크 어색함 제거
+          } else if (now - lastVoiceActiveAt > 220) {
+            // 문장 사이 숨 고르기나 말이 멈추면 0.22초 뒤 부드럽게 입을 다물어(listening/nodding) 립싱크 어색함과 잦은 깜빡임을 동시에 방지
             nextSpeaking = false;
             // 산타 스피커 잔향(에코)으로 인한 오인식을 막기 위해 발화 종료 0.3초 이후 + 임계값 12 이상일 때만 끄덕임 반응
             if (now - lastVoiceActiveAt > 300 && childEnergy > 12) {
@@ -2169,20 +2205,20 @@ export default function CallPage() {
           muted
           playsInline
           preload="auto"
-          className={`absolute inset-0 z-[1] w-full h-full object-cover transition-opacity duration-300 ease-out ${
+          className={`absolute inset-0 z-[1] w-full h-full object-cover will-change-[opacity] transition-opacity duration-300 ease-in-out ${
             santaMotionState === "nodding" ? "opacity-100" : "opacity-0"
           }`}
         />
         <video
           ref={talkingLoopVideoRef}
-          src="/videos/santa-talking.mp4"
+          src="/videos/santa-talking-extended.mp4"
           poster="/images/santa-live-stage.png"
           autoPlay
           loop
           muted
           playsInline
           preload="auto"
-          className={`absolute inset-0 z-[2] w-full h-full object-cover transition-opacity duration-200 ease-out ${
+          className={`absolute inset-0 z-[2] w-full h-full object-cover will-change-[opacity] transition-opacity duration-[240ms] ease-in-out ${
             santaMotionState === "talking" ? "opacity-100" : "opacity-0"
           }`}
         />
@@ -2195,7 +2231,7 @@ export default function CallPage() {
           muted
           playsInline
           preload="auto"
-          className={`absolute inset-0 z-[3] w-full h-full object-cover transition-opacity duration-200 ease-out ${
+          className={`absolute inset-0 z-[3] w-full h-full object-cover will-change-[opacity] transition-opacity duration-[240ms] ease-in-out ${
             santaMotionState === "laughing" ? "opacity-100" : "opacity-0"
           }`}
         />
