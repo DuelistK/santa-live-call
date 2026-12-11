@@ -62,13 +62,13 @@ const OVERSEAS_TRANSFERS: {
     retention: "업체 정책에 따름",
   },
   {
-    name: "Hangzhou DeepSeek Artificial Intelligence Co., Ltd.",
-    contact: "privacy@deepseek.com",
-    country: "중국",
+    name: "OpenAI OpCo, LLC",
+    contact: "privacy@openai.com",
+    country: "미국",
     items: "아이 이름·나이, 산타 수첩 내용, 대화 내용, 편지 내용",
     purpose: "산타 대화와 편지 답장 작성",
     when: "통화 중 또는 편지를 보낼 때 네트워크로 전송",
-    retention: "업체 정책에 따름",
+    retention: "최대 30일 (부정 이용 감시 기록, 학습에 쓰지 않음)",
   },
   {
     name: "Eleven Labs Inc.",

@@ -218,4 +218,4 @@
 - [ ] 운영 DB에 012 적용, Supabase Magic Link 템플릿 교체, SMTP 확인 (보호자)
 - [ ] 개인정보보호위원회에 이메일 코드 방식(7호) 인정 여부 문의 (보호자)
 - [x] 국외 이전 동의 체크 제거 (처리방침 공개로 진행, 사용자 결정), 약관에 만 14세 이상 보호자 회원
-- [ ] DeepSeek → 학습하지 않는 LLM 교체 (OpenAI 또는 Claude, Gemini는 약관상 불가) + 처리방침·동의 메일 업체 표기 변경
+- [ ] DeepSeek → OpenAI 코드 교체 (agent.py LLM_PROVIDER=openai, 편지 답장 API). 처리방침 표기는 먼저 바꿈
