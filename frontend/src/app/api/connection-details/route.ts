@@ -5,7 +5,6 @@ import { ConnectionDetailsResponse, SecretSantaNote } from "@/types/santa";
 import { attachSessionCookie, getOrCreateSessionUser } from "@/lib/auth";
 import { DatabaseError } from "@/lib/db";
 import { authorizeCallSession } from "@/lib/payments/service";
-import { guardianConsentRequiredResponse, hasGuardianConsent } from "@/lib/guardianConsent";
 
 export async function POST(req: NextRequest) {
   try {
@@ -38,7 +37,7 @@ export async function POST(req: NextRequest) {
       !livekitUrl.includes("your-project") &&
       !apiKey.startsWith("APxxxx");
 
-    // 실제 통화는 아이 정보를 외부 처리 업체로 보내므로 보호자 계정과 보호자 동의가 있어야 한다 (데모 모드는 밖으로 보내지 않음)
+    // 실제 통화는 보호자 회원 계정으로만 발급한다 (이용계약 당사자는 보호자, 데모 모드는 밖으로 보내지 않음)
     if (isConfigured) {
       if (!user.isMember) {
         return attachSessionCookie(
@@ -51,9 +50,6 @@ export async function POST(req: NextRequest) {
           ),
           user
         );
-      }
-      if (!(await hasGuardianConsent(user.id))) {
-        return attachSessionCookie(guardianConsentRequiredResponse(), user);
       }
     }
 

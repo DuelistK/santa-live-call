@@ -2,7 +2,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getExistingSessionUser } from "@/lib/auth";
 import { DatabaseError, getDb } from "@/lib/db";
-import { guardianConsentRequiredResponse, hasGuardianConsent } from "@/lib/guardianConsent";
 
 // 백엔드 산타(agent.py)의 기본 목소리와 같다
 const DEFAULT_SANTA_VOICE_ID = "2uGLkMtcMeMQGcTp1GNS";
@@ -24,10 +23,6 @@ export async function GET(
     const user = await getExistingSessionUser(req);
     if (!user) {
       return NextResponse.json({ error: "로그인이 필요해요", code: "LOGIN_REQUIRED" }, { status: 401 });
-    }
-    // 답장에는 아이 이름이 들어 있어 음성 업체로 보내기 전에 보호자 동의를 확인한다
-    if (!(await hasGuardianConsent(user.id))) {
-      return guardianConsentRequiredResponse();
     }
     const { id } = await context.params;
     const db = await getDb();

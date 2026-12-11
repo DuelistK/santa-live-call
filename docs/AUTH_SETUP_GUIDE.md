@@ -13,7 +13,7 @@
 |---|---|---|
 | `SUPABASE_URL` | `https://<project-ref>.supabase.co` | Supabase → Project Settings → API |
 | `SUPABASE_ANON_KEY` | anon 키 또는 publishable 키 | 같은 화면 (service_role 키는 넣지 마세요) |
-| `SUPABASE_SECRET_KEY` | (운영 권장) `sb_secret_`로 시작하는 secret 키 | Project Settings → API Keys. 2번의 7단계 참고 |
+| `SUPABASE_SECRET_KEY` | (운영 권장) `sb_secret_`로 시작하는 secret 키 | Project Settings → API Keys. 2번의 6단계 참고 |
 
 - `NEXT_PUBLIC_` 접두사를 붙이지 않습니다. 브라우저에는 키가 전달되지 않습니다.
 - `SUPABASE_SECRET_KEY`가 있으면 anon 키 대신 이 키를 쓰고, 요청마다 사용자 IP를 Supabase에 전달합니다. 없으면 anon 키로 동작합니다. 예전 형식의 `service_role` 키(JWT)는 넣어도 무시합니다.
@@ -31,26 +31,9 @@
      ```html
      <a href="{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=email&next={{ .RedirectTo }}">가입 완료하기</a>
      ```
-4. **Authentication → Emails → Templates → Magic Link** (보호자 동의 확인 메일로 씁니다)
-   - 로그인에는 매직 링크를 쓰지 않으므로, 이 템플릿을 보호자 동의 확인 메일로 바꿉니다. 이 메일이 동의 내용을 보호자에게 알리는 수단이라 아래 내용을 모두 넣어야 합니다. 동의 문구(`ParentGateModal.tsx`의 `CONSENT_ITEMS`)나 `GUARDIAN_CONSENT_VERSION`을 바꾸면 이 템플릿도 함께 고칩니다.
-   - 제목: `[산타링] 보호자 동의 확인 코드`
-   - 본문 예시:
-     ```html
-     <h2>산타링 보호자 동의 확인</h2>
-     <p>산타링에서 아래 동의를 표시하셨어요. 본인이 맞다면 확인 코드를 앱에 입력해 주세요.</p>
-     <p><b>아동 개인정보 수집·이용 (법정대리인 동의)</b><br>
-     항목: 아이 이름(별명 가능)·나이, 산타 수첩 내용(칭찬·약속·선물 힌트), 통화 중 아이 음성·영상과 대화 내용, 편지 내용<br>
-     목적: 산타 영상통화와 편지 답장 제공<br>
-     보관: 통화 음성·영상·대화는 저장하지 않음. 편지는 회원 탈퇴 또는 삭제 요청 시까지</p>
-     <p>동의하지 않을 수 있으며, 동의하지 않으면 산타 통화와 편지를 이용할 수 없어요. 통화·편지 처리는 국내외 전문 업체에 맡기며, 업체 이름·국가·연락처는 {{ .SiteURL }}/legal?tab=privacy 에서 볼 수 있어요.</p>
-     <p style="font-size:24px;letter-spacing:4px"><b>{{ .Token }}</b></p>
-     <p>직접 요청하지 않았다면 이 메일을 무시해 주세요. 코드를 입력하지 않으면 동의는 완료되지 않아요.</p>
-     ```
-   - 링크(`{{ .ConfirmationURL }}`)는 넣지 않습니다. 앱은 코드만 확인합니다.
-   - **Authentication → Sign In / Providers → Email**의 Email OTP Length·Expiration은 기본값(6자리·1시간)이면 됩니다.
-5. **운영 전: Authentication → Emails → SMTP Settings**에 발송 서비스(Resend, AWS SES 등)를 연결합니다. Supabase 기본 메일은 시간당 발송량이 매우 적습니다.
-6. **운영 전: Authentication → Rate Limits** 값을 확인합니다. 보호자 동의 확인 메일도 메일 발송 한도에 들어갑니다. 로그인 요청이 모두 우리 서버에서 나가므로, IP 기준 제한에 한꺼번에 걸릴 수 있습니다. 7단계를 하면 제한이 사용자 IP별로 적용됩니다.
-7. **운영 전: 사용자 IP 전달 켜기.** 이 순서를 지켜 주세요.
+4. **운영 전: Authentication → Emails → SMTP Settings**에 발송 서비스(Resend, AWS SES 등)를 연결합니다. Supabase 기본 메일은 시간당 발송량이 매우 적습니다.
+5. **운영 전: Authentication → Rate Limits** 값을 확인합니다. 로그인 요청이 모두 우리 서버에서 나가므로, IP 기준 제한에 한꺼번에 걸릴 수 있습니다. 6단계를 하면 제한이 사용자 IP별로 적용됩니다.
+6. **운영 전: 사용자 IP 전달 켜기.** 이 순서를 지켜 주세요.
    1. **Project Settings → API Keys**에서 secret 키(`sb_secret_...`)를 만들고 복사합니다. 이 키는 관리자 권한이 있으니 서버 환경변수에만 넣고, 메신저·문서에 붙이지 마세요.
    2. Vercel(운영) 환경변수에 `SUPABASE_SECRET_KEY`로 넣고 다시 배포합니다.
    3. 배포 후 **Authentication → Rate Limits → IP Address Forwarding**에서 **Enable IP address forwarding**을 켜고 저장합니다.

@@ -45,23 +45,6 @@ async function loginAsMember(userId, authUserId = `auth_${userId}`) {
   return r.json;
 }
 
-// 개발 환경 확인 코드로 보호자 동의를 마친다 (통화·편지는 보호자 동의가 있어야 처리)
-async function giveGuardianConsent(userId) {
-  const sent = await api("/api/guardian-consent", {
-    method: "POST",
-    userId,
-    body: { action: "send", childDataConsent: true },
-  });
-  assert.equal(sent.status, 200);
-  const done = await api("/api/guardian-consent", {
-    method: "POST",
-    userId,
-    body: { action: "verify", code: sent.json.devCode },
-  });
-  assert.equal(done.status, 200);
-  assert.equal(done.json.consented, true);
-}
-
 async function run() {
   const results = [];
   const check = async (name, fn) => {
@@ -514,80 +497,6 @@ async function run() {
     assert.equal(me.availableSeconds, TRIAL + 300);
   });
 
-  // 6-c2. 보호자 동의: 회원만 · 두 항목을 따로 모두 표시 · 이메일 확인 코드가 맞아야 완료 · 동의 전 편지 거절 · 완료 후 반복 생략
-  await check("6-c2. 보호자(법정대리인) 동의 (동의 표시 · 이메일 코드 확인 · 동의 전 편지 거절 · 기록)", async () => {
-    const guest = `usr_consent_guest_${Date.now()}`;
-    const guestSend = await api("/api/guardian-consent", {
-      method: "POST",
-      userId: guest,
-      body: { action: "send", childDataConsent: true },
-    });
-    assert.equal(guestSend.status, 401);
-
-    const u = `usr_consent_${Date.now()}`;
-    await loginAsMember(u);
-    let st = (await api("/api/guardian-consent", { userId: u })).json;
-    assert.equal(st.isMember, true);
-    assert.equal(st.consented, false);
-    assert.ok(st.emailMasked.includes("***@"));
-
-    // 동의 전에는 편지(아이 정보 저장·외부 전송)를 받지 않는다
-    const letter = await api("/api/letters", {
-      method: "POST",
-      userId: u,
-      body: { childProfileId: "default", childName: "서준", childAge: "6", childMessage: "안녕하세요", theme: "classic" },
-    });
-    assert.equal(letter.status, 403);
-    assert.equal(letter.json.code, "GUARDIAN_CONSENT_REQUIRED");
-
-    // 동의 표시가 없으면 보내지 않는다
-    let r = await api("/api/guardian-consent", {
-      method: "POST",
-      userId: u,
-      body: { action: "send", childDataConsent: false },
-    });
-    assert.equal(r.status, 400);
-    assert.equal(r.json.code, "CONSENT_ITEMS_REQUIRED");
-
-    // 동의 표시 없이 코드만 넣으면 완료되지 않는다
-    r = await api("/api/guardian-consent", { method: "POST", userId: u, body: { action: "verify", code: "000000" } });
-    assert.equal(r.status, 409);
-
-    r = await api("/api/guardian-consent", {
-      method: "POST",
-      userId: u,
-      body: { action: "send", childDataConsent: true },
-    });
-    assert.equal(r.status, 200);
-    r = await api("/api/guardian-consent", { method: "POST", userId: u, body: { action: "verify", code: "123456" } });
-    assert.equal(r.status, 400);
-    assert.equal(r.json.code, "CONSENT_CODE_INVALID");
-    st = (await api("/api/guardian-consent", { userId: u })).json;
-    assert.equal(st.consented, false);
-
-    r = await api("/api/guardian-consent", { method: "POST", userId: u, body: { action: "verify", code: "000000" } });
-    assert.equal(r.status, 200);
-    st = (await api("/api/guardian-consent", { userId: u })).json;
-    assert.equal(st.consented, true);
-
-    // 같은 계정·같은 동의 내용이면 다시 보내지 않는다
-    r = await api("/api/guardian-consent", {
-      method: "POST",
-      userId: u,
-      body: { action: "send", childDataConsent: true },
-    });
-    assert.equal(r.status, 200);
-    assert.equal(r.json.consented, true);
-
-    // 동의 후에는 이용권 확인 단계로 넘어간다 (이용권이 없으니 402)
-    const after = await api("/api/letters", {
-      method: "POST",
-      userId: u,
-      body: { childProfileId: "default", childName: "서준", childAge: "6", childMessage: "안녕하세요", theme: "classic" },
-    });
-    assert.equal(after.status, 402);
-  });
-
   // 6-d. 산타 편지는 이용권에 든 횟수만큼 쓰고, 편지지는 등급이 맞아야 하며, 환불하면 남은 편지도 회수된다
   await check("6-d. 산타 편지 유료화 (횟수 차감 · 0통 거절 · 편지지 등급 · 환불 회수 · 비회원 거절)", async () => {
     const guest = `usr_letter_guest_${Date.now()}`;
@@ -603,7 +512,6 @@ async function run() {
 
     const u = `usr_letter_${Date.now()}`;
     await loginAsMember(u);
-    await giveGuardianConsent(u);
     const write = (theme, childMessage = "산타할아버지, 루돌프는 잘 지내요?") =>
       api("/api/letters", {
         method: "POST",
@@ -742,26 +650,6 @@ async function run() {
     // 첫 로그인 체험 시간(설정 시)과 첫 구매가 반영된 뒤의 잔액을 기준으로 삼음
     const initBal = (await api("/api/commerce/me", { userId: callUser })).json.balance
       .availableSeconds;
-
-    // 보호자 동의 전에는 실제 통화(아이 정보 외부 전송)를 발급하지 않고, 통화 세션도 만들지 않는다
-    // (LiveKit 키가 없는 데모 모드에서는 밖으로 보내지 않으므로 동의 없이 통과)
-    const noConsent = await api("/api/connection-details", {
-      method: "POST",
-      userId: callUser,
-      body: { childName: "서윤", avatarProvider: "anam" },
-    });
-    if (noConsent.json.demoMode) {
-      assert.equal(noConsent.status, 200);
-      await api(`/api/call-sessions/${noConsent.json.callSessionId}/event`, {
-        method: "POST",
-        userId: callUser,
-        body: { event: "failed", reason: "demo_cleanup" },
-      });
-    } else {
-      assert.equal(noConsent.status, 403);
-      assert.equal(noConsent.json.code, "GUARDIAN_CONSENT_REQUIRED");
-    }
-    await giveGuardianConsent(callUser);
 
     // 8-a. 연결 실패 -> 0초 차감
     const connFail = await api("/api/connection-details", {
@@ -987,7 +875,6 @@ async function run() {
     // 편지는 이용권의 편지 횟수가 있어야 쓸 수 있으므로 5분권(편지 1통)을 산 회원으로 확인한다
     const u = `usr_profile_${Date.now()}`;
     await loginAsMember(u);
-    await giveGuardianConsent(u);
     const ord = await api("/api/payments/orders", {
       method: "POST",
       userId: u,

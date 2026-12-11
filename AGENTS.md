@@ -72,7 +72,7 @@ santa/
     │       ├── 009_paid_letters.sql              # 산타 편지 유료화: 이용권별 편지 횟수(5분 1·10분 2·30분 3통)·편지지 등급 컬럼
     │       ├── 010_funnel_daily.sql              # 가입·결제 흐름 단계별 하루 방문 수 집계 (개인 식별 정보 없음)
     │       ├── 011_refund_terms_summary.sql      # 일회성 이용권 약관 요약 문구를 새 환불 정책(7일 후 90%)에 맞춤
-    │       └── 012_guardian_consents.sql         # 보호자(법정대리인) 동의 기록: 계정·동의 버전별 항목 동의, 확인 방법, 메일 발송 결과, 확인 시각, 이메일 해시
+    │       └── 012_guardian_consents.sql         # 보호자 동의 기록 표 (동의 절차를 없애 지금은 쓰지 않음, 운영 DB에 적용돼 있어 남겨 둠)
     ├── scripts/                        # `node`로 직접 실행 (package.json scripts에 미등록)
     │   ├── migrate-postgres.mjs              # 마이그레이션 적용 (DIRECT_URL, IPv4 환경은 Session Pooler 폴백)
     │   ├── migrate-sqlite-to-postgres.mjs    # 기존 SQLite 데이터 → PostgreSQL 이전 + 체크섬 검증
@@ -109,7 +109,6 @@ santa/
         │       ├── payments/                   # orders, confirm, refund, restore, subscriptions/[id], webhook/[provider]
         │       ├── letters/route.ts            # 산타 편지 저장·조회 (회원 전용, 편지 1통 차감, 편지지 등급 확인, DeepSeek AI 답장·실패 시 고정 문장)
         │       ├── letters/[id]/voice/route.ts # 편지 답장을 ElevenLabs 산타 목소리 mp3로 흘려보냄 (편지 주인만, 보호자 동의 필요, 브라우저 1년 캐시)
-        │       ├── guardian-consent/route.ts   # 보호자 동의 상태 조회 · 항목별 동의 표시 후 회원 이메일로 확인 코드 발송(Supabase Auth OTP) · 코드 확인
         │       ├── advent/route.ts             # 어드벤트 캘린더(12/1~12/25) 수령 기록
         │       ├── funnel/route.ts             # 가입·결제 흐름 단계 수 +1 (브라우저당 하루 1회, 사용자 생성 없음)
         │       ├── admin/{auth,overview,products}/ # 관리자 인증(ADMIN_ACCESS_KEY)·현황·상품 관리
@@ -120,7 +119,7 @@ santa/
         │   ├── EveSpecialTracker.tsx           # 시즌 패스 혜택: 12/24~25 프리미엄 회원 전용 이브 실시간 썰매 추적 (개발 환경은 ?eveAt=로 미리보기)
         │   ├── BusinessFooter.tsx              # 사업자 정보·정책 링크 (모바일은 각 화면 맨 아래, PC는 앱 프레임 바깥 아래, /call·/admin 제외)
         │   ├── SantaStoryIntro.tsx             # 첫 진입 3막 동화 온보딩 + 노트 입력 위저드
-        │   ├── ParentGateModal.tsx             # 부모 확인 게이트 (sessionStorage로 잠금 해제 유지), requireChildConsent면 보호자 동의·이메일 코드 확인까지
+        │   ├── ParentGateModal.tsx             # 부모 확인 게이트 (sessionStorage로 잠금 해제 유지)
         │   ├── HabitStampModal.tsx             # 칭찬 별 도장판 (5개 목표)
         │   ├── NorthPoleBackdrop.tsx           # 북극 배경 연출
         │   └── WaxSealStamp.tsx                # 비밀 수첩 봉인 화면의 밀랍 도장 (아이 이름 첫 글자, 북극 우체국 소인 링, 금빛 가루)
@@ -184,7 +183,7 @@ santa/
 
 6. **커머스·통화 과금 (Commerce & Call Metering)**
    - 무료 체험은 없습니다 (`WELCOME_TRIAL_SECONDS` 기본 0초). 쿠키만 지우면 체험을 무한히 다시 받는 남용과 체험 원가(계정당 약 600원) 때문입니다. 값을 넣으면 첫 로그인 때 계정당 한 번만 지급합니다 (`grantWelcomeTrialTx`, 멱등 키 `welcome:<userId>`). 비로그인 사용자가 시간 없이 통화를 시도하면 `LOGIN_REQUIRED_FOR_CALL`(402)로 로그인 안내를 받습니다. 예전에 비로그인으로 이미 받은 체험 시간은 그대로 둡니다. 다만 실제 통화(LiveKit 키 설정 시)는 회원만 발급합니다 (아래 보호자 동의 참고).
-   - **보호자(법정대리인) 동의:** 아이 정보를 밖으로 보내거나 서버에 저장하는 처리(실제 통화 발급, 편지 작성, 편지 답장 음성)는 보호자 계정의 동의가 있어야 합니다. 없으면 403 `GUARDIAN_CONSENT_REQUIRED`이고, 통화·편지 화면이 `ParentGateModal`(requireChildConsent)을 띄웁니다. 팝업은 구구단 잠금 → '아동 개인정보 수집·이용' 동의 체크 하나 → 회원 이메일로 확인 코드(Supabase Auth 이메일 OTP, Magic Link 템플릿) → 코드 입력 순서입니다. 계정·동의 버전(`GUARDIAN_CONSENT_VERSION`)마다 한 번이며 같은 계정의 다른 아이도 다시 묻지 않습니다. 전화번호·문자·본인인증은 쓰지 않습니다. 국외 이전은 동의 대신 처리방침 공개(제28조의8 제1항 제3호)로 진행합니다 (`guardian_consents.overseas_transfer_consent`는 항상 false). 회원 가입은 만 14세 이상 보호자만 합니다 (약관 제3조). 확인 방법은 시행령 제17조의2 제1항 제7호(준하는 방법)로 운용하며 개인정보보호위원회 해석은 받지 않았습니다. 데모 모드(LiveKit 키 없음)는 밖으로 보내지 않아 동의 없이 동작합니다. 개발 환경과 테스트 계정은 메일 대신 코드 `000000`을 씁니다. 심사용 예외 계정(`review:`)은 메일을 받을 수 없어 동의를 마칠 수 없습니다. 홈 수첩·첫 진입 이름 입력에는 '이 기기에만 저장' 안내만 둡니다.
+   - **아이 정보 처리 근거:** 회원 가입·결제는 만 14세 이상 보호자만 하고(약관 제3조), 통화·편지의 아이 정보는 보호자와의 이용계약 이행(개인정보 보호법 제15조 제1항 제4호)으로 처리합니다. 별도 보호자 동의 절차는 두지 않습니다 (사용자 결정, 근거와 위험은 `context-notes.md`). 국외 이전도 처리방침 공개(제28조의8 제1항 제3호)로 진행하므로, 받은 정보를 학습에 쓰는 업체를 쓰면 안 됩니다. 실제 통화(LiveKit 설정 시)는 회원만 발급합니다.
    - 로그인 상태(`/api/auth/session`)·상품 목록(`/api/commerce/products`) 조회는 사용자를 만들지 않습니다 (`getExistingSessionUser`). 방문만으로 사용자 행이 쌓이지 않게 하기 위해서입니다.
    - **결제는 로그인한 회원만 합니다.** 구매한 시간을 기기가 아니라 계정에 보관하기 위해서입니다. 주문·결제 승인·환불·구매 복원·구독 해지 API는 비회원이면 401(`LOGIN_REQUIRED`)을 돌려줍니다 (`requireMember`).
    - 로그인은 Supabase Auth(이메일·구글·카카오)를 서버에서만 호출해 신원을 확인하고, `linkAuthIdentity()`로 `users.auth_user_id`에 연결합니다. 세션의 기준은 계속 HMAC 쿠키입니다. 처음 로그인하면 현재 비로그인 사용자를 그대로 회원으로 바꾸고, 다른 기기에서 기존 계정으로 로그인하면 그 계정으로 전환합니다 (그 기기의 비로그인 사용 기록은 버림). 설정 방법은 `docs/AUTH_SETUP_GUIDE.md`, 결정 이유는 `context-notes.md`를 참고하세요.

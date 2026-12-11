@@ -6,7 +6,6 @@ import Link from "next/link";
 import { Mail, Send, Sparkles, Crown, Lock, Volume2, Square, Loader2 } from "lucide-react";
 import { NorthPoleBackdrop } from "@/components/NorthPoleBackdrop";
 import { BottomTabNav } from "@/components/BottomTabNav";
-import { ParentGateModal } from "@/components/ParentGateModal";
 import { useSantaSession } from "@/context/SantaSessionContext";
 import { SantaLetterRecord } from "@/types/commerce";
 
@@ -103,15 +102,8 @@ export default function LettersPage() {
       .finally(() => setLoaded(true));
   }, [activeProfileId]);
 
-  // 보호자 동의가 아직 없으면 보호자 확인 팝업에서 동의를 받고 같은 편지를 다시 보낸다
-  const [showConsentGate, setShowConsentGate] = useState(false);
-
-  const handleSendLetter = (e: React.FormEvent) => {
+  const handleSendLetter = async (e: React.FormEvent) => {
     e.preventDefault();
-    sendLetter();
-  };
-
-  const sendLetter = async () => {
     if (!message.trim() || sending) return;
     setSending(true);
     setFeedback(null);
@@ -129,11 +121,6 @@ export default function LettersPage() {
       });
       const data = await res.json();
       if (!res.ok) {
-        if (data?.code === "GUARDIAN_CONSENT_REQUIRED") {
-          setFeedback("보호자님께 화면을 보여주세요. 처음 한 번 보호자 동의를 마치면 편지가 출발해요.");
-          setShowConsentGate(true);
-          return;
-        }
         setFeedback(data?.error || "편지를 보내지 못했습니다.");
         return;
       }
@@ -343,16 +330,6 @@ export default function LettersPage() {
       </div>
 
       <BottomTabNav />
-
-      <ParentGateModal
-        open={showConsentGate}
-        requireChildConsent
-        onClose={() => setShowConsentGate(false)}
-        onVerified={() => {
-          setShowConsentGate(false);
-          sendLetter();
-        }}
-      />
     </div>
   );
 }
