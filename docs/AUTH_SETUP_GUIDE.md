@@ -60,7 +60,7 @@
 - 로고 `frontend/public/images/santaring-logo-120.png` (120×120 PNG, 1MB 이하, 정사각형)
 
 순서
-1. **Google Search Console**에서 `santaring.app` 도메인 소유를 확인합니다 (DNS TXT 레코드). Google Cloud 프로젝트의 소유자·편집자 계정으로 확인해야 합니다.
+1. **Google Search Console**에서 `santaring.app` 도메인 소유를 확인합니다 (DNS TXT 레코드). Google Cloud 프로젝트의 소유자·편집자 계정으로 확인해야 합니다. 확인한 김에 **Sitemaps** 메뉴에 `https://santaring.app/sitemap.xml`을 제출하고, **URL 검사**에서 홈 주소의 색인 생성을 요청하면 구글 검색 노출도 빨라집니다.
 2. Google Cloud Console → **Google 인증 플랫폼 → 브랜딩**에 입력합니다.
    - 앱 이름: `산타링(SantaRing)` (홈페이지에 보이는 이름과 같게. "Google"이 들어간 이름은 안 됩니다)
    - 사용자 지원 이메일, 개발자 연락처 이메일
