@@ -25,8 +25,11 @@ import { Product, UsageBalance } from "@/types/commerce";
 type StoreTab = "one_time" | "subscription" | "season_pass";
 
 
-/** 상품 유형별로 실제 서비스 장면 이미지를 보여 준다 (심사 기준: 실제 상품 이미지) */
+/** 상품(이용권 등급)별로 전용 일러스트를 보여 준다 (5분 첫 만남 · 10분 황금 왁스실 · 30분 오로라 특급) */
 function productImageFor(p: Product): string {
+  if (p.id === "prod_time_5m") return "/images/pass-5m.png";
+  if (p.id === "prod_time_10m") return "/images/pass-10m.png";
+  if (p.id === "prod_time_30m") return "/images/pass-30m.png";
   switch (p.productType) {
     case "one_time_count":
       return "/images/santa-live-stage.png";
@@ -365,11 +368,11 @@ function StoreContent() {
                 key={product.id}
                 className="rounded-[22px] bg-[#121C30]/95 border border-[#F6E8C6]/12 p-4 space-y-3 shadow-lg"
               >
-                {/* 실제 서비스 화면 이미지 (상품마다 다른 장면) */}
+                {/* 상품 등급별 전용 일러스트 (5분·10분·30분 각각 다른 아트워크) */}
                 <img
                   src={productImageFor(product)}
-                  alt={`${product.name} 이용 화면 예시`}
-                  className="w-full h-28 object-cover rounded-[16px] border border-white/10"
+                  alt={`${product.name} 대표 이미지`}
+                  className="w-full h-36 object-cover object-center rounded-[16px] border border-white/10"
                   loading="lazy"
                 />
                 <div className="flex items-start justify-between gap-3">
