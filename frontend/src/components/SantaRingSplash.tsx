@@ -1,14 +1,16 @@
 "use client";
-// 산타링(SantaRing) 첫 진입 시그니처 브랜딩 스플래시 모션 + 북극 첼레스타/은방울 사운드
-// - 세션당 1회만 루트(/) 진입 시 표시되며, 통화·결제·인증·관리자 경로를 방해하지 않는다.
-// - 브라우저 자동재생 정책으로 소리가 대기 중일 때는 우아한 탭 안내로 즉시 종소리를 울릴 수 있다.
+// 산타링(SantaRing) 진입 시그니처 브랜드 스플래시 모션 + 북극 첼레스타/은방울 사운드
+// - 페이지 최초 로드(새 접속·새 탭·재접속·새로고침) 시 루트(/)에서 1회 재생된다.
+// - 앱 내 하단 탭 이동(홈↔편지↔추적↔추억↔마이↔스토어)에서는 RootLayout이 유지되어 다시 뜨지 않는다.
+// - 모바일에서는 fixed inset-0으로 현재 화면 정중앙에 정확히 고정되고, PC에서는 앱 프레임(sm:absolute) 안에 표시된다.
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 import { Volume2 } from "lucide-react";
 import { playSantaRingSignatureChime } from "@/lib/santaChimeAudio";
 
-const SPLASH_SEEN_KEY = "santaring_splash_seen_v1";
+/** 현재 브라우저 문서 로드에서 스플래시가 이미 끝났는지 (앱 내 라우트 전환 시 재실행 방지) */
+let splashCompletedInThisLoad = false;
 
 /** 별빛 가루 좌표 (중심에서 바깥으로 퍼지는 고정 궤적) */
 const STAR_SPARKS: Array<{
@@ -53,6 +55,7 @@ export function SantaRingSplash() {
     (exitDurationMs = 460) => {
       if (dismissedRef.current) return;
       dismissedRef.current = true;
+      splashCompletedInThisLoad = true;
       clearTimers();
       setPhase("exiting");
       doneTimerRef.current = window.setTimeout(() => {
@@ -67,6 +70,7 @@ export function SantaRingSplash() {
 
     // 루트(/) 진입에서만 재생한다 (결제, 통화, 로그인 콜백, 관리자 등은 즉시 표시)
     if (pathname !== "/") {
+      splashCompletedInThisLoad = true;
       setPhase("done");
       return;
     }
@@ -74,22 +78,9 @@ export function SantaRingSplash() {
     const params = new URLSearchParams(window.location.search);
     const forceSplash = params.get("splash") === "1";
 
-    let alreadySeen = false;
-    try {
-      alreadySeen = window.sessionStorage.getItem(SPLASH_SEEN_KEY) === "1";
-    } catch {
-      alreadySeen = false;
-    }
-
-    if (alreadySeen && !forceSplash) {
+    if (splashCompletedInThisLoad && !forceSplash) {
       setPhase("done");
       return;
-    }
-
-    try {
-      window.sessionStorage.setItem(SPLASH_SEEN_KEY, "1");
-    } catch {
-      // ignore storage errors
     }
 
     if (forceSplash) {
@@ -178,7 +169,7 @@ export function SantaRingSplash() {
     <div
       role="presentation"
       onClick={handleSurfaceTap}
-      className={`absolute inset-0 z-50 flex flex-col items-center justify-center overflow-hidden bg-[#060B18] select-none cursor-pointer transition-all duration-500 ease-out ${
+      className={`fixed inset-0 sm:absolute sm:inset-0 z-[70] flex flex-col items-center justify-center overflow-hidden bg-[#060B18] select-none cursor-pointer transition-all duration-500 ease-out ${
         phase === "exiting"
           ? "opacity-0 scale-[1.035] pointer-events-none"
           : "opacity-100 scale-100"
