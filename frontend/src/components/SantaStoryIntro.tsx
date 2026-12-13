@@ -18,6 +18,7 @@ import {
   VolumeX,
 } from "lucide-react";
 import { SecretSantaNote } from "@/types/santa";
+import { DEFAULT_AVATAR_PROVIDER } from "@/lib/features";
 import { WaxSealStamp } from "@/components/WaxSealStamp";
 
 const MIN_CHILD_AGE = 0;
@@ -361,7 +362,7 @@ export function SantaStoryIntro({
         draft.mission.trim() ||
         "밤에 일찍 잠자리에 들고 스스로 깨끗이 양치질하기",
       giftHint: draft.giftHint.trim() || "크리스마스 깜짝 선물",
-      avatarProvider: draft.avatarProvider || "anam",
+      avatarProvider: draft.avatarProvider || DEFAULT_AVATAR_PROVIDER,
     };
     setDraft(cleaned);
     setPhase("sealing");

@@ -31,6 +31,7 @@ import {
 import { useSantaSession } from "@/context/SantaSessionContext";
 import { ParentGateModal } from "@/components/ParentGateModal";
 import { ChatTurn, ConnectionDetailsResponse } from "@/types/santa";
+import { DEFAULT_AVATAR_PROVIDER, PRODUCTION_AVATAR_PROVIDER } from "@/lib/features";
 
 // Web Audio API 기반 통화 연결음(듀얼 톤 신호음) 생성 훅
 function useOutgoingDialTone(active: boolean, muted: boolean) {
@@ -530,7 +531,10 @@ export default function CallPage() {
 
   const displayName =
     note.childName && note.childName !== "우리 아이" ? note.childName : "";
-  const avatarMode = note.avatarProvider || "anam";
+  const avatarMode =
+    (process.env.NODE_ENV === "production" && PRODUCTION_AVATAR_PROVIDER) ||
+    note.avatarProvider ||
+    DEFAULT_AVATAR_PROVIDER;
 
   const [connDetails, setConnDetails] = useState<ConnectionDetailsResponse | null>(null);
   const [connectionError, setConnectionError] = useState<string | null>(null);
@@ -803,7 +807,7 @@ export default function CallPage() {
       const res = await fetch("/api/connection-details", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...note, childProfileId: activeProfileId }),
+        body: JSON.stringify({ ...note, avatarProvider: avatarMode, childProfileId: activeProfileId }),
       });
       // 약관 확인을 건너뛴 회원은 약관 화면을 한 번 거친 뒤 통화 화면으로 돌아온다
       if (res.status === 403) {
@@ -849,7 +853,7 @@ export default function CallPage() {
     } finally {
       tokenFetchInFlightRef.current = false;
     }
-  }, [activeProfileId, note, router]);
+  }, [activeProfileId, avatarMode, note, router]);
 
   useEffect(() => {
     setRecordedVideo(null);

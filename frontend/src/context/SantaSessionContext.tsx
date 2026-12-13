@@ -3,10 +3,12 @@
 
 import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
 import { ChildProfile, SantaReportData, SecretSantaNote } from "@/types/santa";
+import { DEFAULT_AVATAR_PROVIDER } from "@/lib/features";
 
 const STORAGE_PROFILES_KEY = "santa_mvp_profiles_v3";
 const STORAGE_ACTIVE_PROFILE_KEY = "santa_mvp_active_profile_v3";
 const STORAGE_REPORT_KEY = "santa_mvp_report_v2";
+const STORAGE_AVATAR_DEFAULT_MIGRATED_KEY = "santa_avatar_default_v2_loop";
 const SESSION_PARENT_UNLOCK_KEY = "santa_parent_unlocked_v1";
 const SESSION_COMMERCE_CACHE_KEY = "santa_commerce_status_v1";
 
@@ -24,7 +26,7 @@ export const DEFAULT_SANTA_NOTE: SecretSantaNote = {
   praise: "올해도 건강하고 밝게 자라며 친구들과 사이좋게 지낸 일",
   mission: "밤에 일찍 잠자리에 들고 스스로 깨끗이 양치질하기",
   giftHint: "크리스마스 깜짝 선물",
-  avatarProvider: "anam",
+  avatarProvider: DEFAULT_AVATAR_PROVIDER,
 };
 
 export const DEFAULT_SANTA_REPORT: SantaReportData = {
@@ -159,8 +161,25 @@ export function SantaSessionProvider({ children }: { children: React.ReactNode }
       if (savedProfiles) {
         const parsed = JSON.parse(savedProfiles) as ChildProfile[];
         if (Array.isArray(parsed) && parsed.length > 0) {
-          setProfiles(parsed);
+          // 기본 아바타가 anam -> loop로 바뀐 직후, 기존 브라우저에 저장된 구 기본값도 1회만 새 기본값으로 전환한다
+          const migrated = window.localStorage.getItem(STORAGE_AVATAR_DEFAULT_MIGRATED_KEY) === "1";
+          if (!migrated) {
+            const nextProfiles = parsed.map((p) => ({
+              ...p,
+              note: {
+                ...p.note,
+                avatarProvider: DEFAULT_AVATAR_PROVIDER,
+              },
+            }));
+            window.localStorage.setItem(STORAGE_PROFILES_KEY, JSON.stringify(nextProfiles));
+            window.localStorage.setItem(STORAGE_AVATAR_DEFAULT_MIGRATED_KEY, "1");
+            setProfiles(nextProfiles);
+          } else {
+            setProfiles(parsed);
+          }
         }
+      } else {
+        window.localStorage.setItem(STORAGE_AVATAR_DEFAULT_MIGRATED_KEY, "1");
       }
       const savedActiveId = window.localStorage.getItem(STORAGE_ACTIVE_PROFILE_KEY);
       if (savedActiveId) {

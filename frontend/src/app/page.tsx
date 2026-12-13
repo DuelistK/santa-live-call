@@ -43,7 +43,7 @@ import { HabitStampModal } from "@/components/HabitStampModal";
 import { SantaStoryIntro } from "@/components/SantaStoryIntro";
 import { BottomTabNav } from "@/components/BottomTabNav";
 import { BusinessFooter } from "@/components/BusinessFooter";
-import { SHOW_SUBSCRIPTIONS } from "@/lib/features";
+import { DEFAULT_AVATAR_PROVIDER, SHOW_SUBSCRIPTIONS } from "@/lib/features";
 
 const STORY_SEEN_STORAGE_KEY = "santa_story_intro_seen_v1";
 
@@ -539,7 +539,7 @@ export default function HomePage() {
         draft.praise.trim() || "친구들과 사이좋게 지내고 양보도 잘한 일",
       mission: draft.mission.trim() || "밤 9시 전에 스스로 잠자리에 들기",
       giftHint: draft.giftHint.trim() || "크리스마스 깜짝 선물",
-      avatarProvider: draft.avatarProvider || "anam",
+      avatarProvider: draft.avatarProvider || DEFAULT_AVATAR_PROVIDER,
     };
     setNote(cleaned);
     setIsSheetOpen(false);
@@ -1182,14 +1182,14 @@ export default function HomePage() {
                 <span className="text-[11px] text-[#DFBC68]">
                   {
                     AVATAR_MODE_OPTIONS.find(
-                      (m) => m.mode === (note.avatarProvider || "anam")
+                      (m) => m.mode === (note.avatarProvider || DEFAULT_AVATAR_PROVIDER)
                     )?.shortLabel
                   }
                 </span>
               </div>
               <div className="grid grid-cols-2 gap-2">
                 {AVATAR_MODE_OPTIONS.map((item) => {
-                  const active = (note.avatarProvider || "anam") === item.mode;
+                  const active = (note.avatarProvider || DEFAULT_AVATAR_PROVIDER) === item.mode;
                   return (
                     <button
                       key={item.mode}

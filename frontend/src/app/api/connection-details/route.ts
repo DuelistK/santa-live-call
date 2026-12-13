@@ -7,6 +7,7 @@ import { attachSessionCookie, getExistingSessionUser } from "@/lib/auth";
 import { DatabaseError } from "@/lib/db";
 import { authorizeCallSession } from "@/lib/payments/service";
 import { hasCurrentTermsAgreement, termsAgreementRequiredResponse } from "@/lib/terms";
+import { DEFAULT_AVATAR_PROVIDER, PRODUCTION_AVATAR_PROVIDER } from "@/lib/features";
 
 const ALLOWED_AVATAR_PROVIDERS = new Set<SantaAvatarMode>(["anam", "simli", "hybrid", "loop"]);
 
@@ -23,10 +24,13 @@ function cleanAge(raw: unknown): string {
 }
 
 function cleanAvatarProvider(raw: unknown): SantaAvatarMode {
+  if (process.env.NODE_ENV === "production" && PRODUCTION_AVATAR_PROVIDER) {
+    return PRODUCTION_AVATAR_PROVIDER;
+  }
   if (typeof raw === "string" && ALLOWED_AVATAR_PROVIDERS.has(raw as SantaAvatarMode)) {
     return raw as SantaAvatarMode;
   }
-  return "anam";
+  return DEFAULT_AVATAR_PROVIDER;
 }
 
 export async function POST(req: NextRequest) {
@@ -109,7 +113,7 @@ export async function POST(req: NextRequest) {
     const auth = await authorizeCallSession({
       userId: user.id,
       roomName,
-      avatarProvider: metadata.avatarProvider || "anam",
+      avatarProvider: metadata.avatarProvider || DEFAULT_AVATAR_PROVIDER,
       childProfileId: body.childProfileId || "default",
     });
 
@@ -154,7 +158,7 @@ export async function POST(req: NextRequest) {
       praise: metadata.praise,
       mission: metadata.mission,
       giftHint: metadata.giftHint,
-      avatarProvider: metadata.avatarProvider || "anam",
+      avatarProvider: metadata.avatarProvider || DEFAULT_AVATAR_PROVIDER,
       callSessionId: auth.session.id,
       maxDurationSec: String(auth.balance.availableSeconds),
     };
