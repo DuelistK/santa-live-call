@@ -10,12 +10,14 @@ const STORAGE_ACTIVE_PROFILE_KEY = "santa_mvp_active_profile_v3";
 const STORAGE_REPORT_KEY = "santa_mvp_report_v2";
 const STORAGE_AVATAR_DEFAULT_MIGRATED_KEY = "santa_avatar_default_v2_loop";
 const SESSION_PARENT_UNLOCK_KEY = "santa_parent_unlocked_v1";
-const SESSION_COMMERCE_CACHE_KEY = "santa_commerce_status_v1";
+const SESSION_COMMERCE_CACHE_KEY = "santa_commerce_status_v2";
 
 export interface CachedCommerceStatus {
   loaded: boolean;
   hasPremiumContent: boolean;
   hasPaidPass: boolean;
+  /** 30분(1800초) 이상 유료 구매자 전용: 산타 육아 치트키 영상 6종 무제한 */
+  hasParentingClips: boolean;
   availableSeconds: number;
   availableCalls: number;
   availableLetters: number;
@@ -103,6 +105,7 @@ const DEFAULT_COMMERCE_STATUS: CachedCommerceStatus = {
   loaded: false,
   hasPremiumContent: false,
   hasPaidPass: false,
+  hasParentingClips: false,
   availableSeconds: 0,
   availableCalls: 0,
   availableLetters: 0,
@@ -134,20 +137,31 @@ export function SantaSessionProvider({ children }: { children: React.ReactNode }
           letterThemeRank?: number;
           hasPremiumContent?: boolean;
         };
-        orders?: Array<{ status?: string }>;
+        orders?: Array<{
+          status?: string;
+          productSnapshot?: { grantSeconds?: number };
+        }>;
       };
       const hasPremiumContent = Boolean(data?.balance?.hasPremiumContent);
-      const hasPaidPass = Boolean(
-        hasPremiumContent || data?.orders?.some((o) => o.status === "paid")
+      const paidOrders = Array.isArray(data?.orders)
+        ? data.orders.filter((o) => o.status === "paid")
+        : [];
+      const hasPaidPass = Boolean(hasPremiumContent || paidOrders.length > 0);
+      const totalPaidSeconds = paidOrders.reduce(
+        (sum, o) => sum + Math.max(0, Number(o.productSnapshot?.grantSeconds || 0)),
+        0
       );
+      const letterThemeRank = Number(data?.balance?.letterThemeRank || 0);
+      const hasParentingClips = Boolean(letterThemeRank >= 2 || totalPaidSeconds >= 1800);
       const next: CachedCommerceStatus = {
         loaded: true,
         hasPremiumContent,
         hasPaidPass,
+        hasParentingClips,
         availableSeconds: Number(data?.balance?.availableSeconds || 0),
         availableCalls: Number(data?.balance?.availableCalls || 0),
         availableLetters: Number(data?.balance?.availableLetters || 0),
-        letterThemeRank: Number(data?.balance?.letterThemeRank || 0),
+        letterThemeRank,
       };
       setCommerceStatus(next);
       try {
@@ -213,6 +227,7 @@ export function SantaSessionProvider({ children }: { children: React.ReactNode }
             loaded: true,
             hasPremiumContent: Boolean(parsedCommerce.hasPremiumContent),
             hasPaidPass: Boolean(parsedCommerce.hasPaidPass),
+            hasParentingClips: Boolean(parsedCommerce.hasParentingClips),
             availableSeconds: Number(parsedCommerce.availableSeconds || 0),
             availableCalls: Number(parsedCommerce.availableCalls || 0),
             availableLetters: Number(parsedCommerce.availableLetters || 0),

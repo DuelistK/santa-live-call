@@ -81,10 +81,57 @@ function savingsVsSmaller(p: Product, list: Product[]) {
   };
 }
 
-/** 이용권에 든 산타 편지 수와 프리미엄 편지지 */
+/** 이용권에 든 산타 목소리 답장 편지 수와 프리미엄 편지지 */
 const LETTER_THEME_NAMES = ["", "황금 왁스실", "황금 왁스실·오로라 특급"];
 function formatLetterThemes(p: Product) {
   return LETTER_THEME_NAMES[p.letterThemeRank] || "";
+}
+
+/** 30분(1800초) 이상 일회성 이용권인지 여부 (육아 치트키 산타 영상 6종 전용 특전 기준) */
+function includesParentingClips(p: Product): boolean {
+  return p.grantSeconds >= 1800;
+}
+
+/** 일회성 이용권(5분·10분·30분)별 실제 포함 혜택을 중복 없이 명확하게 정리 */
+function buildOneTimeBenefitBullets(p: Product): Array<{ text: string; highlight?: boolean }> {
+  const mins = Math.floor(p.grantSeconds / 60);
+  const items: Array<{ text: string; highlight?: boolean }> = [];
+
+  if (p.grantSeconds >= 1800) {
+    items.push({
+      text: `산타 1:1 실시간 영상통화 ${mins}분 (매일 나눠 통화 · 형제자매 공유)`,
+    });
+    items.push({
+      text: "육아 치트키 산타 영상 메시지 6종 무제한 (양치·취침·식사·정리·사이좋게·칭찬)",
+      highlight: true,
+    });
+  } else {
+    items.push({
+      text: `산타 1:1 실시간 영상통화 ${mins}분 (여러 번 나눠서 통화 가능)`,
+    });
+  }
+
+  if (p.grantLetterCount > 0) {
+    const theme = formatLetterThemes(p);
+    items.push({
+      text: theme
+        ? `산타 목소리 답장 편지 ${p.grantLetterCount}통 (직접 읽어줘요 · ${theme})`
+        : `산타 목소리 답장 편지 ${p.grantLetterCount}통 (산타가 직접 읽어줘요)`,
+    });
+  }
+
+  if (p.premiumContent) {
+    items.push({
+      text: "크리스마스 이브 실시간 산타 썰매 추적 (12/24~25)",
+      highlight: !includesParentingClips(p),
+    });
+  }
+
+  items.push({
+    text: "공식 착한 어린이 임명장 + 비밀 리포트 · 하이라이트 영상 저장",
+  });
+
+  return items;
 }
 
 function formatGrantLabel(p: Product) {
@@ -123,7 +170,8 @@ function StoreContent() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
-  const [pickedOneTimeId, setPickedOneTimeId] = useState<string>(RECOMMENDED_PRODUCT_ID);
+  const initialPick = searchParams.get("pick") || RECOMMENDED_PRODUCT_ID;
+  const [pickedOneTimeId, setPickedOneTimeId] = useState<string>(initialPick);
   const [showCompare, setShowCompare] = useState(false);
   const [showGate, setShowGate] = useState(false);
   const [pendingProductId, setPendingProductId] = useState<string | null>(null);
@@ -230,7 +278,7 @@ function StoreContent() {
             연결 실패나 대화 시작 전 종료는 시간이 차감되지 않아요.
           </p>
 
-          {balance && (
+          {balance && (balance.availableSeconds > 0 || balance.availableCalls > 0) && (
             <div className="rounded-2xl bg-[#121C30]/90 border border-[#DFBC68]/25 px-4 py-3 flex items-center justify-between">
               <div className="flex items-center gap-2 text-xs text-[#C9C1B0]">
                 <Clock className="w-4 h-4 text-[#DFBC68]" />
@@ -346,6 +394,12 @@ function StoreContent() {
                             {saving.short}
                           </span>
                         )}
+                        {includesParentingClips(p) && (
+                          <p className="text-[10px] font-bold text-[#EDD18B] flex items-center gap-0.5">
+                            <Sparkles className="w-2.5 h-2.5 text-[#DFBC68] shrink-0" />
+                            <span>육아 영상 6종</span>
+                          </p>
+                        )}
                         {p.premiumContent && (
                           <p className="text-[10px] font-bold text-[#F2DA9A] flex items-center gap-0.5">
                             <Crown className="w-2.5 h-2.5 text-[#DFBC68] shrink-0" />
@@ -353,8 +407,13 @@ function StoreContent() {
                           </p>
                         )}
                         {p.grantLetterCount > 0 && (
-                          <p className={`text-[10px] ${p.letterThemeRank > 0 ? "text-[#F7F2E7]/90 font-semibold" : "text-[#C9C1B0]/65"}`}>
-                            편지 {p.grantLetterCount}통
+                          <p className={`text-[10px] ${p.letterThemeRank > 0 ? "text-[#F7F2E7]/90 font-semibold" : "text-[#C9C1B0]/85"}`}>
+                            목소리 편지 {p.grantLetterCount}통
+                          </p>
+                        )}
+                        {!p.premiumContent && !includesParentingClips(p) && (
+                          <p className="text-[10px] text-[#C9C1B0]/75">
+                            임명장·리포트
                           </p>
                         )}
                       </div>
@@ -436,22 +495,30 @@ function StoreContent() {
                   )}
                 </div>
 
-                <ul className="space-y-1">
-                  {product.features.slice(0, 3).map((feat) => (
-                    <li
-                      key={feat}
-                      className="flex items-start gap-1.5 text-[11px] text-[#F7F2E7]/85"
-                    >
-                      <Check className="w-3.5 h-3.5 text-[#DFBC68] shrink-0 mt-0.5" />
-                      <span>{feat}</span>
-                    </li>
-                  ))}
-                  {activeTab === "one_time" && (
-                    <li className="flex items-start gap-1.5 text-[11px] text-[#EDD18B] font-medium">
-                      <Check className="w-3.5 h-3.5 text-[#DFBC68] shrink-0 mt-0.5" />
-                      <span>육아 치트키 산타 영상 6종 무제한 + 착한 어린이 임명장 포함</span>
-                    </li>
-                  )}
+                <ul className="space-y-1.5">
+                  {activeTab === "one_time"
+                    ? buildOneTimeBenefitBullets(product).map((item) => (
+                        <li
+                          key={item.text}
+                          className={`flex items-start gap-1.5 text-[11px] leading-snug break-keep ${
+                            item.highlight
+                              ? "text-[#EDD18B] font-semibold"
+                              : "text-[#F7F2E7]/88"
+                          }`}
+                        >
+                          <Check className="w-3.5 h-3.5 text-[#DFBC68] shrink-0 mt-0.5" />
+                          <span>{item.text}</span>
+                        </li>
+                      ))
+                    : product.features.slice(0, 4).map((feat) => (
+                        <li
+                          key={feat}
+                          className="flex items-start gap-1.5 text-[11px] text-[#F7F2E7]/85"
+                        >
+                          <Check className="w-3.5 h-3.5 text-[#DFBC68] shrink-0 mt-0.5" />
+                          <span>{feat}</span>
+                        </li>
+                      ))}
                 </ul>
 
                 {product.billingCycle !== "none" && (
@@ -531,16 +598,17 @@ function StoreContent() {
               {selectedProduct.description}
             </p>
 
-            {selectedProduct.features.length > 0 && (
-              <ul className="space-y-1.5 rounded-xl bg-[#0A1120]/60 border border-white/5 p-3">
-                {selectedProduct.features.map((feat) => (
-                  <li key={feat} className="flex items-start gap-1.5 text-[11px] text-[#F7F2E7]/90">
-                    <Check className="w-3.5 h-3.5 text-[#DFBC68] shrink-0 mt-0.5" />
-                    <span>{feat}</span>
-                  </li>
-                ))}
-              </ul>
-            )}
+            <ul className="space-y-1.5 rounded-xl bg-[#0A1120]/60 border border-white/5 p-3">
+              {(selectedProduct.billingCycle === "none"
+                ? buildOneTimeBenefitBullets(selectedProduct).map((b) => b.text)
+                : selectedProduct.features
+              ).map((feat) => (
+                <li key={feat} className="flex items-start gap-1.5 text-[11px] text-[#F7F2E7]/90 leading-snug break-keep">
+                  <Check className="w-3.5 h-3.5 text-[#DFBC68] shrink-0 mt-0.5" />
+                  <span>{feat}</span>
+                </li>
+              ))}
+            </ul>
 
             <div className="rounded-xl bg-[#0A1120] border border-white/10 p-3.5 space-y-2 text-xs">
               <div className="flex justify-between">
@@ -564,7 +632,7 @@ function StoreContent() {
                 </div>
               )}
               <div className="flex justify-between">
-                <span className="text-[#C9C1B0]">산타 편지</span>
+                <span className="text-[#C9C1B0]">목소리 답장 편지</span>
                 <span className="font-semibold text-[#F7F2E7]">
                   {selectedProduct.grantLetterCount > 0
                     ? [`${selectedProduct.grantLetterCount}통`, formatLetterThemes(selectedProduct)]
@@ -574,13 +642,19 @@ function StoreContent() {
                 </span>
               </div>
               <div className="flex justify-between">
+                <span className="text-[#C9C1B0]">육아 치트키 영상 6종</span>
+                <span className={`font-semibold ${includesParentingClips(selectedProduct) ? "text-[#EDD18B]" : "text-[#C9C1B0]/60"}`}>
+                  {includesParentingClips(selectedProduct) ? "무제한 포함" : "30분권 전용"}
+                </span>
+              </div>
+              <div className="flex justify-between">
                 <span className="text-[#C9C1B0]">이브 산타 추적</span>
                 <span className="font-semibold text-[#F7F2E7]">
                   {selectedProduct.premiumContent ? "포함" : "-"}
                 </span>
               </div>
               <div className="flex justify-between">
-                <span className="text-[#C9C1B0]">착한 어린이 임명장</span>
+                <span className="text-[#C9C1B0]">임명장 · 리포트 · 영상 저장</span>
                 <span className="font-semibold text-[#F7F2E7]">포함</span>
               </div>
             </div>
@@ -743,14 +817,14 @@ function StoreContent() {
                     })}
                   </tr>
                   <tr>
-                    <td className="py-2.5 pr-2 text-[#C9C1B0]">산타 편지</td>
+                    <td className="py-2.5 pr-2 text-[#C9C1B0]">목소리 답장 편지</td>
                     {compareProducts.map((p) => {
                       const highlight = p.id === RECOMMENDED_PRODUCT_ID || p.id === BEST_VALUE_PRODUCT_ID;
                       return (
                         <td
                           key={p.id}
                           className={`py-2.5 px-2 text-center tabular-nums ${
-                            highlight ? "bg-[#DFBC68]/[0.07] font-bold text-[#F7F2E7]" : "text-[#C9C1B0]/75"
+                            highlight ? "bg-[#DFBC68]/[0.07] font-bold text-[#F7F2E7]" : "text-[#C9C1B0]/85"
                           }`}
                         >
                           {p.grantLetterCount > 0 ? `${p.grantLetterCount}통` : <span className="text-[#C9C1B0]/25">-</span>}
@@ -774,6 +848,44 @@ function StoreContent() {
                           ) : (
                             <span className="text-[#C9C1B0]/25">-</span>
                           )}
+                        </td>
+                      );
+                    })}
+                  </tr>
+                  <tr>
+                    <td className="py-2.5 pr-2 text-[#C9C1B0]">육아 치트키 영상 6종</td>
+                    {compareProducts.map((p) => {
+                      const highlight = p.id === RECOMMENDED_PRODUCT_ID || p.id === BEST_VALUE_PRODUCT_ID;
+                      return (
+                        <td
+                          key={p.id}
+                          className={`py-2.5 px-2 text-center ${highlight ? "bg-[#DFBC68]/[0.07]" : ""}`}
+                        >
+                          {includesParentingClips(p) ? (
+                            <span className="inline-flex items-center justify-center gap-0.5 font-bold text-[#EDD18B]">
+                              <Check className="w-3 h-3 text-[#DFBC68]" />
+                              무제한
+                            </span>
+                          ) : (
+                            <span className="text-[#C9C1B0]/25">-</span>
+                          )}
+                        </td>
+                      );
+                    })}
+                  </tr>
+                  <tr>
+                    <td className="py-2.5 pr-2 text-[#C9C1B0]">비밀 리포트 · 영상 저장</td>
+                    {compareProducts.map((p) => {
+                      const highlight = p.id === RECOMMENDED_PRODUCT_ID || p.id === BEST_VALUE_PRODUCT_ID;
+                      return (
+                        <td
+                          key={p.id}
+                          className={`py-2.5 px-2 text-center ${highlight ? "bg-[#DFBC68]/[0.07]" : ""}`}
+                        >
+                          <span className="inline-flex items-center justify-center gap-0.5 font-bold text-[#EDD18B]">
+                            <Check className="w-3 h-3 text-[#DFBC68]" />
+                            포함
+                          </span>
                         </td>
                       );
                     })}

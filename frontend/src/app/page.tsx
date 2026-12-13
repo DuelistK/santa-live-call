@@ -610,33 +610,51 @@ export default function HomePage() {
 
       {/* 스크롤 가능한 메인 홈 본문 */}
       <div className="relative z-10 flex-1 overflow-y-auto px-5 pt-5 pb-6 space-y-5">
-        {/* 상단 헤더: 보유 영상통화 시간 + 충전 진입 + 보호자 설정 메뉴 */}
+        {/* 상단 헤더: 첫 방문자는 '이용권 · 혜택' 바로 보기(게이트 없이 구경), 보유 시 잔여 시간 + 충전 */}
         <header className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 min-w-0">
-            <button
-              type="button"
-              onClick={() => requestOpenParentFeature("account")}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full glass-pill hover:border-[#DFBC68]/45 text-xs font-medium text-[#F7F2E7] transition cursor-pointer active:scale-95"
-            >
-              <Clock className="w-3.5 h-3.5 text-[#DFBC68] shrink-0" />
-              <span className="tabular-nums font-semibold">
-                {balance ? formatBalanceTime(balance.availableSeconds) : "···"}
-              </span>
-              {balance && balance.availableCalls > 0 && (
-                <span className="text-[10px] text-[#EDD18B] pl-1 border-l border-white/15">
-                  {balance.availableCalls}회
-                </span>
-              )}
-            </button>
+            {!balance ? (
+              <div
+                aria-hidden="true"
+                className="h-[30px] w-28 rounded-full bg-white/[0.06] border border-white/[0.08] animate-pulse"
+              />
+            ) : balance.availableSeconds === 0 && balance.availableCalls === 0 ? (
+              <button
+                type="button"
+                onClick={() => router.push("/store")}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#DFBC68]/16 hover:bg-[#DFBC68]/26 border border-[#DFBC68]/45 text-xs font-semibold text-[#F2DA9A] transition cursor-pointer active:scale-95 shrink-0"
+              >
+                <Sparkles className="w-3.5 h-3.5 text-[#DFBC68] shrink-0" />
+                <span>이용권 · 혜택</span>
+              </button>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={() => requestOpenParentFeature("account")}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full glass-pill hover:border-[#DFBC68]/45 text-xs font-medium text-[#F7F2E7] transition cursor-pointer active:scale-95"
+                >
+                  <Clock className="w-3.5 h-3.5 text-[#DFBC68] shrink-0" />
+                  <span className="tabular-nums font-semibold">
+                    {formatBalanceTime(balance.availableSeconds)}
+                  </span>
+                  {balance.availableCalls > 0 && (
+                    <span className="text-[10px] text-[#EDD18B] pl-1 border-l border-white/15">
+                      {balance.availableCalls}회
+                    </span>
+                  )}
+                </button>
 
-            <button
-              type="button"
-              onClick={() => requestOpenParentFeature("store")}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-[#DFBC68]/18 hover:bg-[#DFBC68]/28 border border-[#DFBC68]/45 text-[11px] font-semibold text-[#F2DA9A] transition cursor-pointer active:scale-95 shrink-0"
-            >
-              <Plus className="w-3 h-3" />
-              <span>충전</span>
-            </button>
+                <button
+                  type="button"
+                  onClick={() => router.push("/store")}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-[#DFBC68]/18 hover:bg-[#DFBC68]/28 border border-[#DFBC68]/45 text-[11px] font-semibold text-[#F2DA9A] transition cursor-pointer active:scale-95 shrink-0"
+                >
+                  <Plus className="w-3 h-3" />
+                  <span>충전</span>
+                </button>
+              </>
+            )}
           </div>
 
           <button
@@ -884,7 +902,7 @@ export default function HomePage() {
           </button>
         </section>
 
-        {/* 산타 육아 치트키: 상황별 15초 산타 영상 메시지 6종 (유료 이용권 구매자 무제한 보너스 · 통화 시간 차감 0초) */}
+        {/* 산타 육아 치트키: 상황별 15초 산타 영상 메시지 6종 (30분 이상 이용권 구매자 무제한 전용 · 통화 시간 차감 0초) */}
         <section className="rounded-[22px] bg-[#121C30]/92 border border-[#F6E8C6]/12 p-4 space-y-3">
           <div className="flex items-start justify-between gap-2">
             <div className="space-y-0.5 min-w-0">
@@ -895,25 +913,25 @@ export default function HomePage() {
                 </h2>
               </div>
               <p className="text-[11px] text-[#C9C1B0]">
-                양치·취침·식사할 때 통화 시간 차감 없이 바로 틀어주세요
+                양치·취침·식사할 때 통화 시간 차감 없이 바로 틀어주세요 (30분 이상 이용권)
               </p>
             </div>
             {commerceStatus.loaded && (
               <span
                 className={`shrink-0 text-[10px] font-bold px-2 py-0.5 rounded-full border ${
-                  commerceStatus.hasPaidPass
+                  commerceStatus.hasParentingClips
                     ? "bg-emerald-500/15 border-emerald-400/35 text-emerald-300"
                     : "bg-[#DFBC68]/15 border-[#DFBC68]/35 text-[#EDD18B]"
                 }`}
               >
-                {commerceStatus.hasPaidPass ? "무제한 열림" : "이용권 특전"}
+                {commerceStatus.hasParentingClips ? "무제한 열림" : "30분권 특전"}
               </span>
             )}
           </div>
 
           <div className="grid grid-cols-2 gap-2">
             {PARENTING_CHEAT_CLIPS.map((clip) => {
-              const isLocked = commerceStatus.loaded && !commerceStatus.hasPaidPass;
+              const isLocked = commerceStatus.loaded && !commerceStatus.hasParentingClips;
               return (
                 <button
                   key={clip.id}
@@ -2056,9 +2074,9 @@ export default function HomePage() {
 
       <SantaClipPlayerModal
         clip={activeClip}
-        locked={Boolean(activeClip && !activeClip.free && !commerceStatus.hasPaidPass)}
+        locked={Boolean(activeClip && !activeClip.free && !commerceStatus.hasParentingClips)}
         onClose={() => setActiveClip(null)}
-        onUnlockClick={() => requestOpenParentFeature("store")}
+        onUnlockClick={() => router.push("/store?pick=prod_time_30m")}
         onStartLiveCall={handleImmediateCall}
       />
 

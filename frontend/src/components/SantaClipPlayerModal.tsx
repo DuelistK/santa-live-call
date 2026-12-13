@@ -261,7 +261,7 @@ export function SantaClipPlayerModal({
             <div className="space-y-1">
               <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#DFBC68]/15 border border-[#DFBC68]/30 text-[10.5px] font-bold text-[#EDD18B]">
                 <Lock className="w-3 h-3" />
-                <span>이용권 구매자 무제한 특전</span>
+                <span>30분 이상 이용권 전용 특전</span>
               </span>
               <h2 className="font-story text-lg font-bold text-[#F7F2E7]">
                 {clip.title}
@@ -288,8 +288,8 @@ export function SantaClipPlayerModal({
           </div>
 
           <p className="text-[11.5px] text-[#C9C1B0] leading-relaxed break-keep">
-            5분권을 포함한 모든 통화 이용권을 구매하시면{" "}
-            <strong className="text-[#EDD18B]">육아 치트키 산타 영상 6종</strong>을
+            <strong className="text-[#EDD18B]">30분 이상 통화 이용권</strong>을 구매하시면{" "}
+            <strong className="text-[#EDD18B]">육아 치트키 산타 영상 메시지 6종</strong>을
             통화 시간 차감 없이 언제든 무제한 재생할 수 있어요.
           </p>
 
@@ -303,7 +303,7 @@ export function SantaClipPlayerModal({
               className="w-full h-11 rounded-full bg-[#DFBC68] hover:bg-[#e8ca7e] text-[#0A1120] font-bold text-xs flex items-center justify-center gap-1.5 transition cursor-pointer active:scale-[0.98]"
             >
               <Sparkles className="w-3.5 h-3.5" />
-              <span>이용권 보고 6종 모두 열기</span>
+              <span>30분 이용권 보고 6종 모두 열기</span>
             </button>
             <button
               type="button"

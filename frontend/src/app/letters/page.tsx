@@ -233,7 +233,7 @@ export default function LettersPage() {
             산타에게 편지 쓰기
           </h1>
           <p className="text-xs text-[#C9C1B0]">
-            {childName}의 소원과 하고 싶은 이야기를 적으면 산타할아버지가 직접 답장을 보내줘요.
+            {childName}의 소원을 적으면 산타할아버지가 답장을 쓰고 목소리로 직접 읽어줘요.
           </p>
         </header>
 
@@ -265,7 +265,7 @@ export default function LettersPage() {
           <section className="rounded-[22px] bg-[#121C30]/95 border border-[#DFBC68]/25 p-5 space-y-3 text-center shadow-lg">
             <Lock className="w-6 h-6 text-[#DFBC68] mx-auto" />
             <p className="text-sm font-bold text-[#F7F2E7]">
-              {letters.length > 0 ? "보낼 수 있는 편지를 다 썼어요" : "산타 편지는 이용권에 들어 있어요"}
+              {letters.length > 0 ? "보낼 수 있는 편지를 다 썼어요" : "산타 목소리 답장 편지는 이용권에 들어 있어요"}
             </p>
             <p className="text-[11px] text-[#C9C1B0] leading-relaxed">
               5분권 1통 · 10분권 2통 · 30분권 3통

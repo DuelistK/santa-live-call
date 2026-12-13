@@ -231,7 +231,9 @@ export default function MyPage() {
   const childDisplayName =
     note.childName && note.childName !== "우리 아이" ? note.childName : "이름 미입력";
 
-  const benefitLabel = commerceStatus.hasPremiumContent
+  const benefitLabel = commerceStatus.hasParentingClips
+    ? "육아 영상 · 이브 · 임명장"
+    : commerceStatus.hasPremiumContent
     ? "이브 특전 · 임명장"
     : commerceStatus.hasPaidPass
     ? "임명장 해금"
