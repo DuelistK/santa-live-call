@@ -208,6 +208,190 @@ input:focus-visible {
   animation: twinkleStar 2.8s ease-in-out infinite;
 }
 
+/* 산타링(SantaRing) 첫 진입 시그니처 브랜드 스플래시 모션 */
+@keyframes splashAurora {
+  0% {
+    opacity: 0.35;
+    transform: translate3d(-50%, -8px, 0) scale(0.92);
+  }
+  100% {
+    opacity: 0.95;
+    transform: translate3d(-50%, 0, 0) scale(1.06);
+  }
+}
+
+.animate-splash-aurora {
+  animation: splashAurora 1.8s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes splashGlow {
+  0% {
+    opacity: 0;
+    transform: translate3d(-50%, -50%, 0) scale(0.65);
+  }
+  60% {
+    opacity: 1;
+    transform: translate3d(-50%, -50%, 0) scale(1.08);
+  }
+  100% {
+    opacity: 0.82;
+    transform: translate3d(-50%, -50%, 0) scale(1);
+  }
+}
+
+.animate-splash-glow {
+  animation: splashGlow 1.35s cubic-bezier(0.16, 1, 0.3, 1) 0.15s both;
+}
+
+/* 바깥 황금 링이 한 번에 매끄럽게 그려짐 (r=62 → 원주 약 390) */
+@keyframes splashOrbitDraw {
+  0% {
+    stroke-dasharray: 390;
+    stroke-dashoffset: 390;
+    opacity: 0.25;
+  }
+  100% {
+    stroke-dasharray: 390;
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+}
+
+.animate-splash-orbit-draw {
+  stroke-dasharray: 390;
+  stroke-dashoffset: 390;
+  animation: splashOrbitDraw 0.95s cubic-bezier(0.16, 1, 0.3, 1) 0.08s forwards;
+}
+
+/* 12시 북극성 점등 */
+@keyframes splashStarAppear {
+  0% {
+    opacity: 0;
+    transform: scale(0.35);
+  }
+  65% {
+    opacity: 1;
+    transform: scale(1.12);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.animate-splash-star {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: splashStarAppear 0.68s cubic-bezier(0.16, 1, 0.3, 1) 0.38s both;
+}
+
+/* 황금 썰매 방울의 절제된 진자 울림 (자연 감쇠) */
+@keyframes splashBellRing {
+  0% {
+    opacity: 0;
+    transform: scale(0.86) rotate(0deg);
+  }
+  18% {
+    opacity: 1;
+    transform: scale(1) rotate(-11deg);
+  }
+  38% {
+    transform: scale(1) rotate(8.5deg);
+  }
+  58% {
+    transform: scale(1) rotate(-4.5deg);
+  }
+  78% {
+    transform: scale(1) rotate(2deg);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) rotate(0deg);
+  }
+}
+
+.animate-splash-bell-ring {
+  animation: splashBellRing 1.15s cubic-bezier(0.22, 1, 0.36, 1) 0.24s both;
+}
+
+/* 방울이 울리며 퍼지는 황금 음파 링 */
+@keyframes splashRingWave {
+  0% {
+    opacity: 0;
+    transform: scale(0.82);
+  }
+  18% {
+    opacity: 0.72;
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.92);
+  }
+}
+
+.animate-splash-ring-1 {
+  opacity: 0;
+  animation: splashRingWave 1.2s cubic-bezier(0.16, 1, 0.3, 1) 0.42s both;
+}
+
+.animate-splash-ring-2 {
+  opacity: 0;
+  animation: splashRingWave 1.3s cubic-bezier(0.16, 1, 0.3, 1) 0.64s both;
+}
+
+/* 중심에서 퍼지는 별빛 가루 */
+@keyframes splashSparkDrift {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 0, 0) scale(0.35);
+  }
+  20% {
+    opacity: 0.95;
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(var(--spark-x), var(--spark-y), 0) scale(1);
+  }
+}
+
+.animate-splash-spark {
+  opacity: 0;
+  animation: splashSparkDrift 1.15s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+/* SantaRing 워드마크 포커스 리빌 */
+@keyframes splashWordmarkReveal {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0);
+    filter: blur(5px);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+    filter: blur(0px);
+  }
+}
+
+.animate-splash-wordmark {
+  animation: splashWordmarkReveal 0.78s cubic-bezier(0.16, 1, 0.3, 1) 0.46s both;
+}
+
+@keyframes splashHintFade {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.animate-splash-hint {
+  animation: splashHintFade 0.55s ease-out 0.72s both;
+}
+
 /* 동작 줄이기 환경설정(prefers-reduced-motion) 존중 */
 @media (prefers-reduced-motion: reduce) {
   .animate-snow-drift,
@@ -220,10 +404,31 @@ input:focus-visible {
   .animate-aurora-breathe,
   .animate-orbit-slow,
   .animate-orbit-reverse,
+  .animate-splash-aurora,
+  .animate-splash-glow,
+  .animate-splash-orbit-draw,
+  .animate-splash-star,
+  .animate-splash-bell-ring,
+  .animate-splash-ring-1,
+  .animate-splash-ring-2,
+  .animate-splash-spark,
+  .animate-splash-wordmark,
+  .animate-splash-hint,
   .animate-pulse,
   .animate-ping {
     animation: none !important;
     transition: none !important;
+  }
+
+  .animate-splash-orbit-draw {
+    stroke-dashoffset: 0 !important;
+    opacity: 1 !important;
+  }
+
+  .animate-splash-ring-1,
+  .animate-splash-ring-2,
+  .animate-splash-spark {
+    opacity: 0 !important;
   }
 }
 
