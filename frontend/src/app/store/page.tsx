@@ -446,6 +446,12 @@ function StoreContent() {
                       <span>{feat}</span>
                     </li>
                   ))}
+                  {activeTab === "one_time" && (
+                    <li className="flex items-start gap-1.5 text-[11px] text-[#EDD18B] font-medium">
+                      <Check className="w-3.5 h-3.5 text-[#DFBC68] shrink-0 mt-0.5" />
+                      <span>육아 치트키 산타 영상 6종 무제한 + 착한 어린이 임명장 포함</span>
+                    </li>
+                  )}
                 </ul>
 
                 {product.billingCycle !== "none" && (

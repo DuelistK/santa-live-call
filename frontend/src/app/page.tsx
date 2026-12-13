@@ -20,6 +20,7 @@ import {
   BrainCircuit,
   PencilLine,
   Volume2,
+  Play,
   Square,
   SlidersHorizontal,
   BookOpen,
@@ -43,6 +44,12 @@ import { HabitStampModal } from "@/components/HabitStampModal";
 import { SantaStoryIntro } from "@/components/SantaStoryIntro";
 import { BottomTabNav } from "@/components/BottomTabNav";
 import { BusinessFooter } from "@/components/BusinessFooter";
+import { SantaClipPlayerModal } from "@/components/SantaClipPlayerModal";
+import {
+  FREE_PREVIEW_CLIP,
+  PARENTING_CHEAT_CLIPS,
+  type SantaVoiceClip,
+} from "@/lib/santaClips";
 import { DEFAULT_AVATAR_PROVIDER, SHOW_SUBSCRIPTIONS } from "@/lib/features";
 
 const STORY_SEEN_STORAGE_KEY = "santa_story_intro_seen_v1";
@@ -304,6 +311,7 @@ export default function HomePage() {
   const [showStampModal, setShowStampModal] = useState(false);
   const [showIncomingPicker, setShowIncomingPicker] = useState(false);
   const [showLabSheet, setShowLabSheet] = useState(false);
+  const [activeClip, setActiveClip] = useState<SantaVoiceClip | null>(null);
   const [daysToChristmas, setDaysToChristmas] = useState<number | null>(null);
   const balance = commerceStatus.loaded ? commerceStatus : null;
   const [claimedAdventDays, setClaimedAdventDays] = useState<number[]>([]);
@@ -799,6 +807,79 @@ export default function HomePage() {
                 <span>{hasCustomName ? "비밀 수첩 수정" : "아이 정보 적기"}</span>
               </button>
             </div>
+
+            <button
+              type="button"
+              onClick={() => setActiveClip(FREE_PREVIEW_CLIP)}
+              className="w-full h-10 rounded-full bg-[#121C30]/85 hover:bg-[#182542] border border-[#DFBC68]/30 text-[11.5px] font-semibold text-[#EDD18B] flex items-center justify-center gap-1.5 transition cursor-pointer active:scale-[0.98]"
+            >
+              <Play className="w-3.5 h-3.5 text-[#DFBC68] fill-current" />
+              <span>산타 목소리 · 영상 10초 무료 맛보기</span>
+            </button>
+          </div>
+        </section>
+
+        {/* 산타 육아 치트키: 상황별 15초 산타 영상 메시지 6종 (유료 이용권 구매자 무제한 보너스 · 통화 시간 차감 0초) */}
+        <section className="rounded-[22px] bg-[#121C30]/92 border border-[#F6E8C6]/12 p-4 space-y-3">
+          <div className="flex items-start justify-between gap-2">
+            <div className="space-y-0.5 min-w-0">
+              <div className="flex items-center gap-1.5">
+                <Sparkles className="w-3.5 h-3.5 text-[#DFBC68] shrink-0" />
+                <h2 className="font-story text-sm font-bold text-[#F7F2E7]">
+                  산타 육아 치트키 영상 6종
+                </h2>
+              </div>
+              <p className="text-[11px] text-[#C9C1B0]">
+                양치·취침·식사할 때 통화 시간 차감 없이 바로 틀어주세요
+              </p>
+            </div>
+            {commerceStatus.loaded && (
+              <span
+                className={`shrink-0 text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                  commerceStatus.hasPaidPass
+                    ? "bg-emerald-500/15 border-emerald-400/35 text-emerald-300"
+                    : "bg-[#DFBC68]/15 border-[#DFBC68]/35 text-[#EDD18B]"
+                }`}
+              >
+                {commerceStatus.hasPaidPass ? "무제한 열림" : "이용권 특전"}
+              </span>
+            )}
+          </div>
+
+          <div className="grid grid-cols-2 gap-2">
+            {PARENTING_CHEAT_CLIPS.map((clip) => {
+              const isLocked = commerceStatus.loaded && !commerceStatus.hasPaidPass;
+              return (
+                <button
+                  key={clip.id}
+                  type="button"
+                  onClick={() => setActiveClip(clip)}
+                  className="p-3 rounded-2xl bg-[#0A1120]/85 hover:bg-[#16233E] border border-[#F6E8C6]/10 hover:border-[#DFBC68]/35 text-left transition cursor-pointer active:scale-[0.98] flex items-center justify-between gap-2"
+                >
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-[#F7F2E7] truncate">
+                      {clip.shortLabel}
+                    </p>
+                    <p className="text-[10.5px] text-[#C9C1B0] truncate mt-0.5">
+                      {clip.situation}
+                    </p>
+                  </div>
+                  <span
+                    className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 ${
+                      isLocked
+                        ? "bg-white/[0.05] border border-white/10 text-[#C9C1B0]"
+                        : "bg-[#DFBC68]/18 border border-[#DFBC68]/40 text-[#EDD18B]"
+                    }`}
+                  >
+                    {isLocked ? (
+                      <Lock className="w-3 h-3" />
+                    ) : (
+                      <Play className="w-3 h-3 fill-current ml-0.5" />
+                    )}
+                  </span>
+                </button>
+              );
+            })}
           </div>
         </section>
 
@@ -1803,6 +1884,14 @@ export default function HomePage() {
           </div>
         </div>
       )}
+
+      <SantaClipPlayerModal
+        clip={activeClip}
+        locked={Boolean(activeClip && !activeClip.free && !commerceStatus.hasPaidPass)}
+        onClose={() => setActiveClip(null)}
+        onUnlockClick={() => requestOpenParentFeature("store")}
+        onStartLiveCall={handleImmediateCall}
+      />
     </div>
   );
 }
