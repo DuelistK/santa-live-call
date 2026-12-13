@@ -492,7 +492,7 @@ export function SantaClipPlayerModal({
 
           {!clip.free && (
             <p className="text-center text-[10.5px] text-[#C9C1B0]/85">
-              이용권 구매자 보너스 · 통화 시간 차감 없이 무제한 재생돼요
+              30분 이상 이용권 전용 · 통화 시간 차감 없이 무제한 재생돼요
             </p>
           )}
         </footer>

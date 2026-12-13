@@ -476,7 +476,11 @@ export default function HomePage() {
     unlockParentGate();
     markStorySeen();
     if (startCallNow) {
-      router.push("/call");
+      if (balance !== null && balance.availableSeconds < 10) {
+        router.push("/store?ready=1");
+      } else {
+        router.push("/call");
+      }
     } else {
       setEntryView("home");
     }
@@ -492,6 +496,17 @@ export default function HomePage() {
   );
 
   const handleImmediateCall = () => {
+    // 비밀 수첩을 아직 적지 않은 첫 방문자는 먼저 30초 수첩 작성으로 자연스럽게 안내 (매몰 비용 + 맞춤 통화 품질 향상)
+    if (!hasCustomName) {
+      setDraft(note);
+      setIsSheetOpen(true);
+      return;
+    }
+    // 수첩은 준비됐지만 보유 통화 시간이 0초인 경우, 오류 화면 대신 아이 이름 맞춤 스토어로 부드럽게 연결
+    if (balance !== null && balance.availableSeconds < 10) {
+      router.push("/store?ready=1");
+      return;
+    }
     router.push("/call");
   };
 
@@ -562,7 +577,11 @@ export default function HomePage() {
     setNote(cleaned);
     setIsSheetOpen(false);
     if (startCallAfterSave) {
-      router.push("/call");
+      if (balance !== null && balance.availableSeconds < 10) {
+        router.push("/store?ready=1");
+      } else {
+        router.push("/call");
+      }
     }
   };
 
@@ -781,9 +800,18 @@ export default function HomePage() {
 
           <p className="mt-1.5 text-xs text-[#C9C1B0] leading-relaxed max-w-[290px]">
             {hasCustomName
-              ? `${note.childAge || "6"}세 맞춤 비밀 수첩이 준비되어 있어요`
-              : "아이 이름을 적어두면 산타가 직접 불러줘요"}
+              ? `✓ ${note.childName}(${note.childAge || "6"}세) 맞춤 비밀 수첩이 준비되어 있어요`
+              : "아이 이름과 칭찬할 일을 먼저 적어두면 산타가 직접 불러줘요"}
           </p>
+
+          {/* 첫 방문자 2단계 가이드: 비밀 수첩 적기 → 산타 영상통화 */}
+          {!hasCustomName && (
+            <div className="mt-3 inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#121C30]/80 border border-[#DFBC68]/25 text-[10.5px]">
+              <span className="font-bold text-[#EDD18B]">① 비밀 수첩 적기 (30초)</span>
+              <span className="text-[#C9C1B0]/45">→</span>
+              <span className="text-[#C9C1B0]/75">② 산타 영상통화</span>
+            </div>
+          )}
 
           {/* 다자녀 프로필이 2명 이상일 때 빠른 전환 */}
           {profiles.length > 1 && (
@@ -812,15 +840,24 @@ export default function HomePage() {
             </div>
           )}
 
-          {/* 가장 중요한 메인 CTA: 산타와 영상통화하기 */}
+          {/* 가장 중요한 메인 CTA: 수첩 미작성 시 수첩 먼저 적기 → 작성 완료 시 산타 영상통화 */}
           <div className="w-full mt-5 space-y-2.5">
             <button
               type="button"
               onClick={handleImmediateCall}
               className="w-full py-4 rounded-full btn-velvet-crimson active:scale-[0.98] text-[#F7F2E7] font-bold text-[16px] tracking-[-0.01em] flex items-center justify-center gap-2.5 transition cursor-pointer"
             >
-              <Video className="w-5 h-5 fill-current" />
-              <span>산타와 영상통화하기</span>
+              {hasCustomName ? (
+                <>
+                  <Video className="w-5 h-5 fill-current" />
+                  <span>산타와 영상통화하기</span>
+                </>
+              ) : (
+                <>
+                  <PencilLine className="w-5 h-5" />
+                  <span>비밀 수첩 적고 산타 전화하기</span>
+                </>
+              )}
             </button>
 
             <div className="grid grid-cols-2 gap-2">
@@ -2064,8 +2101,17 @@ export default function HomePage() {
                 onClick={() => handleSaveAndClose(true)}
                 className="h-12 rounded-full btn-velvet-crimson text-xs font-bold text-[#FAF7F2] flex items-center justify-center gap-1.5 transition active:scale-[0.98]"
               >
-                <Phone className="w-3.5 h-3.5 fill-current" />
-                <span>저장 후 바로 통화</span>
+                {balance !== null && balance.availableSeconds < 10 ? (
+                  <>
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>저장 후 이용권 고르기</span>
+                  </>
+                ) : (
+                  <>
+                    <Phone className="w-3.5 h-3.5 fill-current" />
+                    <span>저장 후 바로 통화</span>
+                  </>
+                )}
               </button>
             </div>
           </div>

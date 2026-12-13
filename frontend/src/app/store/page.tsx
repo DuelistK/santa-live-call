@@ -14,6 +14,8 @@ import {
   Receipt,
   X,
   Info,
+  Video,
+  Users,
 } from "lucide-react";
 import { NorthPoleBackdrop } from "@/components/NorthPoleBackdrop";
 import { BusinessFooter } from "@/components/BusinessFooter";
@@ -99,36 +101,38 @@ function buildOneTimeBenefitBullets(p: Product): Array<{ text: string; highlight
 
   if (p.grantSeconds >= 1800) {
     items.push({
-      text: `산타 1:1 실시간 영상통화 ${mins}분 (매일 나눠 통화 · 형제자매 공유)`,
+      text: `산타 1:1 실시간 영상통화 ${mins}분 (매일 통화 · 형제·자매 추가금 없이 공유)`,
     });
     items.push({
-      text: "육아 치트키 산타 영상 메시지 6종 무제한 (양치·취침·식사·정리·사이좋게·칭찬)",
+      text: "육아 치트키 산타 영상 메시지 6종 무제한 (90일 내내 양치·취침·식사·정리·사이좋게·칭찬)",
       highlight: true,
     });
   } else {
     items.push({
-      text: `산타 1:1 실시간 영상통화 ${mins}분 (여러 번 나눠서 통화 가능)`,
+      text: `산타 1:1 실시간 영상통화 ${mins}분 (여러 번 나눠 통화 · 형제·자매 공유)`,
+    });
+  }
+
+  if (p.premiumContent && !includesParentingClips(p)) {
+    items.push({
+      text: "크리스마스 이브 실시간 산타 썰매 추적 (12/24~25)",
+      highlight: true,
     });
   }
 
   if (p.grantLetterCount > 0) {
     const theme = formatLetterThemes(p);
     items.push({
-      text: theme
+      text: includesParentingClips(p)
+        ? `산타 목소리 답장 편지 ${p.grantLetterCount}통 (${theme}) + 이브 실시간 썰매 추적`
+        : theme
         ? `산타 목소리 답장 편지 ${p.grantLetterCount}통 (직접 읽어줘요 · ${theme})`
         : `산타 목소리 답장 편지 ${p.grantLetterCount}통 (산타가 직접 읽어줘요)`,
     });
   }
 
-  if (p.premiumContent) {
-    items.push({
-      text: "크리스마스 이브 실시간 산타 썰매 추적 (12/24~25)",
-      highlight: !includesParentingClips(p),
-    });
-  }
-
   items.push({
-    text: "공식 착한 어린이 임명장 + 비밀 리포트 · 하이라이트 영상 저장",
+    text: "아이 반응 PIP 영상 녹화·소장 + 공식 착한 어린이 임명장 · 비밀 리포트",
   });
 
   return items;
@@ -145,7 +149,11 @@ function formatGrantLabel(p: Product) {
 function StoreContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { parentUnlocked, unlockParentGate } = useSantaSession();
+  const { note, parentUnlocked, unlockParentGate } = useSantaSession();
+  const hasCustomName = Boolean(
+    note.childName && note.childName.trim() && note.childName !== "우리 아이"
+  );
+  const fromNoteReady = searchParams.get("ready") === "1";
 
   const initialTab = (searchParams.get("tab") as StoreTab) || "one_time";
   const authCode = searchParams.get("code");
@@ -274,9 +282,55 @@ function StoreContent() {
           <h1 className="font-story text-2xl font-bold text-[#F7F2E7]">
             산타와 더 오래 이야기해요
           </h1>
-          <p className="text-xs text-[#C9C1B0] leading-relaxed">
-            연결 실패나 대화 시작 전 종료는 시간이 차감되지 않아요.
-          </p>
+
+          {/* 비밀 수첩 작성 완료 시 개인화 안내 (매몰 비용 → 자연스러운 전환) */}
+          {hasCustomName && (
+            <div
+              className={`rounded-2xl px-3.5 py-2.5 border flex items-start gap-2.5 ${
+                fromNoteReady
+                  ? "bg-gradient-to-r from-[#2A1C16]/90 via-[#1A243D]/95 to-[#121C30]/95 border-[#DFBC68]/55 shadow-[0_8px_24px_rgba(223,188,104,0.16)]"
+                  : "bg-[#121C30]/85 border-[#DFBC68]/30"
+              }`}
+            >
+              <Sparkles className="w-4 h-4 text-[#DFBC68] shrink-0 mt-0.5" />
+              <div className="min-w-0 space-y-0.5">
+                <p className="text-xs font-bold text-[#EDD18B] leading-snug">
+                  {note.childName} 맞춤 비밀 수첩이 준비됐어요!
+                </p>
+                <p className="text-[11px] text-[#C9C1B0] leading-relaxed break-keep">
+                  이용권을 고르시면 산타할아버지가 {note.childName}의 이름을 부르며 바로 영상통화를 시작해요.
+                </p>
+              </div>
+            </div>
+          )}
+
+          {/* 모든 이용권 공통 핵심 가치 3가지: 아이 반응 영상 소장 · 형제자매 공유 · 미차감 보장 */}
+          <div className="grid grid-cols-3 gap-1.5 pt-0.5">
+            <div className="rounded-xl bg-[#121C30]/85 border border-[#F6E8C6]/10 px-2 py-2 text-center space-y-1">
+              <Video className="w-3.5 h-3.5 text-[#DFBC68] mx-auto" />
+              <p className="text-[10px] font-semibold text-[#F7F2E7] leading-tight break-keep">
+                아이 반응 영상
+                <br />
+                녹화 · 소장
+              </p>
+            </div>
+            <div className="rounded-xl bg-[#121C30]/85 border border-[#F6E8C6]/10 px-2 py-2 text-center space-y-1">
+              <Users className="w-3.5 h-3.5 text-[#DFBC68] mx-auto" />
+              <p className="text-[10px] font-semibold text-[#F7F2E7] leading-tight break-keep">
+                형제 · 자매
+                <br />
+                추가금 없이 공유
+              </p>
+            </div>
+            <div className="rounded-xl bg-[#121C30]/85 border border-[#F6E8C6]/10 px-2 py-2 text-center space-y-1">
+              <ShieldCheck className="w-3.5 h-3.5 text-[#DFBC68] mx-auto" />
+              <p className="text-[10px] font-semibold text-[#F7F2E7] leading-tight break-keep">
+                연결 실패 시
+                <br />
+                0초 차감 보장
+              </p>
+            </div>
+          </div>
 
           {balance && (balance.availableSeconds > 0 || balance.availableCalls > 0) && (
             <div className="rounded-2xl bg-[#121C30]/90 border border-[#DFBC68]/25 px-4 py-3 flex items-center justify-between">
@@ -654,7 +708,15 @@ function StoreContent() {
                 </span>
               </div>
               <div className="flex justify-between">
-                <span className="text-[#C9C1B0]">임명장 · 리포트 · 영상 저장</span>
+                <span className="text-[#C9C1B0]">아이 반응 영상 녹화 · 리포트</span>
+                <span className="font-semibold text-[#F7F2E7]">포함</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-[#C9C1B0]">형제 · 자매 프로필 공유</span>
+                <span className="font-semibold text-[#F7F2E7]">추가금 없음</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-[#C9C1B0]">공식 착한 어린이 임명장</span>
                 <span className="font-semibold text-[#F7F2E7]">포함</span>
               </div>
             </div>
@@ -874,7 +936,7 @@ function StoreContent() {
                     })}
                   </tr>
                   <tr>
-                    <td className="py-2.5 pr-2 text-[#C9C1B0]">비밀 리포트 · 영상 저장</td>
+                    <td className="py-2.5 pr-2 text-[#C9C1B0]">아이 반응 영상 녹화</td>
                     {compareProducts.map((p) => {
                       const highlight = p.id === RECOMMENDED_PRODUCT_ID || p.id === BEST_VALUE_PRODUCT_ID;
                       return (
@@ -884,7 +946,24 @@ function StoreContent() {
                         >
                           <span className="inline-flex items-center justify-center gap-0.5 font-bold text-[#EDD18B]">
                             <Check className="w-3 h-3 text-[#DFBC68]" />
-                            포함
+                            소장
+                          </span>
+                        </td>
+                      );
+                    })}
+                  </tr>
+                  <tr>
+                    <td className="py-2.5 pr-2 text-[#C9C1B0]">형제·자매 공유</td>
+                    {compareProducts.map((p) => {
+                      const highlight = p.id === RECOMMENDED_PRODUCT_ID || p.id === BEST_VALUE_PRODUCT_ID;
+                      return (
+                        <td
+                          key={p.id}
+                          className={`py-2.5 px-2 text-center ${highlight ? "bg-[#DFBC68]/[0.07]" : ""}`}
+                        >
+                          <span className="inline-flex items-center justify-center gap-0.5 font-bold text-[#EDD18B]">
+                            <Check className="w-3 h-3 text-[#DFBC68]" />
+                            무료
                           </span>
                         </td>
                       );
@@ -913,7 +992,7 @@ function StoreContent() {
             <div className="rounded-xl bg-[#0A1120]/75 border border-[#DFBC68]/20 px-3 py-2.5 space-y-1 text-[11px] text-[#F2DA9A]">
               <p className="flex items-center gap-1.5">
                 <Check className="w-3.5 h-3.5 text-[#DFBC68] shrink-0" />
-                <span>자동 결제 없음 · 여러 번 나눠서 통화 가능</span>
+                <span>이용권 하나로 형제·자매 추가금 없이 함께 사용 · 자동 결제 없음</span>
               </p>
               <p className="flex items-center gap-1.5">
                 <Check className="w-3.5 h-3.5 text-[#DFBC68] shrink-0" />
