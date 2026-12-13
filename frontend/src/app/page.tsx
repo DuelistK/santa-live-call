@@ -32,6 +32,7 @@ import {
   ShieldCheck,
   CreditCard,
   FileText,
+  Fingerprint,
 } from "lucide-react";
 import { useSantaSession } from "@/context/SantaSessionContext";
 import { SantaAvatarMode, SecretSantaNote } from "@/types/santa";
@@ -45,6 +46,8 @@ import { SantaStoryIntro } from "@/components/SantaStoryIntro";
 import { BottomTabNav } from "@/components/BottomTabNav";
 import { BusinessFooter } from "@/components/BusinessFooter";
 import { SantaClipPlayerModal } from "@/components/SantaClipPlayerModal";
+import { GoodChildScannerModal } from "@/components/GoodChildScannerModal";
+import { WishlistCardModal } from "@/components/WishlistCardModal";
 import {
   FREE_PREVIEW_CLIP,
   PARENTING_CHEAT_CLIPS,
@@ -312,6 +315,8 @@ export default function HomePage() {
   const [showIncomingPicker, setShowIncomingPicker] = useState(false);
   const [showLabSheet, setShowLabSheet] = useState(false);
   const [activeClip, setActiveClip] = useState<SantaVoiceClip | null>(null);
+  const [showScannerModal, setShowScannerModal] = useState(false);
+  const [showWishlistModal, setShowWishlistModal] = useState(false);
   const [daysToChristmas, setDaysToChristmas] = useState<number | null>(null);
   const balance = commerceStatus.loaded ? commerceStatus : null;
   const [claimedAdventDays, setClaimedAdventDays] = useState<number[]>([]);
@@ -883,6 +888,55 @@ export default function HomePage() {
           </div>
         </section>
 
+        {/* 북극 놀이 & 가족방 공유: 착한 어린이 스캐너 · 공식 크리스마스 소원장 (누구나 무료 · 원가 0원) */}
+        <section className="grid grid-cols-2 gap-2.5">
+          <button
+            type="button"
+            onClick={() => setShowScannerModal(true)}
+            className="rounded-[20px] bg-gradient-to-b from-[#162440] to-[#10192D] hover:border-[#DFBC68]/45 border border-[#DFBC68]/25 p-3.5 text-left space-y-2 transition cursor-pointer active:scale-[0.98]"
+          >
+            <div className="flex items-center justify-between">
+              <span className="w-9 h-9 rounded-2xl bg-[#DFBC68]/15 border border-[#DFBC68]/35 flex items-center justify-center">
+                <Fingerprint className="w-5 h-5 text-[#DFBC68]" />
+              </span>
+              <span className="text-[9.5px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-400/30">
+                무료 놀이
+              </span>
+            </div>
+            <div>
+              <p className="font-story text-[13px] font-bold text-[#F7F2E7] leading-snug">
+                착한 어린이 스캐너
+              </p>
+              <p className="text-[10.5px] text-[#C9C1B0] mt-0.5 leading-snug break-keep">
+                손가락을 3초 꾹 눌러 오늘의 점수를 확인해요
+              </p>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowWishlistModal(true)}
+            className="rounded-[20px] bg-gradient-to-b from-[#162440] to-[#10192D] hover:border-[#DFBC68]/45 border border-[#DFBC68]/25 p-3.5 text-left space-y-2 transition cursor-pointer active:scale-[0.98]"
+          >
+            <div className="flex items-center justify-between">
+              <span className="w-9 h-9 rounded-2xl bg-[#DFBC68]/15 border border-[#DFBC68]/35 flex items-center justify-center">
+                <Gift className="w-5 h-5 text-[#DFBC68]" />
+              </span>
+              <span className="text-[9.5px] font-bold px-2 py-0.5 rounded-full bg-[#DFBC68]/15 text-[#EDD18B] border border-[#DFBC68]/30">
+                가족 공유
+              </span>
+            </div>
+            <div>
+              <p className="font-story text-[13px] font-bold text-[#F7F2E7] leading-snug">
+                공식 소원장 만들기
+              </p>
+              <p className="text-[10.5px] text-[#C9C1B0] mt-0.5 leading-snug break-keep">
+                받고 싶은 선물 1~3순위 카드 발급·공유
+              </p>
+            </div>
+          </button>
+        </section>
+
         {/* 보호자 전용 프리미엄 구독 & 이용권 진입 카드 (아동에게 부담 없는 절제된 톤) */}
         <section className="rounded-[20px] bg-gradient-to-r from-[#172540] via-[#131E34] to-[#1A1A2E] border border-[#DFBC68]/30 p-4 flex items-center justify-between gap-3">
           <div className="min-w-0">
@@ -1016,6 +1070,55 @@ export default function HomePage() {
               );
             })}
           </div>
+        </section>
+
+        {/* 북극 놀이 & 가족방 공유: 착한 어린이 스캐너 · 공식 크리스마스 소원장 (누구나 무료 · 원가 0원) */}
+        <section className="grid grid-cols-2 gap-2.5">
+          <button
+            type="button"
+            onClick={() => setShowScannerModal(true)}
+            className="rounded-[20px] bg-gradient-to-b from-[#162440] to-[#10192D] hover:border-[#DFBC68]/45 border border-[#DFBC68]/25 p-3.5 text-left space-y-2 transition cursor-pointer active:scale-[0.98]"
+          >
+            <div className="flex items-center justify-between">
+              <span className="w-9 h-9 rounded-2xl bg-[#DFBC68]/15 border border-[#DFBC68]/35 flex items-center justify-center">
+                <Fingerprint className="w-5 h-5 text-[#DFBC68]" />
+              </span>
+              <span className="text-[9.5px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-400/30">
+                무료 놀이
+              </span>
+            </div>
+            <div>
+              <p className="font-story text-[13px] font-bold text-[#F7F2E7] leading-snug">
+                착한 어린이 스캐너
+              </p>
+              <p className="text-[10.5px] text-[#C9C1B0] mt-0.5 leading-snug break-keep">
+                손가락을 3초 꾹 눌러 오늘의 점수를 확인해요
+              </p>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowWishlistModal(true)}
+            className="rounded-[20px] bg-gradient-to-b from-[#162440] to-[#10192D] hover:border-[#DFBC68]/45 border border-[#DFBC68]/25 p-3.5 text-left space-y-2 transition cursor-pointer active:scale-[0.98]"
+          >
+            <div className="flex items-center justify-between">
+              <span className="w-9 h-9 rounded-2xl bg-[#DFBC68]/15 border border-[#DFBC68]/35 flex items-center justify-center">
+                <Gift className="w-5 h-5 text-[#DFBC68]" />
+              </span>
+              <span className="text-[9.5px] font-bold px-2 py-0.5 rounded-full bg-[#DFBC68]/15 text-[#EDD18B] border border-[#DFBC68]/30">
+                가족 공유
+              </span>
+            </div>
+            <div>
+              <p className="font-story text-[13px] font-bold text-[#F7F2E7] leading-snug">
+                공식 소원장 만들기
+              </p>
+              <p className="text-[10.5px] text-[#C9C1B0] mt-0.5 leading-snug break-keep">
+                받고 싶은 선물 1~3순위 카드 발급·공유
+              </p>
+            </div>
+          </button>
         </section>
         <BusinessFooter />
       </div>
@@ -1891,6 +1994,25 @@ export default function HomePage() {
         onClose={() => setActiveClip(null)}
         onUnlockClick={() => requestOpenParentFeature("store")}
         onStartLiveCall={handleImmediateCall}
+      />
+
+      <GoodChildScannerModal
+        open={showScannerModal}
+        childName={hasCustomName ? note.childName : ""}
+        praise={note.praise}
+        mission={note.mission}
+        stampsCount={habitStamps.length}
+        onClose={() => setShowScannerModal(false)}
+      />
+
+      <WishlistCardModal
+        open={showWishlistModal}
+        profileId={activeProfileId}
+        childName={hasCustomName ? note.childName : "우리 아이"}
+        childAge={note.childAge}
+        mission={note.mission}
+        initialGifts={note.giftHint ? [note.giftHint] : []}
+        onClose={() => setShowWishlistModal(false)}
       />
     </div>
   );

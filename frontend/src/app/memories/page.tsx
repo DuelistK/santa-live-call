@@ -17,9 +17,11 @@ import {
   Share2,
   Lock,
   Crown,
+  Sparkles,
 } from "lucide-react";
 import { NorthPoleBackdrop } from "@/components/NorthPoleBackdrop";
 import { BottomTabNav } from "@/components/BottomTabNav";
+import { WishlistCardModal } from "@/components/WishlistCardModal";
 import { useSantaSession } from "@/context/SantaSessionContext";
 import { SantaLetterRecord } from "@/types/commerce";
 import { generateGoodChildCertificateBlob } from "@/utils/certificateGenerator";
@@ -47,6 +49,7 @@ export default function MemoriesPage() {
   const passLoaded = commerceStatus.loaded;
   const [certBusy, setCertBusy] = useState(false);
   const [certPreviewUrl, setCertPreviewUrl] = useState<string | null>(null);
+  const [showWishlistModal, setShowWishlistModal] = useState(false);
 
   const childName =
     note.childName && note.childName !== "우리 아이" ? note.childName : "우리 아이";
@@ -138,6 +141,27 @@ export default function MemoriesPage() {
             </div>
             <div className="text-[10px] text-[#C9C1B0]">칭찬 별 도장</div>
           </div>
+        </section>
+
+        {/* 북극 공식 크리스마스 소원장 (무료 · 가족방 바이럴 공유 카드) */}
+        <section className="rounded-[20px] bg-[#121C30]/92 border border-[#DFBC68]/25 p-4 flex items-center justify-between gap-3">
+          <div className="min-w-0 space-y-1">
+            <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#EDD18B]">
+              <Gift className="w-3.5 h-3.5 text-[#DFBC68]" />
+              <span>북극 공식 크리스마스 소원장</span>
+            </span>
+            <p className="text-xs text-[#C9C1B0] leading-snug break-keep">
+              {childName}의 선물 1~3순위 카드를 만들어 가족방에 공유해 보세요.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setShowWishlistModal(true)}
+            className="px-3.5 py-2 rounded-full bg-[#DFBC68] hover:bg-[#e8ca7e] text-[#0A1120] text-[11px] font-bold shrink-0 inline-flex items-center gap-1 transition cursor-pointer active:scale-95"
+          >
+            <Sparkles className="w-3 h-3" />
+            <span>만들기</span>
+          </button>
         </section>
 
         {/* 착한 어린이 공식 임명장 발급 (5분권 포함 모든 이용권 구매자 특전) */}
@@ -327,6 +351,16 @@ export default function MemoriesPage() {
           )}
         </section>
       </div>
+
+      <WishlistCardModal
+        open={showWishlistModal}
+        profileId={activeProfileId}
+        childName={childName}
+        childAge={note.childAge}
+        mission={note.mission}
+        initialGifts={allGifts.length > 0 ? allGifts : note.giftHint ? [note.giftHint] : []}
+        onClose={() => setShowWishlistModal(false)}
+      />
 
       <BottomTabNav />
     </div>
