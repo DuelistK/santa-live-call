@@ -14,13 +14,13 @@ let splashCompletedInThisLoad = false;
 
 /** 아치 궤적을 따라 썰매가 지나간 자리에 순서대로 반짝이는 금빛 별가루 */
 const ARC_STARDUST: Array<{ x: number; y: number; r: number; delay: string }> = [
-  { x: 56, y: 126, r: 1.5, delay: "0.26s" },
-  { x: 102, y: 102, r: 1.9, delay: "0.38s" },
-  { x: 152, y: 84, r: 1.4, delay: "0.5s" },
-  { x: 206, y: 74, r: 2.2, delay: "0.62s" },
-  { x: 262, y: 73, r: 1.6, delay: "0.74s" },
-  { x: 314, y: 78, r: 1.9, delay: "0.86s" },
-  { x: 364, y: 87, r: 1.4, delay: "0.98s" },
+  { x: 56, y: 126, r: 1.5, delay: "0.32s" },
+  { x: 102, y: 102, r: 1.9, delay: "0.48s" },
+  { x: 152, y: 84, r: 1.4, delay: "0.66s" },
+  { x: 206, y: 74, r: 2.2, delay: "0.84s" },
+  { x: 262, y: 73, r: 1.6, delay: "1.02s" },
+  { x: 314, y: 78, r: 1.9, delay: "1.2s" },
+  { x: 364, y: 87, r: 1.4, delay: "1.38s" },
 ];
 
 /** 별빛 가루 좌표 (중심에서 바깥으로 퍼지는 고정 궤적) */
@@ -108,10 +108,10 @@ export function SantaRingSplash() {
       window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
     let cancelled = false;
-    // 기본 타이머: 동작 줄이기 시 짧게, 일반 환경은 2.55초 (썰매 비행 완주 + 여운, 오디오 대기 시 3.1초)
-    const baseHoldMs = prefersReduced ? 1100 : 2550;
+    // 기본 타이머: 동작 줄이기 시 짧게, 일반 환경은 2.8초 (썰매 우아한 완주 + 여운, 오디오 대기 시 3.3초)
+    const baseHoldMs = prefersReduced ? 1100 : 2800;
     exitTimerRef.current = window.setTimeout(() => {
-      finishSplash(prefersReduced ? 260 : 500);
+      finishSplash(prefersReduced ? 260 : 520);
     }, baseHoldMs);
 
     void playSantaRingSignatureChime().then((played) => {
@@ -124,8 +124,8 @@ export function SantaRingSplash() {
         if (!prefersReduced) {
           clearTimers();
           exitTimerRef.current = window.setTimeout(() => {
-            finishSplash(500);
-          }, 3100);
+            finishSplash(520);
+          }, 3300);
         }
       }
     });
@@ -186,18 +186,30 @@ export function SantaRingSplash() {
           : "opacity-100 scale-100"
       }`}
     >
-      {/* 깊은 북극 밤하늘 + 절제된 오로라 글로우 */}
+      {/* 깊은 북극 밤하늘 + GPU 친화적 오로라 라디얼 글로우 (모바일 blur 병목 제거) */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute -top-24 left-1/2 -translate-x-1/2 w-[380px] h-[260px] rounded-full bg-[#1C4D43]/28 blur-[95px] animate-splash-aurora"
+        style={{
+          background:
+            "radial-gradient(ellipse 68% 42% at 50% 10%, rgba(28, 77, 67, 0.34) 0%, rgba(28, 77, 67, 0) 72%)",
+        }}
+        className="pointer-events-none absolute inset-0 animate-splash-aurora"
       />
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[260px] h-[260px] rounded-full bg-[#DFBC68]/14 blur-[80px] animate-splash-glow"
+        style={{
+          background:
+            "radial-gradient(circle at 50% 46%, rgba(223, 188, 104, 0.16) 0%, rgba(223, 188, 104, 0) 56%)",
+        }}
+        className="pointer-events-none absolute inset-0 animate-splash-glow"
       />
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute -bottom-28 left-1/2 -translate-x-1/2 w-[320px] h-[200px] rounded-full bg-[#7C141A]/20 blur-[95px]"
+        style={{
+          background:
+            "radial-gradient(ellipse 62% 34% at 50% 96%, rgba(124, 20, 26, 0.22) 0%, rgba(124, 20, 26, 0) 70%)",
+        }}
+        className="pointer-events-none absolute inset-0"
       />
 
       {/* 중앙 시그니처 엠블럼 & 워드마크 + 상공을 가로지르는 루돌프·산타 썰매 아치 */}
@@ -256,17 +268,21 @@ export function SantaRingSplash() {
             ))}
           </svg>
 
-          {/* 루돌프(루비빛 코 반짝임)와 산타가 끄는 황금 썰매 실루엣 */}
-          <img
-            src="/images/santaring-sleigh-silhouette.webp"
-            alt=""
-            width={480}
-            height={210}
-            loading="eager"
-            decoding="sync"
-            fetchPriority="high"
-            className="relative z-10 w-[138px] h-auto select-none drop-shadow-[0_0_14px_rgba(248,231,180,0.42)] animate-splash-sleigh-flight"
-          />
+          {/* 루돌프와 산타가 끄는 황금 썰매: X축(단일 연속 비행) + Y축(연속 포물선 정점) 분리로 60fps 매끄러운 궤적 */}
+          <div className="relative z-10 animate-splash-sleigh-x">
+            <div className="animate-splash-sleigh-y">
+              <img
+                src="/images/santaring-sleigh-silhouette.webp"
+                alt=""
+                width={480}
+                height={210}
+                loading="eager"
+                decoding="sync"
+                fetchPriority="high"
+                className="w-[138px] h-auto select-none animate-splash-sleigh-fade"
+              />
+            </div>
+          </div>
         </div>
 
         {/* 황금 방울 + 공명 파동 링 + 별빛 가루 */}

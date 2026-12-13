@@ -211,36 +211,31 @@ input:focus-visible {
 /* 산타링(SantaRing) 첫 진입 시그니처 브랜드 스플래시 모션 */
 @keyframes splashAurora {
   0% {
-    opacity: 0.35;
-    transform: translate3d(-50%, -8px, 0) scale(0.92);
+    opacity: 0.45;
   }
   100% {
-    opacity: 0.95;
-    transform: translate3d(-50%, 0, 0) scale(1.06);
+    opacity: 1;
   }
 }
 
 .animate-splash-aurora {
-  animation: splashAurora 1.8s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  animation: splashAurora 1.8s ease-out forwards;
 }
 
 @keyframes splashGlow {
   0% {
     opacity: 0;
-    transform: translate3d(-50%, -50%, 0) scale(0.65);
   }
   60% {
     opacity: 1;
-    transform: translate3d(-50%, -50%, 0) scale(1.08);
   }
   100% {
-    opacity: 0.82;
-    transform: translate3d(-50%, -50%, 0) scale(1);
+    opacity: 0.85;
   }
 }
 
 .animate-splash-glow {
-  animation: splashGlow 1.35s cubic-bezier(0.16, 1, 0.3, 1) 0.15s both;
+  animation: splashGlow 1.35s ease-out 0.15s both;
 }
 
 /* 바깥 황금 링이 한 번에 매끄럽게 그려짐 (r=62 → 원주 약 390) */
@@ -359,22 +354,20 @@ input:focus-visible {
   animation: splashSparkDrift 1.15s cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
-/* SantaRing 워드마크 포커스 리빌 */
+/* SantaRing 워드마크 리빌 (모바일 GPU 프레임 드롭 유발하는 blur 애니메이션 없이 순수 합성 레이어 사용) */
 @keyframes splashWordmarkReveal {
   0% {
     opacity: 0;
-    transform: translate3d(0, 10px, 0);
-    filter: blur(5px);
+    transform: translate3d(0, 12px, 0);
   }
   100% {
     opacity: 1;
     transform: translate3d(0, 0, 0);
-    filter: blur(0px);
   }
 }
 
 .animate-splash-wordmark {
-  animation: splashWordmarkReveal 0.78s cubic-bezier(0.16, 1, 0.3, 1) 0.46s both;
+  animation: splashWordmarkReveal 0.82s cubic-bezier(0.16, 1, 0.3, 1) 0.48s both;
 }
 
 @keyframes splashHintFade {
@@ -392,48 +385,73 @@ input:focus-visible {
   animation: splashHintFade 0.55s ease-out 0.72s both;
 }
 
-/* 루돌프와 산타 눈썰매 포물선 비행 모션 (좌하단 → 북극 방울 상공 정점 → 우상단 별빛 속으로) */
-@keyframes splashSleighFlight {
+/* 루돌프와 산타 눈썰매: 2축 분리(X 단일 연속 이동 + Y 연속 포물선 정점)로 끊김 없는 60fps 비행 */
+@keyframes splashSleighX {
+  0% {
+    transform: translate3d(-205px, 0, 0);
+  }
+  100% {
+    transform: translate3d(220px, 0, 0);
+  }
+}
+
+.animate-splash-sleigh-x {
+  will-change: transform;
+  animation: splashSleighX 2.05s cubic-bezier(0.25, 0.46, 0.45, 0.94) 0.06s both;
+}
+
+@keyframes splashSleighY {
+  0% {
+    transform: translate3d(0, 56px, 0) rotate(-13deg) scale(0.76);
+    animation-timing-function: cubic-bezier(0.33, 1, 0.68, 1);
+  }
+  48% {
+    transform: translate3d(0, -16px, 0) rotate(-1deg) scale(1.02);
+    animation-timing-function: cubic-bezier(0.32, 0, 0.67, 0);
+  }
+  100% {
+    transform: translate3d(0, 22px, 0) rotate(12deg) scale(0.76);
+  }
+}
+
+.animate-splash-sleigh-y {
+  will-change: transform;
+  animation: splashSleighY 2.05s linear 0.06s both;
+}
+
+@keyframes splashSleighFade {
   0% {
     opacity: 0;
-    transform: translate3d(-170px, 56px, 0) rotate(-13deg) scale(0.72);
   }
-  16% {
+  14% {
     opacity: 1;
-    transform: translate3d(-102px, 18px, 0) rotate(-10deg) scale(0.88);
   }
-  44% {
+  82% {
     opacity: 1;
-    transform: translate3d(2px, -16px, 0) rotate(-2deg) scale(1.03);
-  }
-  74% {
-    opacity: 0.96;
-    transform: translate3d(112px, -8px, 0) rotate(7deg) scale(0.92);
   }
   100% {
     opacity: 0;
-    transform: translate3d(206px, 18px, 0) rotate(13deg) scale(0.72);
   }
 }
 
-.animate-splash-sleigh-flight {
+.animate-splash-sleigh-fade {
   opacity: 0;
-  will-change: transform, opacity;
-  animation: splashSleighFlight 1.65s cubic-bezier(0.25, 0.78, 0.35, 1) 0.06s both;
+  will-change: opacity;
+  animation: splashSleighFade 2.05s linear 0.06s both;
 }
 
-/* 썰매가 지나간 자리를 따라 흐르는 황금빛 아치 궤적 (경로 길이 약 430) */
+/* 썰매가 지나간 자리를 따라 흐르는 황금빛 아치 궤적 (중간 감속 없는 단일 연속 스윕) */
 @keyframes splashArcSweep {
   0% {
     stroke-dasharray: 120 460;
     stroke-dashoffset: 130;
     opacity: 0;
   }
-  20% {
+  15% {
     opacity: 0.9;
   }
-  72% {
-    opacity: 0.75;
+  82% {
+    opacity: 0.72;
   }
   100% {
     stroke-dasharray: 120 460;
@@ -443,17 +461,17 @@ input:focus-visible {
 }
 
 .animate-splash-arc-sweep {
-  animation: splashArcSweep 1.68s cubic-bezier(0.25, 0.78, 0.35, 1) 0.08s both;
+  animation: splashArcSweep 2.05s cubic-bezier(0.25, 0.46, 0.45, 0.94) 0.08s both;
 }
 
 @keyframes splashArcDots {
   0% {
     opacity: 0;
   }
-  30% {
+  26% {
     opacity: 0.55;
   }
-  72% {
+  78% {
     opacity: 0.35;
   }
   100% {
@@ -463,7 +481,7 @@ input:focus-visible {
 
 .animate-splash-arc-dots {
   opacity: 0;
-  animation: splashArcDots 1.85s ease-out 0.18s both;
+  animation: splashArcDots 2.15s ease-out 0.16s both;
 }
 
 @keyframes splashArcGlint {
@@ -510,7 +528,9 @@ input:focus-visible {
   .animate-splash-spark,
   .animate-splash-wordmark,
   .animate-splash-hint,
-  .animate-splash-sleigh-flight,
+  .animate-splash-sleigh-x,
+  .animate-splash-sleigh-y,
+  .animate-splash-sleigh-fade,
   .animate-splash-arc-sweep,
   .animate-splash-arc-dots,
   .animate-splash-arc-glint,
@@ -525,9 +545,16 @@ input:focus-visible {
     opacity: 1 !important;
   }
 
-  .animate-splash-sleigh-flight {
-    opacity: 0.92 !important;
+  .animate-splash-sleigh-x {
+    transform: translate3d(0, 0, 0) !important;
+  }
+
+  .animate-splash-sleigh-y {
     transform: translate3d(0, -6px, 0) scale(0.92) !important;
+  }
+
+  .animate-splash-sleigh-fade {
+    opacity: 0.92 !important;
   }
 
   .animate-splash-ring-1,
