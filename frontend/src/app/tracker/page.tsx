@@ -214,13 +214,15 @@ export default function TrackerPage() {
               <Sparkles className="w-4 h-4 text-[#DFBC68] mx-auto mb-1" />
               <div className="text-[10px] text-[#C9C1B0]">루돌프 코 밝기</div>
               <div className="text-xs font-bold text-[#EDD18B] mt-0.5 tabular-nums">
-                {Math.min(100, 95 + carrotsToday)}%
+                {carrotsToday >= 5 ? "100% MAX" : `${Math.min(100, 95 + carrotsToday)}%`}
               </div>
             </div>
             <div className="rounded-xl bg-[#0A1120]/80 border border-white/10 p-2.5">
               <Wind className="w-4 h-4 text-emerald-300 mx-auto mb-1" />
               <div className="text-[10px] text-[#C9C1B0]">썰매 상태</div>
-              <div className="text-xs font-bold text-emerald-300 mt-0.5">출발 준비</div>
+              <div className="text-xs font-bold text-emerald-300 mt-0.5">
+                {carrotsToday >= 5 ? "초고속 준비" : "출발 준비"}
+              </div>
             </div>
           </div>
 

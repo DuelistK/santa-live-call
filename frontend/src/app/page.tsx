@@ -620,7 +620,7 @@ export default function HomePage() {
             >
               <Clock className="w-3.5 h-3.5 text-[#DFBC68] shrink-0" />
               <span className="tabular-nums font-semibold">
-                {balance ? formatBalanceTime(balance.availableSeconds) : "0분 0초"}
+                {balance ? formatBalanceTime(balance.availableSeconds) : "···"}
               </span>
               {balance && balance.availableCalls > 0 && (
                 <span className="text-[10px] text-[#EDD18B] pl-1 border-l border-white/15">
@@ -641,8 +641,14 @@ export default function HomePage() {
 
           <button
             type="button"
-            onClick={() => requestOpenParentFeature("guardian_menu")}
-            aria-label="보호자 설정 메뉴 열기"
+            onClick={() => {
+              if (process.env.NODE_ENV !== "production") {
+                requestOpenParentFeature("guardian_menu");
+              } else {
+                router.push("/my");
+              }
+            }}
+            aria-label="보호자 마이페이지 열기"
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full glass-pill hover:border-[#DFBC68]/45 text-xs font-medium text-[#F7F2E7]/90 transition cursor-pointer active:scale-95 shrink-0"
           >
             <Settings className="w-3.5 h-3.5 text-[#DFBC68]" />
@@ -829,70 +835,6 @@ export default function HomePage() {
           </div>
         </section>
 
-        {/* 산타 육아 치트키: 상황별 15초 산타 영상 메시지 6종 (유료 이용권 구매자 무제한 보너스 · 통화 시간 차감 0초) */}
-        <section className="rounded-[22px] bg-[#121C30]/92 border border-[#F6E8C6]/12 p-4 space-y-3">
-          <div className="flex items-start justify-between gap-2">
-            <div className="space-y-0.5 min-w-0">
-              <div className="flex items-center gap-1.5">
-                <Sparkles className="w-3.5 h-3.5 text-[#DFBC68] shrink-0" />
-                <h2 className="font-story text-sm font-bold text-[#F7F2E7]">
-                  산타 육아 치트키 영상 6종
-                </h2>
-              </div>
-              <p className="text-[11px] text-[#C9C1B0]">
-                양치·취침·식사할 때 통화 시간 차감 없이 바로 틀어주세요
-              </p>
-            </div>
-            {commerceStatus.loaded && (
-              <span
-                className={`shrink-0 text-[10px] font-bold px-2 py-0.5 rounded-full border ${
-                  commerceStatus.hasPaidPass
-                    ? "bg-emerald-500/15 border-emerald-400/35 text-emerald-300"
-                    : "bg-[#DFBC68]/15 border-[#DFBC68]/35 text-[#EDD18B]"
-                }`}
-              >
-                {commerceStatus.hasPaidPass ? "무제한 열림" : "이용권 특전"}
-              </span>
-            )}
-          </div>
-
-          <div className="grid grid-cols-2 gap-2">
-            {PARENTING_CHEAT_CLIPS.map((clip) => {
-              const isLocked = commerceStatus.loaded && !commerceStatus.hasPaidPass;
-              return (
-                <button
-                  key={clip.id}
-                  type="button"
-                  onClick={() => setActiveClip(clip)}
-                  className="p-3 rounded-2xl bg-[#0A1120]/85 hover:bg-[#16233E] border border-[#F6E8C6]/10 hover:border-[#DFBC68]/35 text-left transition cursor-pointer active:scale-[0.98] flex items-center justify-between gap-2"
-                >
-                  <div className="min-w-0">
-                    <p className="text-xs font-bold text-[#F7F2E7] truncate">
-                      {clip.shortLabel}
-                    </p>
-                    <p className="text-[10.5px] text-[#C9C1B0] truncate mt-0.5">
-                      {clip.situation}
-                    </p>
-                  </div>
-                  <span
-                    className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 ${
-                      isLocked
-                        ? "bg-white/[0.05] border border-white/10 text-[#C9C1B0]"
-                        : "bg-[#DFBC68]/18 border border-[#DFBC68]/40 text-[#EDD18B]"
-                    }`}
-                  >
-                    {isLocked ? (
-                      <Lock className="w-3 h-3" />
-                    ) : (
-                      <Play className="w-3 h-3 fill-current ml-0.5" />
-                    )}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        </section>
-
         {/* 북극 놀이 & 가족방 공유: 착한 어린이 스캐너 · 공식 크리스마스 소원장 (누구나 무료 · 원가 0원) */}
         <section className="grid grid-cols-2 gap-2.5">
           <button
@@ -942,57 +884,69 @@ export default function HomePage() {
           </button>
         </section>
 
-        {/* 보호자 전용 프리미엄 구독 & 이용권 진입 카드 (아동에게 부담 없는 절제된 톤) */}
-        <section className="rounded-[20px] bg-gradient-to-r from-[#172540] via-[#131E34] to-[#1A1A2E] border border-[#DFBC68]/30 p-4 flex items-center justify-between gap-3">
-          <div className="min-w-0">
-            <div className="inline-flex items-center gap-1 text-[10px] font-bold text-[#EDD18B] tracking-wide">
-              <Crown className="w-3.5 h-3.5 text-[#DFBC68]" />
-              <span>
-                {balance?.hasPremiumContent
-                  ? "북극 패밀리 프리미엄 이용 중"
-                  : SHOW_SUBSCRIPTIONS
-                  ? "보호자 전용 · 북극 패밀리 멤버십"
-                  : "보호자 전용 · 크리스마스 이브 특전"}
-              </span>
+        {/* 산타 육아 치트키: 상황별 15초 산타 영상 메시지 6종 (유료 이용권 구매자 무제한 보너스 · 통화 시간 차감 0초) */}
+        <section className="rounded-[22px] bg-[#121C30]/92 border border-[#F6E8C6]/12 p-4 space-y-3">
+          <div className="flex items-start justify-between gap-2">
+            <div className="space-y-0.5 min-w-0">
+              <div className="flex items-center gap-1.5">
+                <Sparkles className="w-3.5 h-3.5 text-[#DFBC68] shrink-0" />
+                <h2 className="font-story text-sm font-bold text-[#F7F2E7]">
+                  산타 육아 치트키 영상 6종
+                </h2>
+              </div>
+              <p className="text-[11px] text-[#C9C1B0]">
+                양치·취침·식사할 때 통화 시간 차감 없이 바로 틀어주세요
+              </p>
             </div>
-            <p className="text-xs text-[#F7F2E7]/90 font-medium mt-1 leading-snug">
-              {balance?.hasPremiumContent
-                ? "프리미엄 편지지와 이브 산타 추적이 열려 있어요"
-                : SHOW_SUBSCRIPTIONS
-                ? "정기 구독 · 이브 특전 이용권 보기"
-                : "10분 이상 이용권에 프리미엄 편지지 · 이브 산타 추적 특전"}
-            </p>
+            {commerceStatus.loaded && (
+              <span
+                className={`shrink-0 text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                  commerceStatus.hasPaidPass
+                    ? "bg-emerald-500/15 border-emerald-400/35 text-emerald-300"
+                    : "bg-[#DFBC68]/15 border-[#DFBC68]/35 text-[#EDD18B]"
+                }`}
+              >
+                {commerceStatus.hasPaidPass ? "무제한 열림" : "이용권 특전"}
+              </span>
+            )}
           </div>
-          <button
-            type="button"
-            onClick={() =>
-              requestOpenParentFeature(
-                balance?.hasPremiumContent ? "account" : "subscription"
-              )
-            }
-            className="px-3.5 py-2 rounded-full bg-[#DFBC68] hover:bg-[#e8ca7e] text-[#0E1628] text-[11px] font-bold shrink-0 transition cursor-pointer active:scale-95"
-          >
-            {balance?.hasPremiumContent ? "관리" : "살펴보기"}
-          </button>
-        </section>
 
-        {/* 오늘의 북극 소식 */}
-        <section className="rounded-[20px] bg-[#121C30]/90 border border-[#F6E8C6]/10 p-4 space-y-1.5">
-          <div className="flex items-center justify-between">
-            <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#EDD18B]">
-              <Newspaper className="w-3.5 h-3.5 text-[#DFBC68]" />
-              <span>오늘의 북극 소식</span>
-            </span>
-            <span className="text-[10px] px-2 py-0.5 rounded-full bg-white/[0.06] text-[#C9C1B0]">
-              {todaysNews.tag}
-            </span>
+          <div className="grid grid-cols-2 gap-2">
+            {PARENTING_CHEAT_CLIPS.map((clip) => {
+              const isLocked = commerceStatus.loaded && !commerceStatus.hasPaidPass;
+              return (
+                <button
+                  key={clip.id}
+                  type="button"
+                  onClick={() => setActiveClip(clip)}
+                  className="p-3 rounded-2xl bg-[#0A1120]/85 hover:bg-[#16233E] border border-[#F6E8C6]/10 hover:border-[#DFBC68]/35 text-left transition cursor-pointer active:scale-[0.98] flex items-center justify-between gap-2"
+                >
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-[#F7F2E7] truncate flex items-center gap-1">
+                      <span aria-hidden="true">{clip.emoji}</span>
+                      <span className="truncate">{clip.shortLabel}</span>
+                    </p>
+                    <p className="text-[10.5px] text-[#C9C1B0] truncate mt-0.5">
+                      {clip.situation}
+                    </p>
+                  </div>
+                  <span
+                    className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 ${
+                      isLocked
+                        ? "bg-white/[0.05] border border-white/10 text-[#C9C1B0]"
+                        : "bg-[#DFBC68]/18 border border-[#DFBC68]/40 text-[#EDD18B]"
+                    }`}
+                  >
+                    {isLocked ? (
+                      <Lock className="w-3 h-3" />
+                    ) : (
+                      <Play className="w-3 h-3 fill-current ml-0.5" />
+                    )}
+                  </span>
+                </button>
+              );
+            })}
           </div>
-          <h2 className="font-story text-sm font-bold text-[#F7F2E7]">
-            {todaysNews.title}
-          </h2>
-          <p className="text-xs text-[#C9C1B0] leading-relaxed">
-            {todaysNews.body}
-          </p>
         </section>
 
         {/* 크리스마스 미션 (습관 도장판 연동) */}
@@ -1039,6 +993,53 @@ export default function HomePage() {
             </button>
           </div>
         </section>
+
+        {/* 오늘의 북극 소식 */}
+        <section className="rounded-[20px] bg-[#121C30]/90 border border-[#F6E8C6]/10 p-4 space-y-1.5">
+          <div className="flex items-center justify-between">
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#EDD18B]">
+              <Newspaper className="w-3.5 h-3.5 text-[#DFBC68]" />
+              <span>오늘의 북극 소식</span>
+            </span>
+            <span className="text-[10px] px-2 py-0.5 rounded-full bg-white/[0.06] text-[#C9C1B0]">
+              {todaysNews.tag}
+            </span>
+          </div>
+          <h2 className="font-story text-sm font-bold text-[#F7F2E7]">
+            {todaysNews.title}
+          </h2>
+          <p className="text-xs text-[#C9C1B0] leading-relaxed">
+            {todaysNews.body}
+          </p>
+        </section>
+
+        {/* 비프리미엄 보호자에게만 절제된 톤으로 이브 특전 안내 표시 */}
+        {commerceStatus.loaded && !commerceStatus.hasPremiumContent && (
+          <section className="rounded-[20px] bg-gradient-to-r from-[#172540] via-[#131E34] to-[#1A1A2E] border border-[#DFBC68]/30 p-4 flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <div className="inline-flex items-center gap-1 text-[10px] font-bold text-[#EDD18B] tracking-wide">
+                <Crown className="w-3.5 h-3.5 text-[#DFBC68]" />
+                <span>
+                  {SHOW_SUBSCRIPTIONS
+                    ? "보호자 전용 · 북극 패밀리 멤버십"
+                    : "보호자 전용 · 크리스마스 이브 특전"}
+                </span>
+              </div>
+              <p className="text-xs text-[#F7F2E7]/90 font-medium mt-1 leading-snug">
+                {SHOW_SUBSCRIPTIONS
+                  ? "정기 구독 · 이브 특전 이용권 보기"
+                  : "10분 이상 이용권에 프리미엄 편지지 · 이브 산타 추적 특전"}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => requestOpenParentFeature("subscription")}
+              className="px-3.5 py-2 rounded-full bg-[#DFBC68] hover:bg-[#e8ca7e] text-[#0E1628] text-[11px] font-bold shrink-0 transition cursor-pointer active:scale-95"
+            >
+              살펴보기
+            </button>
+          </section>
+        )}
 
         {/* 어드벤트 캘린더 (12월 1일 ~ 25일 선물 상자 25칸 + 미니 퀴즈 + 산타 응원 음성) */}
         <section className="rounded-[20px] bg-[#121C30]/90 border border-[#F6E8C6]/10 p-4 space-y-3">

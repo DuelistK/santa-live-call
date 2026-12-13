@@ -40,8 +40,10 @@ const STAMP_COMPLETE_CLIP = {
   caption: "우와, 별 도장 다섯 개를 전부 모았구나! 정말 최고야!",
 };
 
-// 도장 찍을 때 경쾌한 마법 차임벨 효과음 재생
-function playStampChime(completedAll: boolean) {
+let sharedStampAudioCtx: AudioContext | null = null;
+
+// 도장 찍을 때 경쾌한 마법 차임벨 효과음 재생 (첫 탭에서도 resume 보장)
+async function playStampChime(completedAll: boolean) {
   if (typeof window === "undefined") return;
   const AudioCtx =
     window.AudioContext ||
@@ -49,23 +51,29 @@ function playStampChime(completedAll: boolean) {
       .webkitAudioContext;
   if (!AudioCtx) return;
   try {
-    const ctx = new AudioCtx();
+    if (!sharedStampAudioCtx || sharedStampAudioCtx.state === "closed") {
+      sharedStampAudioCtx = new AudioCtx();
+    }
+    const ctx = sharedStampAudioCtx;
+    if (ctx.state === "suspended") {
+      await ctx.resume();
+    }
+    const base = ctx.currentTime + 0.015;
     const notes = completedAll ? [523.25, 659.25, 783.99, 1046.5] : [659.25, 880];
     notes.forEach((freq, idx) => {
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
-      const start = ctx.currentTime + idx * 0.09;
+      const start = base + idx * 0.09;
       osc.type = "triangle";
       osc.frequency.setValueAtTime(freq, start);
-      gain.gain.setValueAtTime(0.001, start);
-      gain.gain.exponentialRampToValueAtTime(0.08, start + 0.02);
+      gain.gain.setValueAtTime(0.0001, start);
+      gain.gain.exponentialRampToValueAtTime(0.11, start + 0.02);
       gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.28);
       osc.connect(gain);
       gain.connect(ctx.destination);
       osc.start(start);
       osc.stop(start + 0.3);
     });
-    setTimeout(() => ctx.close().catch(() => {}), 900);
   } catch {
     // ignore audio block
   }

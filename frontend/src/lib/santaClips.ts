@@ -2,6 +2,7 @@
 
 export interface SantaVoiceClip {
   id: string;
+  emoji: string;
   title: string;
   shortLabel: string;
   situation: string;
@@ -16,6 +17,7 @@ export interface SantaVoiceClip {
 
 export const FREE_PREVIEW_CLIP: SantaVoiceClip = {
   id: "preview-greeting",
+  emoji: "🎅",
   title: "산타할아버지 10초 맛보기 인사",
   shortLabel: "10초 맛보기",
   situation: "통화 전 산타 목소리와 영상을 미리 만나보세요",
@@ -30,6 +32,7 @@ export const FREE_PREVIEW_CLIP: SantaVoiceClip = {
 export const PARENTING_CHEAT_CLIPS: SantaVoiceClip[] = [
   {
     id: "brush-teeth",
+    emoji: "🪥",
     title: "치카치카 양치할 시간",
     shortLabel: "양치하기",
     situation: "양치하기 싫어할 때",
@@ -42,6 +45,7 @@ export const PARENTING_CHEAT_CLIPS: SantaVoiceClip[] = [
   },
   {
     id: "bedtime",
+    emoji: "🌙",
     title: "포근하게 코오 잘 시간",
     shortLabel: "일찍 자기",
     situation: "밤에 잠들기 싫어할 때",
@@ -54,6 +58,7 @@ export const PARENTING_CHEAT_CLIPS: SantaVoiceClip[] = [
   },
   {
     id: "eat-meal",
+    emoji: "🍚",
     title: "골고루 냠냠 밥 먹을 시간",
     shortLabel: "밥 잘 먹기",
     situation: "편식하거나 밥 안 먹을 때",
@@ -66,6 +71,7 @@ export const PARENTING_CHEAT_CLIPS: SantaVoiceClip[] = [
   },
   {
     id: "cleanup",
+    emoji: "🧸",
     title: "장난감 친구 제자리 정리",
     shortLabel: "장난감 정리",
     situation: "어지른 방 정리 안 할 때",
@@ -78,6 +84,7 @@ export const PARENTING_CHEAT_CLIPS: SantaVoiceClip[] = [
   },
   {
     id: "kindness",
+    emoji: "💛",
     title: "서로 양보하고 사이좋게",
     shortLabel: "사이좋게",
     situation: "형제·친구와 다툴 때",
@@ -90,6 +97,7 @@ export const PARENTING_CHEAT_CLIPS: SantaVoiceClip[] = [
   },
   {
     id: "big-praise",
+    emoji: "⭐",
     title: "북극 요정들의 폭풍 칭찬",
     shortLabel: "폭풍 칭찬",
     situation: "약속 잘 지켰을 때 바로 칭찬",

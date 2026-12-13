@@ -1,7 +1,7 @@
 "use client";
 // 우리 아이 크리스마스 공식 소원장(위시리스트 카드) 작성 · 이미지 생성 · 가족방 공유 모달 (원가 0원)
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { X, Gift, Sparkles, Download, Share2, Plus, Check } from "lucide-react";
 import { generateWishlistCardBlob } from "@/utils/wishlistCardGenerator";
 
@@ -42,6 +42,8 @@ export function WishlistCardModal({
   const [previewBlob, setPreviewBlob] = useState<Blob | null>(null);
   const [busy, setBusy] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const initialGiftsRef = useRef<string[]>(initialGifts);
+  initialGiftsRef.current = initialGifts;
 
   useEffect(() => {
     if (!open) return;
@@ -65,10 +67,10 @@ export function WishlistCardModal({
     } catch {
       // ignore storage errors
     }
-    const cleanInit = initialGifts.filter((g) => g && g !== "크리스마스 깜짝 선물");
+    const cleanInit = initialGiftsRef.current.filter((g) => g && g !== "크리스마스 깜짝 선물");
     setWishes([cleanInit[0] || "", cleanInit[1] || "", cleanInit[2] || ""]);
     setChildNote("");
-  }, [open, storageKey, initialGifts]);
+  }, [open, storageKey]);
 
   const persistDraft = (nextWishes: [string, string, string], nextNote: string) => {
     try {

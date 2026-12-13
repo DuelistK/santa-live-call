@@ -38,15 +38,23 @@ function computeDailyScore(childName: string, stampsCount: number): {
   return { score, badge };
 }
 
-function playMagicChime(kind: "tick" | "complete", step = 0) {
+let sharedScannerAudioCtx: AudioContext | null = null;
+
+async function playMagicChime(kind: "tick" | "complete", step = 0) {
   if (typeof window === "undefined") return;
   const AudioCtx =
     window.AudioContext ||
     (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
   if (!AudioCtx) return;
   try {
-    const ctx = new AudioCtx();
-    const now = ctx.currentTime;
+    if (!sharedScannerAudioCtx || sharedScannerAudioCtx.state === "closed") {
+      sharedScannerAudioCtx = new AudioCtx();
+    }
+    const ctx = sharedScannerAudioCtx;
+    if (ctx.state === "suspended") {
+      await ctx.resume();
+    }
+    const now = ctx.currentTime + 0.015;
     if (kind === "tick") {
       const notes = [523.25, 587.33, 659.25, 783.99, 880, 1046.5];
       const freq = notes[Math.min(notes.length - 1, step)];
@@ -54,14 +62,13 @@ function playMagicChime(kind: "tick" | "complete", step = 0) {
       const gain = ctx.createGain();
       osc.type = "sine";
       osc.frequency.setValueAtTime(freq, now);
-      gain.gain.setValueAtTime(0.001, now);
-      gain.gain.exponentialRampToValueAtTime(0.06, now + 0.03);
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.exponentialRampToValueAtTime(0.09, now + 0.025);
       gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.22);
       osc.connect(gain);
       gain.connect(ctx.destination);
       osc.start(now);
       osc.stop(now + 0.24);
-      setTimeout(() => ctx.close().catch(() => {}), 320);
     } else {
       const chord = [523.25, 659.25, 783.99, 1046.5];
       chord.forEach((freq, idx) => {
@@ -70,15 +77,14 @@ function playMagicChime(kind: "tick" | "complete", step = 0) {
         osc.type = "triangle";
         const t = now + idx * 0.08;
         osc.frequency.setValueAtTime(freq, t);
-        gain.gain.setValueAtTime(0.001, t);
-        gain.gain.exponentialRampToValueAtTime(0.08, t + 0.04);
+        gain.gain.setValueAtTime(0.0001, t);
+        gain.gain.exponentialRampToValueAtTime(0.11, t + 0.03);
         gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.55);
         osc.connect(gain);
         gain.connect(ctx.destination);
         osc.start(t);
         osc.stop(t + 0.6);
       });
-      setTimeout(() => ctx.close().catch(() => {}), 1000);
     }
   } catch {
     // ignore WebAudio restrictions

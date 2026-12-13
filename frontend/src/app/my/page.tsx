@@ -318,7 +318,7 @@ export default function MyPage() {
               <span>GUARDIAN MY PAGE</span>
             </span>
             <h1 className="font-story text-2xl font-bold text-[#F7F2E7]">
-              보호자 마이
+              마이 페이지
             </h1>
           </div>
           <button
@@ -446,23 +446,13 @@ export default function MyPage() {
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-2 pt-0.5">
+          <div className="pt-0.5">
             <Link
               href="/store"
-              className="h-10 rounded-full bg-[#DFBC68] hover:bg-[#e8ca7e] text-[#0A1120] font-bold text-xs flex items-center justify-center gap-1.5 transition active:scale-[0.98]"
+              className="w-full h-11 rounded-full bg-[#DFBC68] hover:bg-[#e8ca7e] text-[#0A1120] font-bold text-xs flex items-center justify-center gap-1.5 transition active:scale-[0.98]"
             >
               <CreditCard className="w-3.5 h-3.5" />
-              <span>이용권 충전</span>
-            </Link>
-            <Link
-              href="/store/account"
-              className="h-10 rounded-full bg-white/[0.06] hover:bg-white/[0.12] border border-[#F6E8C6]/15 text-[#F7F2E7] font-semibold text-xs flex items-center justify-center gap-1.5 transition active:scale-[0.98]"
-            >
-              <Receipt className="w-3.5 h-3.5 text-[#DFBC68]" />
-              <span>
-                구매 · 환불
-                {myMeta.paidOrderCount > 0 ? ` (${myMeta.paidOrderCount})` : ""}
-              </span>
+              <span>이용권 충전하기</span>
             </Link>
           </div>
         </section>
@@ -567,8 +557,8 @@ export default function MyPage() {
               <Receipt className="w-4 h-4 text-[#DFBC68]" />
               <span>
                 {SHOW_SUBSCRIPTIONS
-                  ? "보유 이용권 · 구독 · 결제/환불 내역"
-                  : "보유 이용권 · 결제/환불 · 구매 복원"}
+                  ? "보유 이용권 · 구독 · 구매 내역"
+                  : `구매 내역 · 이용권 관리${myMeta.paidOrderCount > 0 ? ` (${myMeta.paidOrderCount})` : ""}`}
               </span>
             </span>
             <ChevronRight className="w-4 h-4 text-[#C9C1B0]" />
