@@ -236,11 +236,11 @@ export default function StoreAccountPage() {
         <header className="flex items-center justify-between gap-2">
           <button
             type="button"
-            onClick={() => router.push("/")}
+            onClick={() => router.push("/my")}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full glass-pill text-xs font-medium text-[#F7F2E7]/90 cursor-pointer"
           >
             <ArrowLeft className="w-3.5 h-3.5 text-[#DFBC68]" />
-            <span>홈으로</span>
+            <span>마이로</span>
           </button>
 
           <Link

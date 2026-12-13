@@ -18,6 +18,8 @@ export interface CachedCommerceStatus {
   hasPaidPass: boolean;
   availableSeconds: number;
   availableCalls: number;
+  availableLetters: number;
+  letterThemeRank: number;
 }
 
 export const DEFAULT_SANTA_NOTE: SecretSantaNote = {
@@ -103,6 +105,8 @@ const DEFAULT_COMMERCE_STATUS: CachedCommerceStatus = {
   hasPaidPass: false,
   availableSeconds: 0,
   availableCalls: 0,
+  availableLetters: 0,
+  letterThemeRank: 0,
 };
 
 const SantaSessionContext = createContext<SantaSessionContextValue | undefined>(undefined);
@@ -123,7 +127,13 @@ export function SantaSessionProvider({ children }: { children: React.ReactNode }
       const res = await fetch("/api/commerce/me", { cache: "no-store" });
       if (!res.ok) return;
       const data = (await res.json()) as {
-        balance?: { availableSeconds?: number; availableCalls?: number; hasPremiumContent?: boolean };
+        balance?: {
+          availableSeconds?: number;
+          availableCalls?: number;
+          availableLetters?: number;
+          letterThemeRank?: number;
+          hasPremiumContent?: boolean;
+        };
         orders?: Array<{ status?: string }>;
       };
       const hasPremiumContent = Boolean(data?.balance?.hasPremiumContent);
@@ -136,11 +146,14 @@ export function SantaSessionProvider({ children }: { children: React.ReactNode }
         hasPaidPass,
         availableSeconds: Number(data?.balance?.availableSeconds || 0),
         availableCalls: Number(data?.balance?.availableCalls || 0),
+        availableLetters: Number(data?.balance?.availableLetters || 0),
+        letterThemeRank: Number(data?.balance?.letterThemeRank || 0),
       };
       setCommerceStatus(next);
       try {
         window.sessionStorage.setItem(SESSION_COMMERCE_CACHE_KEY, JSON.stringify(next));
-        // 결제·환불·로그인 상태가 바뀌었을 때 편지 탭 캐시도 최신화되도록 비운다
+        // 결제·환불·로그인 상태가 바뀌었을 때 편지·마이 탭 캐시도 최신화되도록 비운다
+        window.sessionStorage.removeItem("santa_my_summary_cache_v1");
         for (let i = window.sessionStorage.length - 1; i >= 0; i--) {
           const key = window.sessionStorage.key(i);
           if (key && key.startsWith("santa_letters_cache_v1_")) {
@@ -202,6 +215,8 @@ export function SantaSessionProvider({ children }: { children: React.ReactNode }
             hasPaidPass: Boolean(parsedCommerce.hasPaidPass),
             availableSeconds: Number(parsedCommerce.availableSeconds || 0),
             availableCalls: Number(parsedCommerce.availableCalls || 0),
+            availableLetters: Number(parsedCommerce.availableLetters || 0),
+            letterThemeRank: Number(parsedCommerce.letterThemeRank || 0),
           });
         }
       }
