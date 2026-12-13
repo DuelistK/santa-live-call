@@ -1,8 +1,9 @@
 "use client";
 // 통화 후 아이와 매일 약속 습관을 실천하며 도장을 모으는 '착한 어린이 칭찬 도장판' 모달
+// (도장 찍을 때 차임벨 + 사전 녹음 산타 음성 칭찬 재생, 런타임 원가 0원)
 
-import React from "react";
-import { Phone, RotateCcw, Sparkles, Star, X } from "lucide-react";
+import React, { useEffect, useRef, useState } from "react";
+import { Phone, RotateCcw, Sparkles, Star, Volume2, X } from "lucide-react";
 
 interface HabitStampModalProps {
   open: boolean;
@@ -11,7 +12,7 @@ interface HabitStampModalProps {
   stamps: string[];
   onToggleStamp: (slotId: string) => void;
   onResetStamps: () => void;
-  onStartPraiseCall: () => void;
+  onStartPraiseCall?: () => void;
   onClose: () => void;
 }
 
@@ -22,6 +23,22 @@ const STAMP_SLOTS = [
   { id: "day-4", label: "4일차" },
   { id: "day-5", label: "5일차" },
 ];
+
+const STAMP_PRAISE_CLIPS = [
+  {
+    src: "/audio/santa-clips/stamp-praise-1.mp3",
+    caption: "호호호, 정말 기특하구나! 반짝이는 별 도장 하나 쾅 찍어줬단다!",
+  },
+  {
+    src: "/audio/santa-clips/stamp-praise-2.mp3",
+    caption: "허허허, 약속을 참 잘 지켰네! 북극 마법 수첩에 적어두었단다!",
+  },
+];
+
+const STAMP_COMPLETE_CLIP = {
+  src: "/audio/santa-clips/stamp-complete.mp3",
+  caption: "우와, 별 도장 다섯 개를 전부 모았구나! 정말 최고야!",
+};
 
 // 도장 찍을 때 경쾌한 마법 차임벨 효과음 재생
 function playStampChime(completedAll: boolean) {
@@ -64,6 +81,29 @@ export function HabitStampModal({
   onStartPraiseCall,
   onClose,
 }: HabitStampModalProps) {
+  const voiceAudioRef = useRef<HTMLAudioElement | null>(null);
+  const [praiseCaption, setPraiseCaption] = useState<string | null>(null);
+  const [voicePlaying, setVoicePlaying] = useState(false);
+
+  useEffect(() => {
+    if (!open) {
+      if (voiceAudioRef.current) {
+        voiceAudioRef.current.pause();
+        voiceAudioRef.current.currentTime = 0;
+      }
+      setVoicePlaying(false);
+      setPraiseCaption(null);
+    }
+  }, [open]);
+
+  useEffect(() => {
+    return () => {
+      if (voiceAudioRef.current) {
+        voiceAudioRef.current.pause();
+      }
+    };
+  }, []);
+
   if (!open) return null;
 
   const displayName =
@@ -71,17 +111,47 @@ export function HabitStampModal({
   const count = stamps.length;
   const isCompleted = count >= 5;
 
+  const playSantaStampVoice = (completedAll: boolean, nextCount: number) => {
+    const clip = completedAll
+      ? STAMP_COMPLETE_CLIP
+      : STAMP_PRAISE_CLIPS[nextCount % STAMP_PRAISE_CLIPS.length];
+    setPraiseCaption(clip.caption);
+    try {
+      if (voiceAudioRef.current) {
+        voiceAudioRef.current.pause();
+      }
+      const audio = new Audio(clip.src);
+      audio.onended = () => setVoicePlaying(false);
+      voiceAudioRef.current = audio;
+      setVoicePlaying(true);
+      // 차임벨 직후 자연스럽게 산타 목소리가 나오도록 180ms 뒤 재생
+      setTimeout(() => {
+        if (voiceAudioRef.current === audio) {
+          audio.play().catch(() => setVoicePlaying(false));
+        }
+      }, 180);
+    } catch {
+      setVoicePlaying(false);
+    }
+  };
+
   const handleSlotClick = (slotId: string) => {
     const willAdd = !stamps.includes(slotId);
     if (willAdd) {
-      playStampChime(stamps.length + 1 >= 5);
+      const nextCount = stamps.length + 1;
+      const completedAll = nextCount >= 5;
+      playStampChime(completedAll);
+      playSantaStampVoice(completedAll, nextCount);
+      if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
+        navigator.vibrate(completedAll ? [35, 35, 70] : 25);
+      }
     }
     onToggleStamp(slotId);
   };
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-md px-5"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-md px-5 select-none"
       onClick={onClose}
     >
       <div
@@ -143,6 +213,20 @@ export function HabitStampModal({
           })}
         </div>
 
+        {/* 방금 찍은 도장에 대한 산타 음성 칭찬 말풍선 */}
+        {praiseCaption && (
+          <div className="rounded-2xl bg-[#0A1120]/90 border border-[#DFBC68]/35 px-3.5 py-2.5 flex items-start gap-2">
+            <Volume2
+              className={`w-4 h-4 shrink-0 mt-0.5 ${
+                voicePlaying ? "text-[#DFBC68] animate-pulse" : "text-[#C9C1B0]"
+              }`}
+            />
+            <p className="text-[11.5px] text-[#F7F2E7]/95 leading-relaxed break-keep">
+              &ldquo;{praiseCaption}&rdquo;
+            </p>
+          </div>
+        )}
+
         {/* 달성 안내 또는 진행 가이드 */}
         {isCompleted ? (
           <div className="rounded-2xl bg-[#DFBC68]/12 border border-[#DFBC68]/40 p-3.5 text-center space-y-1">
@@ -156,37 +240,50 @@ export function HabitStampModal({
           </div>
         ) : (
           <p className="text-center text-xs text-[#C9C1B0] leading-relaxed">
-            약속을 지킨 날 동그라미를 눌러 별 도장을 찍어 주세요.
+            약속을 지킨 날 동그라미를 눌러 별 도장을 찍으면
             <br />
-            도장 5개를 모으면 산타할아버지가 특별히 칭찬해 줍니다.
+            산타할아버지가 직접 목소리로 칭찬해 줘요.
           </p>
         )}
 
         {/* 하단 버튼 */}
-        <div className="flex items-center gap-2.5 pt-1">
+        <div className="flex items-center gap-2 pt-1">
           {count > 0 && (
             <button
               type="button"
-              onClick={onResetStamps}
-              title="도장판 초기화"
-              className="h-12 px-3.5 rounded-full bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-xs font-semibold text-[#FAF7F2]/70 inline-flex items-center gap-1 transition"
+              onClick={() => {
+                if (voiceAudioRef.current) voiceAudioRef.current.pause();
+                setVoicePlaying(false);
+                setPraiseCaption(null);
+                onResetStamps();
+              }}
+              className="h-11 px-3.5 rounded-full bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-xs font-medium text-[#C9C1B0] inline-flex items-center gap-1 cursor-pointer shrink-0"
             >
               <RotateCcw className="w-3.5 h-3.5" />
               <span>초기화</span>
             </button>
           )}
-          <button
-            type="button"
-            onClick={onStartPraiseCall}
-            className="flex-1 h-12 rounded-full btn-velvet-crimson text-xs font-bold text-[#FAF7F2] flex items-center justify-center gap-2 transition active:scale-[0.98]"
-          >
-            <Phone className="w-3.5 h-3.5 fill-current" />
-            <span>
-              {isCompleted
-                ? "산타에게 칭찬 확인 전화하기"
-                : "산타와 영상통화 걸기"}
-            </span>
-          </button>
+          {isCompleted && onStartPraiseCall ? (
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onStartPraiseCall();
+              }}
+              className="flex-1 h-11 rounded-full btn-velvet-crimson text-xs font-bold text-[#F7F2E7] inline-flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              <Phone className="w-3.5 h-3.5 fill-current" />
+              <span>산타에게 자랑 전화하기</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={onClose}
+              className="flex-1 h-11 rounded-full bg-[#DFBC68] hover:bg-[#e8ca7e] text-[#0E1628] text-xs font-bold transition cursor-pointer"
+            >
+              확인
+            </button>
+          )}
         </div>
       </div>
     </div>

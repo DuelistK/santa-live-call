@@ -53,6 +53,7 @@ import {
   PARENTING_CHEAT_CLIPS,
   type SantaVoiceClip,
 } from "@/lib/santaClips";
+import { ADVENT_QUIZZES } from "@/lib/adventQuizzes";
 import { DEFAULT_AVATAR_PROVIDER, SHOW_SUBSCRIPTIONS } from "@/lib/features";
 
 const STORY_SEEN_STORAGE_KEY = "santa_story_intro_seen_v1";
@@ -321,6 +322,9 @@ export default function HomePage() {
   const balance = commerceStatus.loaded ? commerceStatus : null;
   const [claimedAdventDays, setClaimedAdventDays] = useState<number[]>([]);
   const [selectedAdventDay, setSelectedAdventDay] = useState<number | null>(null);
+  const [adventQuizPicked, setAdventQuizPicked] = useState<number | null>(null);
+  const [adventVoicePlaying, setAdventVoicePlaying] = useState(false);
+  const adventVoiceRef = useRef<HTMLAudioElement | null>(null);
   const [todayDayOfMonth, setTodayDayOfMonth] = useState<number>(8);
   // 이브 예약 카드용 현재 시각 (마운트 후 브라우저 시간, 30초마다 갱신)
   const [clockNow, setClockNow] = useState<Date | null>(null);
@@ -358,6 +362,7 @@ export default function HomePage() {
   useEffect(() => {
     return () => {
       previewAudioRef.current?.pause();
+      adventVoiceRef.current?.pause();
     };
   }, []);
 
@@ -1035,14 +1040,14 @@ export default function HomePage() {
           </div>
         </section>
 
-        {/* 어드벤트 캘린더 (12월 1일 ~ 25일) */}
+        {/* 어드벤트 캘린더 (12월 1일 ~ 25일 선물 상자 25칸 + 미니 퀴즈 + 산타 응원 음성) */}
         <section className="rounded-[20px] bg-[#121C30]/90 border border-[#F6E8C6]/10 p-4 space-y-3">
           <div className="flex items-center justify-between">
             <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#F7F2E7]">
               <CalendarDays className="w-3.5 h-3.5 text-[#DFBC68]" />
-              <span>어드벤트 캘린더</span>
+              <span>25칸 선물 상자 어드벤트</span>
             </span>
-            <span className="text-[11px] text-[#C9C1B0] tabular-nums">
+            <span className="text-[11px] text-[#EDD18B] font-semibold tabular-nums">
               {claimedAdventDays.length}/25 열림
             </span>
           </div>
@@ -1055,106 +1060,166 @@ export default function HomePage() {
                 <button
                   key={day}
                   type="button"
-                  onClick={() => handleOpenAdventDay(day)}
-                  className={`h-10 rounded-xl border text-xs font-bold tabular-nums flex flex-col items-center justify-center transition cursor-pointer active:scale-95 ${
+                  onClick={() => {
+                    if (adventVoiceRef.current) {
+                      adventVoiceRef.current.pause();
+                      setAdventVoicePlaying(false);
+                    }
+                    setAdventQuizPicked(null);
+                    handleOpenAdventDay(day);
+                  }}
+                  className={`relative h-12 rounded-xl border text-xs font-bold tabular-nums flex flex-col items-center justify-center overflow-hidden transition cursor-pointer active:scale-95 ${
                     opened
-                      ? "bg-[#DFBC68]/20 border-[#DFBC68]/60 text-[#EDD18B]"
+                      ? "bg-[#DFBC68]/20 border-[#DFBC68]/65 text-[#EDD18B]"
                       : isToday
-                      ? "bg-[#9E1B20]/30 border-[#DFBC68] text-[#F7F2E7]"
-                      : "bg-[#0A1120]/85 border-white/10 text-[#C9C1B0] hover:border-[#DFBC68]/40"
+                      ? "bg-gradient-to-b from-[#9E1B20]/60 to-[#6E1216]/75 border-[#DFBC68] text-[#F7F2E7] shadow-[0_0_14px_rgba(223,188,104,0.35)]"
+                      : "bg-[#0A1120]/90 border-white/10 text-[#C9C1B0] hover:border-[#DFBC68]/45"
                   }`}
                 >
-                  <span>{day}</span>
-                  {opened && <span className="text-[8px] leading-none">★</span>}
+                  {/* 미개봉 선물 상자 골드 리본 십자 장식 */}
+                  {!opened && (
+                    <>
+                      <span className="pointer-events-none absolute inset-y-0 left-1/2 -translate-x-1/2 w-[1.5px] bg-[#DFBC68]/20" />
+                      <span className="pointer-events-none absolute inset-x-0 top-1/2 -translate-y-1/2 h-[1.5px] bg-[#DFBC68]/20" />
+                    </>
+                  )}
+                  <span className="relative z-10 leading-none">{day}</span>
+                  <span className="relative z-10 mt-0.5 text-[9px] leading-none">
+                    {opened ? "★" : isToday ? "🎁" : ""}
+                  </span>
                 </button>
               );
             })}
           </div>
         </section>
-
-        {/* 북극 놀이 & 가족방 공유: 착한 어린이 스캐너 · 공식 크리스마스 소원장 (누구나 무료 · 원가 0원) */}
-        <section className="grid grid-cols-2 gap-2.5">
-          <button
-            type="button"
-            onClick={() => setShowScannerModal(true)}
-            className="rounded-[20px] bg-gradient-to-b from-[#162440] to-[#10192D] hover:border-[#DFBC68]/45 border border-[#DFBC68]/25 p-3.5 text-left space-y-2 transition cursor-pointer active:scale-[0.98]"
-          >
-            <div className="flex items-center justify-between">
-              <span className="w-9 h-9 rounded-2xl bg-[#DFBC68]/15 border border-[#DFBC68]/35 flex items-center justify-center">
-                <Fingerprint className="w-5 h-5 text-[#DFBC68]" />
-              </span>
-              <span className="text-[9.5px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-400/30">
-                무료 놀이
-              </span>
-            </div>
-            <div>
-              <p className="font-story text-[13px] font-bold text-[#F7F2E7] leading-snug">
-                착한 어린이 스캐너
-              </p>
-              <p className="text-[10.5px] text-[#C9C1B0] mt-0.5 leading-snug break-keep">
-                손가락을 3초 꾹 눌러 오늘의 점수를 확인해요
-              </p>
-            </div>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setShowWishlistModal(true)}
-            className="rounded-[20px] bg-gradient-to-b from-[#162440] to-[#10192D] hover:border-[#DFBC68]/45 border border-[#DFBC68]/25 p-3.5 text-left space-y-2 transition cursor-pointer active:scale-[0.98]"
-          >
-            <div className="flex items-center justify-between">
-              <span className="w-9 h-9 rounded-2xl bg-[#DFBC68]/15 border border-[#DFBC68]/35 flex items-center justify-center">
-                <Gift className="w-5 h-5 text-[#DFBC68]" />
-              </span>
-              <span className="text-[9.5px] font-bold px-2 py-0.5 rounded-full bg-[#DFBC68]/15 text-[#EDD18B] border border-[#DFBC68]/30">
-                가족 공유
-              </span>
-            </div>
-            <div>
-              <p className="font-story text-[13px] font-bold text-[#F7F2E7] leading-snug">
-                공식 소원장 만들기
-              </p>
-              <p className="text-[10.5px] text-[#C9C1B0] mt-0.5 leading-snug break-keep">
-                받고 싶은 선물 1~3순위 카드 발급·공유
-              </p>
-            </div>
-          </button>
-        </section>
         <BusinessFooter />
       </div>
 
-      {/* 하단 4개 탭 내비게이션 */}
+      {/* 하단 5개 탭 내비게이션 */}
       <BottomTabNav />
 
-      {/* 어드벤트 날짜 열기 팝업 */}
-      {selectedAdventDay !== null && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm px-6"
-          onClick={() => setSelectedAdventDay(null)}
-        >
+      {/* 어드벤트 선물 상자 열기 팝업 (북극 이야기 + 크리스마스 미니 퀴즈 + 산타 응원 음성) */}
+      {selectedAdventDay !== null && (() => {
+        const quiz = ADVENT_QUIZZES[selectedAdventDay];
+        const closeAdvent = () => {
+          if (adventVoiceRef.current) {
+            adventVoiceRef.current.pause();
+            adventVoiceRef.current.currentTime = 0;
+          }
+          setAdventVoicePlaying(false);
+          setAdventQuizPicked(null);
+          setSelectedAdventDay(null);
+        };
+        const toggleAdventVoice = () => {
+          if (adventVoicePlaying && adventVoiceRef.current) {
+            adventVoiceRef.current.pause();
+            setAdventVoicePlaying(false);
+            return;
+          }
+          const voiceUrl =
+            selectedAdventDay % 3 === 0
+              ? "/audio/santa-clips/big-praise.mp3"
+              : selectedAdventDay % 2 === 0
+              ? "/audio/santa-clips/stamp-praise-2.mp3"
+              : "/audio/santa-clips/stamp-praise-1.mp3";
+          const audio = new Audio(voiceUrl);
+          audio.onended = () => setAdventVoicePlaying(false);
+          adventVoiceRef.current = audio;
+          audio
+            .play()
+            .then(() => setAdventVoicePlaying(true))
+            .catch(() => setAdventVoicePlaying(false));
+        };
+        return (
           <div
-            className="w-full max-w-[340px] rounded-[24px] bg-[#121C30] border border-[#DFBC68]/45 p-5 text-center space-y-3 shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/78 backdrop-blur-sm px-5 select-none"
+            onClick={closeAdvent}
           >
-            <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-[#DFBC68]/15 border border-[#DFBC68]/40 text-[11px] font-bold text-[#EDD18B]">
-              12월 {selectedAdventDay}일 북극 선물 문
-            </span>
-            <h3 className="font-story text-lg font-bold text-[#F7F2E7]">
-              {ADVENT_SURPRISES[selectedAdventDay]?.title || "북극의 작은 선물"}
-            </h3>
-            <p className="text-xs text-[#C9C1B0] leading-relaxed">
-              {ADVENT_SURPRISES[selectedAdventDay]?.message}
-            </p>
-            <button
-              type="button"
-              onClick={() => setSelectedAdventDay(null)}
-              className="w-full h-10 rounded-full bg-[#DFBC68] hover:bg-[#e8ca7e] text-[#0E1628] text-xs font-bold transition cursor-pointer"
+            <div
+              className="w-full max-w-[356px] rounded-[26px] bg-gradient-to-b from-[#152340] to-[#0D1628] border border-[#DFBC68]/45 p-5 text-center space-y-3.5 shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
             >
-              닫기
-            </button>
+              <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-[#DFBC68]/15 border border-[#DFBC68]/40 text-[11px] font-bold text-[#EDD18B]">
+                <Gift className="w-3.5 h-3.5 text-[#DFBC68]" />
+                <span>12월 {selectedAdventDay}일 북극 선물 상자</span>
+              </span>
+
+              <div className="space-y-1.5">
+                <h3 className="font-story text-lg font-bold text-[#F7F2E7]">
+                  {ADVENT_SURPRISES[selectedAdventDay]?.title || "북극의 작은 선물"}
+                </h3>
+                <p className="text-xs text-[#C9C1B0] leading-relaxed break-keep">
+                  {ADVENT_SURPRISES[selectedAdventDay]?.message}
+                </p>
+              </div>
+
+              {quiz && (
+                <div className="rounded-2xl bg-[#0A1120]/85 border border-[#F6E8C6]/12 p-3.5 text-left space-y-2.5">
+                  <p className="text-[11px] font-bold text-[#DFBC68]">
+                    오늘의 크리스마스 미니 퀴즈
+                  </p>
+                  <p className="text-xs font-semibold text-[#F7F2E7] leading-snug break-keep">
+                    Q. {quiz.question}
+                  </p>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {quiz.options.map((opt, idx) => {
+                      const picked = adventQuizPicked === idx;
+                      const isCorrect = idx === quiz.answerIndex;
+                      return (
+                        <button
+                          key={opt}
+                          type="button"
+                          onClick={() => setAdventQuizPicked(idx)}
+                          className={`px-2.5 py-2 rounded-xl border text-[11px] font-semibold transition cursor-pointer ${
+                            picked
+                              ? isCorrect
+                                ? "bg-emerald-500/20 border-emerald-400 text-emerald-200"
+                                : "bg-amber-500/15 border-amber-400/60 text-amber-200"
+                              : "bg-[#121C30] border-white/10 text-[#F7F2E7]/90 hover:border-[#DFBC68]/45"
+                          }`}
+                        >
+                          {opt}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {adventQuizPicked !== null && (
+                    <p
+                      className={`text-[11px] font-semibold leading-snug ${
+                        adventQuizPicked === quiz.answerIndex
+                          ? "text-emerald-300"
+                          : "text-amber-300"
+                      }`}
+                    >
+                      {adventQuizPicked === quiz.answerIndex
+                        ? quiz.cheer
+                        : "아까워요! 다른 보기도 한번 눌러볼까요?"}
+                    </p>
+                  )}
+                </div>
+              )}
+
+              <div className="grid grid-cols-2 gap-2 pt-0.5">
+                <button
+                  type="button"
+                  onClick={toggleAdventVoice}
+                  className="h-10 rounded-full bg-white/[0.08] hover:bg-white/[0.14] border border-white/15 text-[#EDD18B] text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition cursor-pointer"
+                >
+                  <Volume2 className={`w-3.5 h-3.5 ${adventVoicePlaying ? "animate-pulse" : ""}`} />
+                  <span>{adventVoicePlaying ? "멈춤" : "산타 응원 듣기"}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={closeAdvent}
+                  className="h-10 rounded-full bg-[#DFBC68] hover:bg-[#e8ca7e] text-[#0E1628] text-xs font-bold transition cursor-pointer"
+                >
+                  닫기
+                </button>
+              </div>
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* 보호자 설정 메뉴 시트 (이용권·구독·비밀수첩·관리자·약관 통합 진입) */}
       {showGuardianMenu && (

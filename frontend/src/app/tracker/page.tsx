@@ -6,6 +6,7 @@ import { Compass, Sparkles, Check, MapPin, Wind, ThermometerSnowflake, Lock, Sta
 import { NorthPoleBackdrop } from "@/components/NorthPoleBackdrop";
 import { BottomTabNav } from "@/components/BottomTabNav";
 import { EveSpecialTracker, isEveWindow } from "@/components/EveSpecialTracker";
+import { RudolphCarrotCard } from "@/components/RudolphCarrotCard";
 import { useSantaSession } from "@/context/SantaSessionContext";
 import { SHOW_SUBSCRIPTIONS } from "@/lib/features";
 
@@ -26,26 +27,59 @@ const EVE_CHECKLIST = [
 export default function TrackerPage() {
   const [now, setNow] = useState<Date | null>(null);
   const [checkedItems, setCheckedItems] = useState<string[]>([]);
+  const [carrotsToday, setCarrotsToday] = useState<number>(0);
   const { note, activeProfileId, commerceStatus } = useSantaSession();
   const hasPremium = commerceStatus.hasPremiumContent;
   const premiumLoaded = commerceStatus.loaded;
 
-  // 체크리스트를 기기에 저장해 탭을 오가도 초기화되지 않게 유지
+  const getLocalTodayKey = () => {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  };
+
+  // 체크리스트 및 오늘 루돌프 당근 수를 기기에 저장해 탭을 오가도 초기화되지 않게 유지
   useEffect(() => {
+    let loadedChecklist: string[] = [];
     try {
       const saved = window.localStorage.getItem(`santa_eve_checklist_${activeProfileId}`);
       if (saved) {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed)) {
-          setCheckedItems(parsed.filter((v): v is string => typeof v === "string"));
-          return;
+          loadedChecklist = parsed.filter((v): v is string => typeof v === "string");
         }
       }
-      setCheckedItems([]);
     } catch {
-      setCheckedItems([]);
+      loadedChecklist = [];
+    }
+    setCheckedItems(loadedChecklist);
+
+    try {
+      const todayKey = getLocalTodayKey();
+      const rawCarrots = window.localStorage.getItem(
+        `santa_rudolph_carrots_${activeProfileId}_${todayKey}`
+      );
+      const parsed = rawCarrots ? parseInt(rawCarrots, 10) : 0;
+      setCarrotsToday(Number.isFinite(parsed) ? Math.max(0, Math.min(5, parsed)) : 0);
+    } catch {
+      setCarrotsToday(0);
     }
   }, [activeProfileId]);
+
+  const handleFeedCarrot = () => {
+    setCarrotsToday((prev) => {
+      const next = Math.min(5, prev + 1);
+      try {
+        const todayKey = getLocalTodayKey();
+        window.localStorage.setItem(
+          `santa_rudolph_carrots_${activeProfileId}_${todayKey}`,
+          String(next)
+        );
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  };
 
   useEffect(() => {
     // 개발 환경 전용: ?eveAt=2026-12-24T21:30 으로 이브 시각을 미리 볼 수 있다 (운영 빌드에서는 제거됨)
@@ -179,7 +213,9 @@ export default function TrackerPage() {
             <div className="rounded-xl bg-[#0A1120]/80 border border-white/10 p-2.5">
               <Sparkles className="w-4 h-4 text-[#DFBC68] mx-auto mb-1" />
               <div className="text-[10px] text-[#C9C1B0]">루돌프 코 밝기</div>
-              <div className="text-xs font-bold text-[#EDD18B] mt-0.5">98%</div>
+              <div className="text-xs font-bold text-[#EDD18B] mt-0.5 tabular-nums">
+                {Math.min(100, 95 + carrotsToday)}%
+              </div>
             </div>
             <div className="rounded-xl bg-[#0A1120]/80 border border-white/10 p-2.5">
               <Wind className="w-4 h-4 text-emerald-300 mx-auto mb-1" />
@@ -247,6 +283,13 @@ export default function TrackerPage() {
         </section>
         </>
         )}
+
+        {/* 루돌프 당근 주기 미니게임 (매일 5회 · 코 밝기 & 썰매 에너지 연동 · 원가 0원) */}
+        <RudolphCarrotCard
+          carrotsToday={carrotsToday}
+          maxCarrots={5}
+          onFeedCarrot={handleFeedCarrot}
+        />
 
         {/* 산타 맞이 체크리스트 */}
         <section className="rounded-[20px] bg-[#121C30]/90 border border-[#F6E8C6]/10 p-4 space-y-2.5">
