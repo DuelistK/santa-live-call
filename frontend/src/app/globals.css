@@ -392,6 +392,102 @@ input:focus-visible {
   animation: splashHintFade 0.55s ease-out 0.72s both;
 }
 
+/* 루돌프와 산타 눈썰매 포물선 비행 모션 (좌하단 → 북극 방울 상공 정점 → 우상단 별빛 속으로) */
+@keyframes splashSleighFlight {
+  0% {
+    opacity: 0;
+    transform: translate3d(-170px, 56px, 0) rotate(-13deg) scale(0.72);
+  }
+  16% {
+    opacity: 1;
+    transform: translate3d(-102px, 18px, 0) rotate(-10deg) scale(0.88);
+  }
+  44% {
+    opacity: 1;
+    transform: translate3d(2px, -16px, 0) rotate(-2deg) scale(1.03);
+  }
+  74% {
+    opacity: 0.96;
+    transform: translate3d(112px, -8px, 0) rotate(7deg) scale(0.92);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(206px, 18px, 0) rotate(13deg) scale(0.72);
+  }
+}
+
+.animate-splash-sleigh-flight {
+  opacity: 0;
+  will-change: transform, opacity;
+  animation: splashSleighFlight 1.65s cubic-bezier(0.25, 0.78, 0.35, 1) 0.06s both;
+}
+
+/* 썰매가 지나간 자리를 따라 흐르는 황금빛 아치 궤적 (경로 길이 약 430) */
+@keyframes splashArcSweep {
+  0% {
+    stroke-dasharray: 120 460;
+    stroke-dashoffset: 130;
+    opacity: 0;
+  }
+  20% {
+    opacity: 0.9;
+  }
+  72% {
+    opacity: 0.75;
+  }
+  100% {
+    stroke-dasharray: 120 460;
+    stroke-dashoffset: -440;
+    opacity: 0;
+  }
+}
+
+.animate-splash-arc-sweep {
+  animation: splashArcSweep 1.68s cubic-bezier(0.25, 0.78, 0.35, 1) 0.08s both;
+}
+
+@keyframes splashArcDots {
+  0% {
+    opacity: 0;
+  }
+  30% {
+    opacity: 0.55;
+  }
+  72% {
+    opacity: 0.35;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+.animate-splash-arc-dots {
+  opacity: 0;
+  animation: splashArcDots 1.85s ease-out 0.18s both;
+}
+
+@keyframes splashArcGlint {
+  0% {
+    opacity: 0;
+    transform: scale(0.3);
+  }
+  35% {
+    opacity: 0.95;
+    transform: scale(1.25);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(0.5);
+  }
+}
+
+.animate-splash-arc-glint {
+  opacity: 0;
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: splashArcGlint 0.95s ease-out both;
+}
+
 /* 동작 줄이기 환경설정(prefers-reduced-motion) 존중 */
 @media (prefers-reduced-motion: reduce) {
   .animate-snow-drift,
@@ -414,6 +510,10 @@ input:focus-visible {
   .animate-splash-spark,
   .animate-splash-wordmark,
   .animate-splash-hint,
+  .animate-splash-sleigh-flight,
+  .animate-splash-arc-sweep,
+  .animate-splash-arc-dots,
+  .animate-splash-arc-glint,
   .animate-pulse,
   .animate-ping {
     animation: none !important;
@@ -425,9 +525,17 @@ input:focus-visible {
     opacity: 1 !important;
   }
 
+  .animate-splash-sleigh-flight {
+    opacity: 0.92 !important;
+    transform: translate3d(0, -6px, 0) scale(0.92) !important;
+  }
+
   .animate-splash-ring-1,
   .animate-splash-ring-2,
-  .animate-splash-spark {
+  .animate-splash-spark,
+  .animate-splash-arc-sweep,
+  .animate-splash-arc-dots,
+  .animate-splash-arc-glint {
     opacity: 0 !important;
   }
 }
