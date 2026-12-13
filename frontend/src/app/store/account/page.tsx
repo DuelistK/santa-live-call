@@ -65,6 +65,16 @@ export default function StoreAccountPage() {
     null
   );
   const [cancelReason, setCancelReason] = useState("당분간 이용 계획이 없어서");
+  const [refundTarget, setRefundTarget] = useState<{
+    orderId: string;
+    orderNo: string;
+    productName: string;
+    orderAmount: number;
+    refundAmount: number;
+    unusedRatio: number;
+    lateFeeApplied: boolean;
+  } | null>(null);
+  const [refundReason, setRefundReason] = useState("이용 계획이 변경되었어요");
   const [loadError, setLoadError] = useState<string | null>(null);
   const [authState, setAuthState] = useState<{ isMember: boolean; email: string | null } | null>(
     null
@@ -179,50 +189,66 @@ export default function StoreAccountPage() {
     }
   };
 
-  const handleRefundOrder = async (orderId: string) => {
+  const handleOpenRefundModal = async (ord: {
+    id: string;
+    orderNo: string;
+    productName: string;
+    amount: number;
+  }) => {
     if (busyMsg) return;
-    // 실제 환불 전에 남은 이용분 기준 예상 환불액을 보여 주고 확인을 받는다
-    const preview = await fetch(`/api/payments/refund?orderId=${encodeURIComponent(orderId)}`, {
-      cache: "no-store",
-    })
-      .then((r) => r.json())
-      .catch(() => null);
-    if (!preview || typeof preview.refundAmount !== "number") {
-      showToast(preview?.error || "환불 예정 금액을 확인하지 못했습니다.");
-      return;
+    setBusyMsg("환불 가능 금액을 확인하는 중...");
+    try {
+      const preview = await fetch(`/api/payments/refund?orderId=${encodeURIComponent(ord.id)}`, {
+        cache: "no-store",
+      })
+        .then((r) => r.json())
+        .catch(() => null);
+      if (!preview || typeof preview.refundAmount !== "number") {
+        showToast(preview?.error || "환불 예정 금액을 확인하지 못했습니다.");
+        return;
+      }
+      if (preview.refundAmount <= 0) {
+        showToast("남은 이용분이 없어 환불을 신청할 수 없어요.");
+        return;
+      }
+      setRefundReason("이용 계획이 변경되었어요");
+      setRefundTarget({
+        orderId: ord.id,
+        orderNo: ord.orderNo,
+        productName: ord.productName,
+        orderAmount: ord.amount,
+        refundAmount: preview.refundAmount,
+        unusedRatio: Number(preview.unusedRatio || 0),
+        lateFeeApplied: Boolean(preview.lateFeeApplied),
+      });
+    } finally {
+      setBusyMsg(null);
     }
-    if (preview.refundAmount <= 0) {
-      showToast("남은 이용분이 없어 환불할 금액이 없어요.");
-      return;
-    }
-    const percent = Math.round(preview.unusedRatio * 100);
-    const feeNote = preview.lateFeeApplied ? " (결제 후 7일이 지나 위약금 10% 공제)" : "";
-    const ok = window.confirm(
-      `남은 이용분 ${percent}% 기준으로 ${preview.refundAmount.toLocaleString("ko-KR")}원${feeNote}이 환불되고, 남은 이용권과 편지는 회수됩니다. 진행할까요?`
-    );
-    if (!ok) return;
+  };
 
-    setBusyMsg("환불 및 미사용 이용권 회수 처리 중...");
+  const handleSubmitRefundRequest = async () => {
+    if (!refundTarget || busyMsg) return;
+    const reasonText = refundReason.trim() || "보호자 환불 요청";
+    setBusyMsg("환불 신청을 접수하는 중...");
     try {
       const res = await fetch("/api/payments/refund", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ orderId, reason: "보호자 환불 요청" }),
+        body: JSON.stringify({ orderId: refundTarget.orderId, reason: reasonText }),
       });
       const data = await res.json().catch(() => null);
       if (res.ok && data?.ok) {
         showToast(
-          data.duplicate
-            ? "이미 환불이 처리된 주문입니다."
-            : `${(data.refundAmount || 0).toLocaleString("ko-KR")}원 환불 완료 · 남은 ${formatDeltaSeconds(-(data.revokedSeconds || 0)).replace(/^-/, "")}가 회수되었습니다.`
+          data.message || "환불 신청이 접수되었어요. 관리자 확인 후 순차 처리해 드립니다."
         );
+        setRefundTarget(null);
       } else {
-        showToast(data?.error || "환불을 처리하지 못했습니다.");
+        showToast(data?.error || "환불 신청을 접수하지 못했어요.");
       }
       await loadSummary();
       void refreshCommerceStatus();
     } catch {
-      showToast("네트워크 오류로 환불 상태를 확인하지 못했어요. 잠시 후 다시 확인해 주세요.");
+      showToast("네트워크 오류로 환불 신청을 접수하지 못했어요. 잠시 후 다시 시도해 주세요.");
     } finally {
       setBusyMsg(null);
     }
@@ -500,7 +526,11 @@ export default function StoreAccountPage() {
                 <p className="text-xs text-[#C9C1B0] py-2">구매 내역이 없습니다.</p>
               ) : (
                 <div className="space-y-2">
-                  {summary.orders.map((ord) => (
+                  {summary.orders.map((ord) => {
+                    const orderRefund = (summary.refunds || []).find((r) => r.orderId === ord.id);
+                    const isPendingRefund = orderRefund?.status === "requested";
+                    const isRejectedRefund = orderRefund?.status === "rejected";
+                    return (
                     <div
                       key={ord.id}
                       className="rounded-xl bg-[#0A1120] border border-white/10 p-3 space-y-1.5 text-xs"
@@ -519,16 +549,36 @@ export default function StoreAccountPage() {
                           {ord.isTest ? " · 테스트" : ""}
                         </span>
                         <span className="font-semibold text-[#F2DA9A]">
-                          {ORDER_STATUS_LABEL[ord.status] || ord.status}
+                          {isPendingRefund
+                            ? "환불 검토 중"
+                            : ORDER_STATUS_LABEL[ord.status] || ord.status}
                         </span>
                       </div>
+                      {isPendingRefund && (
+                        <div className="pt-1 flex items-center justify-between text-[10.5px] text-amber-200/90">
+                          <span>환불 신청 접수 완료 · 담당자 확인 후 처리돼요</span>
+                        </div>
+                      )}
+                      {isRejectedRefund && orderRefund && (
+                        <div className="pt-1 text-[10.5px] text-rose-300/90">
+                          환불 반려: {orderRefund.reason}
+                        </div>
+                      )}
                       {ord.status === "paid" &&
+                        !isPendingRefund &&
                         (summary.mockPaymentAllowed || !ord.isTest) && (
                           <div className="pt-1 flex justify-end">
                             <button
                               type="button"
                               disabled={Boolean(busyMsg)}
-                              onClick={() => handleRefundOrder(ord.id)}
+                              onClick={() =>
+                                handleOpenRefundModal({
+                                  id: ord.id,
+                                  orderNo: ord.orderNo,
+                                  productName: ord.productSnapshot?.name || ord.productId,
+                                  amount: ord.amount,
+                                })
+                              }
                               className="text-[10px] text-[#C9C1B0]/65 hover:text-[#F7F2E7] underline underline-offset-2 cursor-pointer disabled:opacity-40"
                             >
                               환불 신청
@@ -536,7 +586,8 @@ export default function StoreAccountPage() {
                           </div>
                         )}
                     </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </section>
@@ -581,6 +632,114 @@ export default function StoreAccountPage() {
         )}
         <BusinessFooter />
       </div>
+
+      {/* 환불 신청 접수 모달 (즉시 자동 환불이 아닌 관리자 검토 후 처리) */}
+      {refundTarget && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm px-5"
+          onClick={() => setRefundTarget(null)}
+        >
+          <div
+            className="w-full max-w-[360px] rounded-[24px] bg-[#121C30] border border-[#DFBC68]/35 p-5 space-y-4 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="font-story text-lg font-bold text-[#F7F2E7]">
+                환불 신청 접수
+              </h3>
+              <button
+                type="button"
+                aria-label="닫기"
+                onClick={() => setRefundTarget(null)}
+                className="w-8 h-8 rounded-full bg-white/[0.06] flex items-center justify-center text-[#C9C1B0] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="rounded-xl bg-[#0A1120] border border-white/10 p-3.5 space-y-1.5 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[#C9C1B0]">상품명</span>
+                <span className="font-semibold text-[#F7F2E7] truncate">
+                  {refundTarget.productName}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[#C9C1B0]">예상 환불액</span>
+                <span className="font-bold text-[#EDD18B]">
+                  {refundTarget.refundAmount.toLocaleString("ko-KR")}원
+                  <span className="text-[10px] font-normal text-[#C9C1B0] ml-1">
+                    (잔여 {Math.round(refundTarget.unusedRatio * 100)}%)
+                  </span>
+                </span>
+              </div>
+              {refundTarget.lateFeeApplied && (
+                <p className="text-[10.5px] text-amber-200/90 pt-1">
+                  결제 후 7일이 경과되어 위약금 10%가 공제된 금액이에요.
+                </p>
+              )}
+            </div>
+
+            <div className="rounded-xl bg-[#0A1120] border border-[#DFBC68]/25 p-3 text-[11px] text-[#C9C1B0] flex items-start gap-2 leading-relaxed">
+              <AlertCircle className="w-4 h-4 text-[#DFBC68] shrink-0 mt-0.5" />
+              <span>
+                환불 신청이 접수되면 담당자가 이용 내역을 확인한 뒤{" "}
+                <strong className="text-[#F7F2E7]">영업일 1~3일 이내</strong> 결제 수단으로
+                환불 처리해 드려요. 승인 시 남은 통화 시간·편지·혜택은 회수됩니다.
+              </span>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-xs font-semibold text-[#C9C1B0]">
+                환불 사유
+              </label>
+              <div className="flex flex-wrap gap-1.5 pb-1">
+                {["이용 계획이 변경되었어요", "실수로 중복 결제했어요", "결제 수단을 변경하고 싶어요"].map(
+                  (preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => setRefundReason(preset)}
+                      className={`px-2.5 py-1 rounded-full text-[10.5px] border transition cursor-pointer ${
+                        refundReason === preset
+                          ? "bg-[#DFBC68]/20 border-[#DFBC68] text-[#EDD18B]"
+                          : "bg-[#0A1120] border-white/10 text-[#C9C1B0]"
+                      }`}
+                    >
+                      {preset}
+                    </button>
+                  )
+                )}
+              </div>
+              <input
+                type="text"
+                value={refundReason}
+                onChange={(e) => setRefundReason(e.target.value.slice(0, 150))}
+                placeholder="환불 사유를 입력해 주세요"
+                className="w-full h-10 px-3 rounded-xl bg-[#0A1120] border border-white/15 text-xs text-[#F7F2E7]"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setRefundTarget(null)}
+                className="h-10 rounded-full bg-white/[0.06] text-xs font-semibold text-[#C9C1B0] cursor-pointer"
+              >
+                취소
+              </button>
+              <button
+                type="button"
+                disabled={Boolean(busyMsg)}
+                onClick={handleSubmitRefundRequest}
+                className="h-10 rounded-full bg-[#DFBC68] hover:bg-[#e8ca7e] text-xs font-bold text-[#0E1628] cursor-pointer disabled:opacity-50"
+              >
+                환불 신청 접수
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* 구독 해지 확인 모달 */}
       {cancelTargetSub && (

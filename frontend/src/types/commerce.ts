@@ -224,6 +224,15 @@ export interface RefundRecord {
   isTest: boolean;
   createdAt: string;
   updatedAt: string;
+  /** 관리자 콘솔 검토용 보강 필드 (DB 조회 시 선택적으로 채움) */
+  orderNo?: string;
+  productName?: string;
+  orderAmount?: number;
+  userEmail?: string | null;
+  remainingSeconds?: number;
+  remainingLetters?: number;
+  usedCallSeconds?: number;
+  writtenLettersCount?: number;
 }
 
 export interface AdminAuditLog {

@@ -94,6 +94,9 @@ export default function AdminPage() {
     isActive: boolean;
   } | null>(null);
 
+  const [refundBusyId, setRefundBusyId] = useState<string | null>(null);
+  const [refundNotes, setRefundNotes] = useState<Record<string, string>>({});
+
   const showToast = (msg: string) => {
     setToast(msg);
     setTimeout(() => setToast(null), 3500);
@@ -144,6 +147,48 @@ export default function AdminPage() {
     await fetch("/api/admin/auth", { method: "DELETE" });
     setAuthenticated(false);
     setOverview(null);
+  };
+
+  const handleRefundReview = async (
+    refundId: string,
+    action: "approve" | "reject",
+    fullRefund = false
+  ) => {
+    if (refundBusyId) return;
+    const note = (refundNotes[refundId] || "").trim();
+    const confirmMsg =
+      action === "reject"
+        ? `이 환불 신청을 반려할까요?${note ? `\n사유: ${note}` : ""}`
+        : fullRefund
+        ? "사업자 책임/장애 사유로 위약금 없이 전액 환불(토스 결제 취소 + 이용권 회수)을 실행할까요?"
+        : "현재 남은 미사용 비율 기준으로 토스 결제 취소 및 이용권 회수를 승인할까요?";
+    if (!window.confirm(confirmMsg)) return;
+
+    setRefundBusyId(refundId);
+    try {
+      const res = await fetch("/api/admin/refunds", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ refundId, action, adminNote: note || undefined, fullRefund }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        showToast(data?.error || "환불 처리에 실패했습니다.");
+      } else if (action === "reject") {
+        showToast("환불 신청을 반려했습니다.");
+      } else {
+        showToast(
+          data?.duplicate
+            ? "이미 환불 완료된 건입니다."
+            : `${Number(data?.refundAmount || 0).toLocaleString("ko-KR")}원 환불 승인 및 이용권 회수를 완료했습니다.`
+        );
+      }
+      await loadOverview(dataFilter);
+    } catch {
+      showToast("네트워크 오류로 환불 상태를 처리하지 못했습니다.");
+    } finally {
+      setRefundBusyId(null);
+    }
   };
 
   const handleSaveProduct = async (e: React.FormEvent) => {
@@ -376,7 +421,13 @@ export default function AdminPage() {
           {(
             [
               { id: "products", label: "상품·가격" },
-              { id: "orders", label: "결제·환불·구독" },
+              {
+                id: "orders",
+                label: (() => {
+                  const pending = (overview?.refunds || []).filter((r) => r.status === "requested").length;
+                  return pending > 0 ? `결제·환불 (대기 ${pending})` : "결제·환불·구독";
+                })(),
+              },
               { id: "users", label: "사용자 이용권" },
               { id: "calls", label: "통화·API원가" },
               { id: "funnel", label: "가입·결제 흐름" },
@@ -492,8 +543,131 @@ export default function AdminPage() {
         )}
 
         {/* 2. 결제·환불·구독 */}
-        {overview && section === "orders" && (
-          <section className="space-y-3">
+        {overview && section === "orders" && (() => {
+          const pendingRefunds = overview.refunds.filter((r) => r.status === "requested");
+          const settledRefunds = overview.refunds.filter((r) => r.status !== "requested");
+          return (
+          <section className="space-y-4">
+            {/* 2-0. 환불 승인 대기 큐 */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <h2 className="text-xs font-bold text-amber-300">
+                  환불 승인 대기 ({pendingRefunds.length}건)
+                </h2>
+                <span className="text-[10px] text-[#C9C1B0]">
+                  검토 후 1클릭 승인(토스 자동취소) 또는 반려
+                </span>
+              </div>
+
+              {pendingRefunds.length === 0 ? (
+                <div className="rounded-xl bg-[#121C30]/80 border border-white/10 p-3 text-[11px] text-[#C9C1B0]">
+                  현재 검토 대기 중인 환불 신청이 없습니다.
+                </div>
+              ) : (
+                pendingRefunds.map((r) => {
+                  const busy = refundBusyId === r.id;
+                  const remSec = Number(r.remainingSeconds || 0);
+                  const usedSec = Number(r.usedCallSeconds || 0);
+                  return (
+                    <div
+                      key={r.id}
+                      className="rounded-2xl bg-[#16223B] border border-amber-400/50 p-3.5 text-[11px] space-y-2.5 shadow-lg"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="font-bold text-[#F7F2E7] truncate">
+                            {r.productName || r.orderNo || r.orderId}
+                            {r.isTest ? " [TEST]" : ""}
+                          </div>
+                          <div className="text-[10px] text-[#C9C1B0] mt-0.5">
+                            주문 {r.orderNo || r.orderId} · 결제{" "}
+                            {(r.orderAmount ?? r.amount).toLocaleString()}원 · 신청{" "}
+                            {r.createdAt.slice(0, 16).replace("T", " ")}
+                          </div>
+                          <div className="text-[10px] text-[#EDD18B]/90 mt-0.5">
+                            계정: {r.userEmail || r.userId}
+                          </div>
+                        </div>
+                        <span className="px-2 py-0.5 rounded-full bg-amber-400/20 border border-amber-300/45 text-amber-200 text-[10px] font-bold shrink-0">
+                          예상 {r.amount.toLocaleString()}원
+                        </span>
+                      </div>
+
+                      {/* 악용 여부 판단을 위한 실사용 지표 */}
+                      <div className="rounded-xl bg-[#0A1120]/85 border border-white/10 px-3 py-2 grid grid-cols-2 gap-1.5 text-[10.5px]">
+                        <div className="text-[#C9C1B0]">
+                          남은 통화:{" "}
+                          <strong className="text-[#F7F2E7]">
+                            {Math.floor(remSec / 60)}분 {remSec % 60}초
+                          </strong>
+                        </div>
+                        <div className="text-[#C9C1B0]">
+                          누적 통화 사용:{" "}
+                          <strong className="text-[#F7F2E7]">
+                            {Math.floor(usedSec / 60)}분 {usedSec % 60}초
+                          </strong>
+                        </div>
+                        <div className="text-[#C9C1B0]">
+                          작성 편지:{" "}
+                          <strong className="text-[#F7F2E7]">
+                            {r.writtenLettersCount ?? 0}통
+                          </strong>
+                        </div>
+                        <div className="text-[#C9C1B0]">
+                          남은 편지:{" "}
+                          <strong className="text-[#F7F2E7]">
+                            {r.remainingLetters ?? 0}통
+                          </strong>
+                        </div>
+                      </div>
+
+                      <div className="rounded-xl bg-[#0A1120]/60 px-3 py-2 text-[11px] text-[#F7F2E7]/90">
+                        <span className="text-[#DFBC68] font-semibold mr-1.5">사유</span>
+                        {r.reason || "(미입력)"}
+                      </div>
+
+                      <input
+                        type="text"
+                        value={refundNotes[r.id] || ""}
+                        onChange={(e) =>
+                          setRefundNotes((prev) => ({ ...prev, [r.id]: e.target.value }))
+                        }
+                        placeholder="관리자 메모 / 반려 사유 (선택)"
+                        className="w-full h-9 px-3 rounded-xl bg-[#0A1120] border border-white/15 text-[11px] text-[#F7F2E7] placeholder-[#C9C1B0]/45"
+                      />
+
+                      <div className="grid grid-cols-3 gap-1.5">
+                        <button
+                          type="button"
+                          disabled={Boolean(refundBusyId)}
+                          onClick={() => handleRefundReview(r.id, "approve", false)}
+                          className="h-9 rounded-xl bg-emerald-500/25 hover:bg-emerald-500/35 border border-emerald-400/50 text-emerald-200 font-bold text-[11px] cursor-pointer disabled:opacity-45"
+                        >
+                          {busy ? "처리 중" : "환불 승인"}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={Boolean(refundBusyId)}
+                          onClick={() => handleRefundReview(r.id, "approve", true)}
+                          className="h-9 rounded-xl bg-[#DFBC68]/20 hover:bg-[#DFBC68]/30 border border-[#DFBC68]/50 text-[#EDD18B] font-bold text-[11px] cursor-pointer disabled:opacity-45"
+                        >
+                          전액 승인
+                        </button>
+                        <button
+                          type="button"
+                          disabled={Boolean(refundBusyId)}
+                          onClick={() => handleRefundReview(r.id, "reject", false)}
+                          className="h-9 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/45 text-rose-200 font-bold text-[11px] cursor-pointer disabled:opacity-45"
+                        >
+                          반려
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+
             <div className="space-y-1.5">
               <h2 className="text-xs font-bold text-[#EDD18B]">
                 구독 현황 ({overview.subscriptions.length})
@@ -542,24 +716,34 @@ export default function AdminPage() {
 
             <div className="space-y-1.5">
               <h2 className="text-xs font-bold text-rose-300">
-                환불 내역 ({overview.refunds.length})
+                처리 완료 · 반려 환불 내역 ({settledRefunds.length})
               </h2>
-              {overview.refunds.map((r) => (
+              {settledRefunds.map((r) => (
                 <div
                   key={r.id}
-                  className="rounded-xl bg-[#121C30] border border-rose-400/20 p-3 text-[11px]"
+                  className="rounded-xl bg-[#121C30] border border-rose-400/20 p-3 text-[11px] space-y-1"
                 >
-                  <div className="flex justify-between">
-                    <span>{r.reason}</span>
-                    <span className="text-rose-300 font-bold">
-                      -{r.amount.toLocaleString()}원 ({r.revokedSeconds}초 회수)
+                  <div className="flex justify-between gap-2">
+                    <span className="font-semibold text-[#F7F2E7] truncate">
+                      {r.orderNo || r.orderId} · {r.status === "completed" ? "환불 완료" : "반려됨"}
+                    </span>
+                    <span
+                      className={`font-bold shrink-0 ${
+                        r.status === "completed" ? "text-rose-300" : "text-[#C9C1B0]"
+                      }`}
+                    >
+                      {r.status === "completed"
+                        ? `-${r.amount.toLocaleString()}원 (${r.revokedSeconds}초 회수)`
+                        : "결제 유지"}
                     </span>
                   </div>
+                  <div className="text-[10px] text-[#C9C1B0]">{r.reason}</div>
                 </div>
               ))}
             </div>
           </section>
-        )}
+          );
+        })()}
 
         {/* 3. 사용자별 이용권 */}
         {overview && section === "users" && (

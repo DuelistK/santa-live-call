@@ -458,30 +458,84 @@ async function run() {
     assert.equal(hijackRefund.status, 404);
   });
 
-  // 6. 환불 및 미사용 이용권 회수
-  await check("6. 환불 및 미사용 이용권 회수 (미사용이면 전액, 예상 환불액 조회)", async () => {
+  // 6. 환불 신청 접수 → 관리자 승인 및 미사용 이용권 회수 (즉시 자동 환불 차단 검증)
+  await check("6. 환불 신청 접수 → 관리자 승인·회수 및 중복 접수 차단", async () => {
     const preview = await api(`/api/payments/refund?orderId=${paidOrderId}`);
     assert.equal(preview.status, 200);
     assert.equal(preview.json.unusedRatio, 1);
     assert.equal(preview.json.refundAmount, preview.json.orderAmount);
 
-    const ref = await api("/api/payments/refund", {
+    // 6-1. 보호자 요청은 즉시 자동 환불되지 않고 'requested' 상태로 접수된다
+    const req = await api("/api/payments/refund", {
       method: "POST",
       body: { orderId: paidOrderId, reason: "테스트 환불" },
     });
-    assert.equal(ref.status, 200);
-    assert.equal(ref.json.ok, true);
-    assert.equal(ref.json.revokedSeconds, 300);
-    assert.equal(ref.json.refundAmount, preview.json.orderAmount);
-    assert.equal(ref.json.balance.availableSeconds, balanceAfterTopup - 300);
+    assert.equal(req.status, 200);
+    assert.equal(req.json.ok, true);
+    assert.equal(req.json.status, "requested");
+    assert.equal(req.json.duplicate, false);
+    assert.ok(req.json.refundId);
 
-    // 같은 주문 재환불은 중복으로 처리되고 금액이 다시 나가지 않는다
-    const again = await api("/api/payments/refund", {
+    // 접수 단계에서는 이용권 시간이 아직 회수되지 않아야 한다
+    const beforeApprove = (await api("/api/commerce/me")).json.balance;
+    assert.equal(beforeApprove.availableSeconds, balanceAfterTopup);
+
+    // 같은 주문 재신청은 중복 접수로 처리된다
+    const reqAgain = await api("/api/payments/refund", {
       method: "POST",
       body: { orderId: paidOrderId, reason: "테스트 환불 재요청" },
     });
-    assert.equal(again.status, 200);
-    assert.equal(again.json.duplicate, true);
+    assert.equal(reqAgain.status, 200);
+    assert.equal(reqAgain.json.status, "requested");
+    assert.equal(reqAgain.json.duplicate, true);
+
+    // 비관리자는 /api/admin/refunds 호출 불가 (401)
+    const unauth = await api("/api/admin/refunds", {
+      method: "POST",
+      body: { refundId: req.json.refundId, action: "approve" },
+    });
+    assert.equal(unauth.status, 401);
+
+    // 6-2. 관리자가 /api/admin/refunds로 반려하면 결제와 이용권이 그대로 유지된다
+    const rejected = await api("/api/admin/refunds", {
+      method: "POST",
+      headers: { "x-admin-key": ADMIN_KEY },
+      body: { refundId: req.json.refundId, action: "reject", adminNote: "테스트 반려" },
+    });
+    assert.equal(rejected.status, 200);
+    assert.equal(rejected.json.ok, true);
+    assert.equal(rejected.json.refund.status, "rejected");
+    const afterReject = (await api("/api/commerce/me")).json.balance;
+    assert.equal(afterReject.availableSeconds, balanceAfterTopup);
+
+    // 6-3. 반려 후 다시 환불 신청 → 관리자가 승인하면 비로소 환불 및 이용권 회수가 실행된다
+    const req2 = await api("/api/payments/refund", {
+      method: "POST",
+      body: { orderId: paidOrderId, reason: "재신청 테스트" },
+    });
+    assert.equal(req2.status, 200);
+    assert.equal(req2.json.status, "requested");
+    assert.equal(req2.json.duplicate, false);
+
+    const approved = await api("/api/admin/refunds", {
+      method: "POST",
+      headers: { "x-admin-key": ADMIN_KEY },
+      body: { refundId: req2.json.refundId, action: "approve" },
+    });
+    assert.equal(approved.status, 200);
+    assert.equal(approved.json.ok, true);
+    assert.equal(approved.json.revokedSeconds, 300);
+    assert.equal(approved.json.refundAmount, preview.json.orderAmount);
+    assert.equal(approved.json.balance.availableSeconds, balanceAfterTopup - 300);
+
+    // 이미 완료된 환불 건을 관리자가 재승인하면 중복으로 안전하게 무시된다
+    const approvedAgain = await api("/api/admin/refunds", {
+      method: "POST",
+      headers: { "x-admin-key": ADMIN_KEY },
+      body: { refundId: req2.json.refundId, action: "approve" },
+    });
+    assert.equal(approvedAgain.status, 200);
+    assert.equal(approvedAgain.json.duplicate, true);
   });
 
   // 6-b. PG(상점관리자)에서 직접 취소된 결제를 웹훅으로 맞춘다: 부분 취소 → 비율만큼 회수, 전액 취소 → 환불 처리
@@ -566,10 +620,17 @@ async function run() {
     assert.equal(me.hasPremiumContent, true);
     assert.equal(me.availableSeconds, TRIAL + 300 + 600);
 
-    const ref = await api("/api/payments/refund", {
+    const refReq = await api("/api/payments/refund", {
       method: "POST",
       userId: u,
       body: { orderId, reason: "특전 회수 테스트" },
+    });
+    assert.equal(refReq.status, 200);
+    assert.equal(refReq.json.status, "requested");
+    const ref = await api("/api/admin/refunds", {
+      method: "POST",
+      headers: { "x-admin-key": ADMIN_KEY },
+      body: { refundId: refReq.json.refundId, action: "approve" },
     });
     assert.equal(ref.status, 200);
     assert.equal(ref.json.refundAmount, 9900);
@@ -654,10 +715,17 @@ async function run() {
     assert.equal(preview10.json.unusedRatio, 0.5);
     assert.equal(preview10.json.lateFeeApplied, false);
     assert.equal(preview10.json.refundAmount, 4950);
-    const ref = await api("/api/payments/refund", {
+    const refReq10 = await api("/api/payments/refund", {
       method: "POST",
       userId: u,
       body: { orderId: order10, reason: "편지 회수 테스트" },
+    });
+    assert.equal(refReq10.status, 200);
+    assert.equal(refReq10.json.status, "requested");
+    const ref = await api("/api/admin/refunds", {
+      method: "POST",
+      headers: { "x-admin-key": ADMIN_KEY },
+      body: { refundId: refReq10.json.refundId, action: "approve" },
     });
     assert.equal(ref.status, 200);
     assert.equal(ref.json.refundAmount, 4950);

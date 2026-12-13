@@ -1495,6 +1495,8 @@ export async function refundOrder(params: {
   isAdmin?: boolean;
   /** 관리자 전용: 서비스 장애 등 사업자 책임이면 사용분과 관계없이 전액 환불 */
   fullRefund?: boolean;
+  /** 기존 환불 접수('requested') 행을 승인 완료('completed')로 갱신할 때 사용 */
+  existingRefundId?: string;
 }) {
   const db = await getDb();
   const orderRow = params.isAdmin
@@ -1604,6 +1606,7 @@ export async function refundOrder(params: {
       providerRefundId: providerRefund.providerRefundId || null,
       idemKey,
       now: new Date().toISOString(),
+      existingRefundId: params.existingRefundId || null,
     });
 
     return {
@@ -1618,6 +1621,240 @@ export async function refundOrder(params: {
       balance: result.balance,
     };
   });
+}
+
+/** 보호자 환불 신청 접수 (즉시 자동 환불하지 않고 'requested' 상태로 대기, 관리자 검토 후 승인/반려) */
+export async function requestRefundOrder(params: {
+  orderId: string;
+  userId: string;
+  reason: string;
+}) {
+  const cleanReason =
+    String(params.reason || "")
+      .replace(/[\r\n\t\x00-\x1f\x7f]+/g, " ")
+      .trim()
+      .slice(0, 200) || "보호자 환불 요청";
+
+  return runInTransaction(async (tx) => {
+    await lockUserForUpdate(tx, params.userId);
+    const lockedOrderRow = await tx.queryOne(
+      "SELECT * FROM orders WHERE id = $1 AND user_id = $2 FOR UPDATE",
+      [params.orderId, params.userId]
+    );
+    if (!lockedOrderRow) throw new Error("ORDER_NOT_FOUND");
+    const order = mapOrder(lockedOrderRow);
+
+    if (order.status === "refunded") {
+      throw new Error("ORDER_ALREADY_REFUNDED");
+    }
+    if (order.status !== "paid") {
+      throw new Error("ORDER_NOT_REFUNDABLE");
+    }
+
+    // 이미 검토 대기 중인 환불 신청이 있으면 중복 생성하지 않고 그대로 반환
+    const existingReq = await tx.queryOne(
+      "SELECT * FROM refunds WHERE order_id = $1 AND user_id = $2 AND status = 'requested' ORDER BY created_at DESC LIMIT 1",
+      [order.id, order.userId]
+    );
+    if (existingReq) {
+      const mapped = mapRefund(existingReq);
+      return {
+        ok: true,
+        status: "requested" as const,
+        duplicate: true,
+        refundId: mapped.id,
+        estimatedAmount: mapped.amount,
+        unusedRatio: 1,
+        lateFeeApplied: false,
+        orderNo: order.orderNo,
+        productName: order.productSnapshot?.name || order.productId,
+        orderAmount: order.amount,
+        userEmail: null as string | null,
+        isTest: order.isTest,
+      };
+    }
+
+    // 진행 중인 통화가 있으면 접수 차단 (끊긴 통화는 먼저 정산)
+    await settleStaleCallSessionsTx(tx, order.userId);
+    const liveCall = await tx.queryOne<{ id: string }>(
+      `SELECT id FROM call_sessions
+       WHERE user_id = $1 AND status IN ('issued', 'connected', 'conversation_started') AND deducted_at IS NULL
+       LIMIT 1`,
+      [order.userId]
+    );
+    if (liveCall) throw new Error("REFUND_BLOCKED_CALL_IN_PROGRESS");
+
+    const paymentRow = await tx.queryOne(
+      "SELECT * FROM payments WHERE order_id = $1 AND status = 'approved' ORDER BY created_at DESC LIMIT 1",
+      [order.id]
+    );
+    const payment = paymentRow ? mapPayment(paymentRow) : null;
+
+    const subRows = await tx.query<{ id: string }>(
+      "SELECT id FROM subscriptions WHERE user_id = $1 AND provider_sub_id = $2",
+      [order.userId, `sub_${order.orderNo}`]
+    );
+    const sourceIds = [order.id, ...subRows.map((s) => s.id)];
+    const entRows = await tx.query(
+      "SELECT * FROM entitlements WHERE user_id = $1 AND status = 'active' AND source_id = ANY($2::text[])",
+      [order.userId, sourceIds]
+    );
+    const ents = entRows.map(mapEntitlement);
+
+    const unusedRatio = unusedRatioOfEntitlements(ents);
+    const lateFeeApplied = isPastWithdrawalPeriod(payment?.approvedAt || order.createdAt);
+    const refundedRow = await tx.queryOne<{ total: string | number | null }>(
+      "SELECT COALESCE(SUM(amount), 0) AS total FROM refunds WHERE order_id = $1 AND status = 'completed'",
+      [order.id]
+    );
+    const alreadyRefunded = Number(refundedRow?.total || 0);
+    const estimatedAmount = Math.min(
+      proratedRefundAmount(order.amount, unusedRatio, lateFeeApplied),
+      order.amount - alreadyRefunded
+    );
+    if (estimatedAmount <= 0) {
+      throw new Error("REFUND_NOTHING_REMAINING");
+    }
+
+    const userRow = await tx.queryOne<{ email: string | null }>(
+      "SELECT email FROM users WHERE id = $1",
+      [order.userId]
+    );
+
+    const now = new Date().toISOString();
+    const refundId = generateId("ref");
+    await tx.execute(
+      `INSERT INTO refunds (
+         id, order_id, payment_id, user_id, amount, currency, reason,
+         status, revoked_seconds, revoked_calls, provider_refund_id, is_test, created_at, updated_at
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, 'requested', 0, 0, NULL, $8, $9, $10)`,
+      [
+        refundId,
+        order.id,
+        payment?.id || null,
+        order.userId,
+        estimatedAmount,
+        order.currency,
+        cleanReason,
+        order.isTest,
+        now,
+        now,
+      ]
+    );
+
+    return {
+      ok: true,
+      status: "requested" as const,
+      duplicate: false,
+      refundId,
+      estimatedAmount,
+      unusedRatio,
+      lateFeeApplied,
+      orderNo: order.orderNo,
+      productName: order.productSnapshot?.name || order.productId,
+      orderAmount: order.amount,
+      userEmail: userRow?.email ? String(userRow.email) : null,
+      isTest: order.isTest,
+    };
+  });
+}
+
+/** 관리자: 접수된 환불 신청('requested')을 최종 승인하고 토스 취소 + 이용권 회수 수행 */
+export async function approveRefundRequest(params: {
+  refundId: string;
+  actorId: string;
+  adminNote?: string;
+  fullRefund?: boolean;
+}) {
+  const db = await getDb();
+  const row = await db.queryOne("SELECT * FROM refunds WHERE id = $1", [params.refundId]);
+  if (!row) throw new Error("REFUND_NOT_FOUND");
+  const reqRefund = mapRefund(row);
+  if (reqRefund.status === "completed") {
+    return { ok: true, duplicate: true, refundId: reqRefund.id };
+  }
+  if (reqRefund.status !== "requested") {
+    throw new Error("REFUND_NOT_PENDING");
+  }
+
+  const note = String(params.adminNote || "").trim().slice(0, 120);
+  const finalReason = note ? `${reqRefund.reason} [승인: ${note}]` : reqRefund.reason;
+
+  const result = await refundOrder({
+    orderId: reqRefund.orderId,
+    reason: finalReason || "관리자 환불 승인",
+    isAdmin: true,
+    fullRefund: params.fullRefund === true,
+    existingRefundId: reqRefund.id,
+  });
+
+  await writeAdminAuditLog(db, {
+    actorId: params.actorId,
+    action: params.fullRefund ? "refund.approve_full" : "refund.approve",
+    targetType: "refund",
+    targetId: reqRefund.id,
+    before: { status: "requested", amount: reqRefund.amount, orderId: reqRefund.orderId },
+    after: {
+      status: "completed",
+      refundAmount: "refundAmount" in result ? result.refundAmount : reqRefund.amount,
+      revokedSeconds: "revokedSeconds" in result ? result.revokedSeconds : 0,
+      adminNote: note || null,
+    },
+  });
+
+  return result;
+}
+
+/** 관리자: 접수된 환불 신청('requested')을 반려 처리 (결제 및 이용권 유지) */
+export async function rejectRefundRequest(params: {
+  refundId: string;
+  actorId: string;
+  adminNote?: string;
+}) {
+  const note =
+    String(params.adminNote || "")
+      .replace(/[\r\n\t\x00-\x1f\x7f]+/g, " ")
+      .trim()
+      .slice(0, 140) || "환불 정책 기준 미충족";
+
+  const updated = await runInTransaction(async (tx) => {
+    const row = await tx.queryOne("SELECT * FROM refunds WHERE id = $1 FOR UPDATE", [
+      params.refundId,
+    ]);
+    if (!row) throw new Error("REFUND_NOT_FOUND");
+    const reqRefund = mapRefund(row);
+    if (reqRefund.status === "rejected") {
+      return { duplicate: true, before: reqRefund, after: reqRefund };
+    }
+    if (reqRefund.status !== "requested") {
+      throw new Error("REFUND_NOT_PENDING");
+    }
+    const now = new Date().toISOString();
+    const mergedReason = `${reqRefund.reason} [반려: ${note}]`.slice(0, 280);
+    await tx.execute(
+      "UPDATE refunds SET status = 'rejected', reason = $1, updated_at = $2 WHERE id = $3",
+      [mergedReason, now, reqRefund.id]
+    );
+    return {
+      duplicate: false,
+      before: reqRefund,
+      after: { ...reqRefund, status: "rejected" as const, reason: mergedReason, updatedAt: now },
+    };
+  });
+
+  if (!updated.duplicate) {
+    const db = await getDb();
+    await writeAdminAuditLog(db, {
+      actorId: params.actorId,
+      action: "refund.reject",
+      targetType: "refund",
+      targetId: params.refundId,
+      before: { status: "requested", orderId: updated.before.orderId },
+      after: { status: "rejected", adminNote: note },
+    });
+  }
+
+  return { ok: true, duplicate: updated.duplicate, refund: updated.after };
 }
 
 /** 환불 전에 보호자에게 보여 줄 예상 환불액 (읽기 전용, 실제 환불 때 잠금 상태에서 다시 계산) */
@@ -1665,6 +1902,7 @@ async function revokeOrderEntitlementsTx(
     providerRefundId: string | null;
     idemKey: string;
     now: string;
+    existingRefundId?: string | null;
   }
 ) {
   const { order, now } = p;
@@ -1698,28 +1936,63 @@ async function revokeOrderEntitlementsTx(
     ]);
   }
 
-  const refundId = generateId("ref");
-  await tx.execute(
-    `INSERT INTO refunds (
-       id, order_id, payment_id, user_id, amount, currency, reason,
-       status, revoked_seconds, revoked_calls, provider_refund_id, is_test, created_at, updated_at
-     ) VALUES ($1, $2, $3, $4, $5, $6, $7, 'completed', $8, $9, $10, $11, $12, $13)`,
-    [
-      refundId,
-      order.id,
-      p.paymentId,
-      order.userId,
-      p.refundAmount,
-      order.currency,
-      p.reason,
-      revokedSec,
-      revokedCalls,
-      p.providerRefundId,
-      order.isTest,
-      now,
-      now,
-    ]
-  );
+  let refundId = p.existingRefundId || "";
+  if (!refundId) {
+    // 관리자 직접 환불 시에도 기존 대기 중('requested') 환불 건이 있으면 함께 완료로 전환한다
+    const pendingRow = await tx.queryOne<{ id: string }>(
+      "SELECT id FROM refunds WHERE order_id = $1 AND status = 'requested' ORDER BY created_at DESC LIMIT 1",
+      [order.id]
+    );
+    if (pendingRow?.id) refundId = pendingRow.id;
+  }
+
+  if (refundId) {
+    await tx.execute(
+      `UPDATE refunds
+       SET payment_id = COALESCE($1, payment_id),
+           amount = $2,
+           reason = $3,
+           status = 'completed',
+           revoked_seconds = $4,
+           revoked_calls = $5,
+           provider_refund_id = $6,
+           updated_at = $7
+       WHERE id = $8`,
+      [
+        p.paymentId,
+        p.refundAmount,
+        p.reason,
+        revokedSec,
+        revokedCalls,
+        p.providerRefundId,
+        now,
+        refundId,
+      ]
+    );
+  } else {
+    refundId = generateId("ref");
+    await tx.execute(
+      `INSERT INTO refunds (
+         id, order_id, payment_id, user_id, amount, currency, reason,
+         status, revoked_seconds, revoked_calls, provider_refund_id, is_test, created_at, updated_at
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, 'completed', $8, $9, $10, $11, $12, $13)`,
+      [
+        refundId,
+        order.id,
+        p.paymentId,
+        order.userId,
+        p.refundAmount,
+        order.currency,
+        p.reason,
+        revokedSec,
+        revokedCalls,
+        p.providerRefundId,
+        order.isTest,
+        now,
+        now,
+      ]
+    );
+  }
 
   const balance = await recomputeUserBalanceTx(tx, order.userId);
 
@@ -2673,8 +2946,44 @@ export async function getAdminOverview(dataFilter: "all" | "live" | "test" = "al
         .query(`SELECT * FROM orders ${isTestWhere} ORDER BY created_at DESC LIMIT 100`)
         .then((rows) => rows.map(mapOrder)),
       db
-        .query(`SELECT * FROM refunds ${isTestWhere} ORDER BY created_at DESC LIMIT 100`)
-        .then((rows) => rows.map(mapRefund)),
+        .query(
+          `SELECT r.*,
+                  o.order_no,
+                  o.amount AS order_amount,
+                  o.product_snapshot_json,
+                  u.email AS user_email,
+                  COALESCE(b.available_seconds, 0) AS user_remaining_seconds,
+                  COALESCE((SELECT SUM(remaining_letters) FROM entitlements e WHERE e.user_id = r.user_id AND e.status = 'active'), 0) AS user_remaining_letters,
+                  COALESCE((SELECT SUM(billed_seconds) FROM call_sessions c WHERE c.user_id = r.user_id), 0) AS user_used_call_seconds,
+                  COALESCE((SELECT COUNT(*) FROM santa_letters l WHERE l.user_id = r.user_id), 0) AS user_written_letters
+           FROM refunds r
+           LEFT JOIN orders o ON o.id = r.order_id
+           LEFT JOIN users u ON u.id = r.user_id
+           LEFT JOIN usage_balances b ON b.user_id = r.user_id
+           ${isTestWhere ? isTestWhere.replace("is_test", "r.is_test") : ""}
+           ORDER BY CASE WHEN r.status = 'requested' THEN 0 ELSE 1 END, r.created_at DESC
+           LIMIT 100`
+        )
+        .then((rows) =>
+          rows.map((r) => {
+            const base = mapRefund(r);
+            const snap =
+              r.product_snapshot_json && typeof r.product_snapshot_json === "object"
+                ? (r.product_snapshot_json as { name?: string })
+                : null;
+            return {
+              ...base,
+              orderNo: r.order_no ? String(r.order_no) : undefined,
+              productName: snap?.name ? String(snap.name) : undefined,
+              orderAmount: r.order_amount != null ? Number(r.order_amount) : undefined,
+              userEmail: r.user_email ? String(r.user_email) : null,
+              remainingSeconds: Number(r.user_remaining_seconds || 0),
+              remainingLetters: Number(r.user_remaining_letters || 0),
+              usedCallSeconds: Number(r.user_used_call_seconds || 0),
+              writtenLettersCount: Number(r.user_written_letters || 0),
+            };
+          })
+        ),
       db
         .query(
           `SELECT s.*, p.name AS product_name
