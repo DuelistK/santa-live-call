@@ -1261,11 +1261,17 @@ export default function CallPage() {
 
         ctx.beginPath();
         ctx.roundRect(pipX, pipY, pipW, pipH, 18);
-        ctx.strokeStyle = "#D4AF37";
-        ctx.lineWidth = 2.5;
+        ctx.strokeStyle = "#DFBC68";
+        ctx.lineWidth = 2.6;
         ctx.stroke();
 
-        ctx.fillStyle = "rgba(0, 0, 0, 0.65)";
+        ctx.beginPath();
+        ctx.roundRect(pipX - 3, pipY - 3, pipW + 6, pipH + 6, 21);
+        ctx.strokeStyle = "rgba(248, 231, 180, 0.35)";
+        ctx.lineWidth = 1;
+        ctx.stroke();
+
+        ctx.fillStyle = "rgba(10, 17, 32, 0.72)";
         ctx.beginPath();
         ctx.roundRect(pipX + 8, pipY + pipH - 28, pipW - 16, 20, 6);
         ctx.fill();
@@ -1275,6 +1281,59 @@ export default function CallPage() {
         ctx.textAlign = "center";
         ctx.fillText(st.displayName, pipX + pipW / 2, pipY + pipH - 17);
       }
+
+      // 4-b. 크리스마스 황금 이중 액자 프레임 & 모서리 북극성 장식 + 상단 추억 날짜 배지
+      ctx.save();
+      ctx.strokeStyle = "rgba(223, 188, 104, 0.55)";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(10, 10, canvas.width - 20, canvas.height - 20, 26);
+      ctx.stroke();
+
+      ctx.strokeStyle = "rgba(248, 231, 180, 0.25)";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.roundRect(16, 16, canvas.width - 32, canvas.height - 32, 22);
+      ctx.stroke();
+
+      const drawCornerStar = (cx: number, cy: number, r: number) => {
+        ctx.fillStyle = "#F8E7B4";
+        ctx.beginPath();
+        ctx.moveTo(cx, cy - r);
+        ctx.lineTo(cx + r * 0.28, cy - r * 0.28);
+        ctx.lineTo(cx + r, cy);
+        ctx.lineTo(cx + r * 0.28, cy + r * 0.28);
+        ctx.lineTo(cx, cy + r);
+        ctx.lineTo(cx - r * 0.28, cy + r * 0.28);
+        ctx.lineTo(cx - r, cy);
+        ctx.lineTo(cx - r * 0.28, cy - r * 0.28);
+        ctx.closePath();
+        ctx.fill();
+      };
+      drawCornerStar(26, 26, 6.5);
+      drawCornerStar(canvas.width - 26, 26, 6.5);
+      drawCornerStar(26, canvas.height - 26, 6.5);
+      drawCornerStar(canvas.width - 26, canvas.height - 26, 6.5);
+
+      const nowDate = new Date();
+      const dateStamp = `${nowDate.getFullYear()}.${String(nowDate.getMonth() + 1).padStart(2, "0")}.${String(
+        nowDate.getDate()
+      ).padStart(2, "0")}`;
+      ctx.fillStyle = "rgba(10, 17, 32, 0.72)";
+      ctx.beginPath();
+      ctx.roundRect(34, 34, 248, 46, 14);
+      ctx.fill();
+      ctx.strokeStyle = "rgba(223, 188, 104, 0.42)";
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.textAlign = "left";
+      ctx.fillStyle = "#EDD18B";
+      ctx.font = "bold 11px sans-serif";
+      ctx.fillText("✦ NORTH POLE LIVE", 48, 53);
+      ctx.fillStyle = "#F7F2E7";
+      ctx.font = "600 12px sans-serif";
+      ctx.fillText(`${st.displayName}의 산타 통화 · ${dateStamp}`, 48, 71);
+      ctx.restore();
 
       // 5. 하단 실시간 자막 박스 합성 (부모님 추억 영상용)
       ctx.fillStyle = "rgba(17, 24, 39, 0.88)";
@@ -1310,19 +1369,22 @@ export default function CallPage() {
         );
       }
 
-      // 6. 맨 아래 서비스 표시: 부모가 영상을 공유했을 때 본 사람이 찾아올 수 있도록
-      // (산타 수염 같은 밝은 배경에서도 읽히게 어두운 바탕을 깐다)
-      ctx.fillStyle = "rgba(10, 17, 32, 0.78)";
+      // 6. 맨 아래 산타링 브랜드 워터마크 (공유 시 자연 유입용)
+      const displayHost =
+        window.location.host && !window.location.host.startsWith("localhost") && !window.location.host.startsWith("127.0.0.1")
+          ? window.location.host
+          : "santaring.app";
+      ctx.fillStyle = "rgba(10, 17, 32, 0.84)";
       ctx.beginPath();
-      ctx.roundRect(canvas.width / 2 - 90, 918, 180, 38, 12);
+      ctx.roundRect(canvas.width / 2 - 112, 913, 224, 30, 15);
       ctx.fill();
+      ctx.strokeStyle = "rgba(223, 188, 104, 0.45)";
+      ctx.lineWidth = 1;
+      ctx.stroke();
       ctx.textAlign = "center";
-      ctx.fillStyle = "rgba(237, 209, 139, 0.9)";
-      ctx.font = "bold 14px sans-serif";
-      ctx.fillText("산타링 SantaRing", canvas.width / 2, 936);
-      ctx.fillStyle = "rgba(249, 246, 240, 0.55)";
-      ctx.font = "500 11px sans-serif";
-      ctx.fillText(window.location.host, canvas.width / 2, 952);
+      ctx.fillStyle = "#EDD18B";
+      ctx.font = "bold 12.5px sans-serif";
+      ctx.fillText(`✦ SantaRing · ${displayHost}`, canvas.width / 2, 933);
       ctx.textAlign = "left";
     };
 

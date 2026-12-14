@@ -1,7 +1,7 @@
 "use client";
 // 다자녀 프로필, 산타 수첩, 칭찬 도장판, 통화 히스토리 및 하이라이트 녹화 영상을 관리하는 전역 컨텍스트
 
-import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { ChildProfile, SantaReportData, SecretSantaNote } from "@/types/santa";
 import { DEFAULT_AVATAR_PROVIDER } from "@/lib/features";
 
@@ -10,7 +10,7 @@ const STORAGE_ACTIVE_PROFILE_KEY = "santa_mvp_active_profile_v3";
 const STORAGE_REPORT_KEY = "santa_mvp_report_v2";
 const STORAGE_AVATAR_DEFAULT_MIGRATED_KEY = "santa_avatar_default_v2_loop";
 const SESSION_PARENT_UNLOCK_KEY = "santa_parent_unlocked_v1";
-const SESSION_COMMERCE_CACHE_KEY = "santa_commerce_status_v2";
+const SESSION_COMMERCE_CACHE_KEY = "santa_commerce_status_v3";
 
 export interface CachedCommerceStatus {
   loaded: boolean;
@@ -18,6 +18,8 @@ export interface CachedCommerceStatus {
   hasPaidPass: boolean;
   /** 30분(1800초) 이상 유료 구매자 전용: 산타 육아 치트키 영상 6종 무제한 */
   hasParentingClips: boolean;
+  /** 환불되지 않은 누적 유료 구매(및 관리자 지급) 통화 시간(초) — 30분 업셀 게이지 표시용 */
+  totalPaidSeconds: number;
   availableSeconds: number;
   availableCalls: number;
   availableLetters: number;
@@ -106,11 +108,60 @@ const DEFAULT_COMMERCE_STATUS: CachedCommerceStatus = {
   hasPremiumContent: false,
   hasPaidPass: false,
   hasParentingClips: false,
+  totalPaidSeconds: 0,
   availableSeconds: 0,
   availableCalls: 0,
   availableLetters: 0,
   letterThemeRank: 0,
 };
+
+function hasMeaningfulProfileData(list: ChildProfile[]): boolean {
+  if (list.length > 1) return true;
+  return list.some(
+    (p) =>
+      (Boolean(p.note.childName?.trim()) && p.note.childName.trim() !== "우리 아이") ||
+      p.habitStamps.length > 0 ||
+      p.reports.length > 0
+  );
+}
+
+function mergeProfiles(server: ChildProfile[], local: ChildProfile[]): ChildProfile[] {
+  if (server.length === 0) return local;
+  if (!hasMeaningfulProfileData(local)) return server;
+
+  const byId = new Map<string, ChildProfile>();
+  for (const sp of server) byId.set(sp.id, sp);
+
+  for (const lp of local) {
+    const sp = byId.get(lp.id);
+    if (!sp) {
+      if (hasMeaningfulProfileData([lp])) {
+        byId.set(lp.id, lp);
+      }
+      continue;
+    }
+    const localHasName = Boolean(lp.note.childName?.trim() && lp.note.childName !== "우리 아이");
+    const serverHasName = Boolean(sp.note.childName?.trim() && sp.note.childName !== "우리 아이");
+    const mergedStamps = Array.from(new Set([...sp.habitStamps, ...lp.habitStamps])).slice(0, 20);
+    const reportMap = new Map<string, SantaReportData>();
+    [...sp.reports, ...lp.reports].forEach((r, idx) => {
+      const key = r.id || `${r.createdAt || "rep"}-${idx}`;
+      reportMap.set(key, r);
+    });
+    const mergedReports = Array.from(reportMap.values())
+      .sort((a, b) => (a.createdAt || "").localeCompare(b.createdAt || ""))
+      .slice(-10);
+
+    byId.set(lp.id, {
+      id: lp.id,
+      note: localHasName ? lp.note : serverHasName ? sp.note : lp.note,
+      habitStamps: mergedStamps,
+      reports: mergedReports,
+    });
+  }
+
+  return Array.from(byId.values()).slice(0, 10);
+}
 
 const SantaSessionContext = createContext<SantaSessionContextValue | undefined>(undefined);
 
@@ -124,6 +175,88 @@ export function SantaSessionProvider({ children }: { children: React.ReactNode }
   const [recordedVideoExt, setRecordedVideoExt] = useState<string>("webm");
   const [recordedVideoProfileId, setRecordedVideoProfileId] = useState<string | null>(null);
   const [commerceStatus, setCommerceStatus] = useState<CachedCommerceStatus>(DEFAULT_COMMERCE_STATUS);
+  const memberSyncEnabledRef = useRef(false);
+  const syncSaveTimerRef = useRef<number | null>(null);
+  const profilesRef = useRef<ChildProfile[]>([INITIAL_PROFILE]);
+  const activeProfileIdRef = useRef<string>(INITIAL_PROFILE.id);
+
+  useEffect(() => {
+    profilesRef.current = profiles;
+  }, [profiles]);
+
+  useEffect(() => {
+    activeProfileIdRef.current = activeProfileId;
+  }, [activeProfileId]);
+
+  const scheduleServerProfileSave = useCallback(
+    (nextProfiles: ChildProfile[], nextActiveId: string) => {
+      if (!memberSyncEnabledRef.current || typeof window === "undefined") return;
+      if (syncSaveTimerRef.current !== null) {
+        window.clearTimeout(syncSaveTimerRef.current);
+      }
+      syncSaveTimerRef.current = window.setTimeout(() => {
+        syncSaveTimerRef.current = null;
+        void fetch("/api/profiles", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            profiles: nextProfiles,
+            activeProfileId: nextActiveId,
+          }),
+        }).catch(() => {});
+      }, 600);
+    },
+    []
+  );
+
+  const syncProfilesFromServer = useCallback(async () => {
+    try {
+      const res = await fetch("/api/profiles", { cache: "no-store" });
+      if (!res.ok) return;
+      const data = (await res.json()) as {
+        synced?: boolean;
+        profiles?: ChildProfile[] | null;
+        activeProfileId?: string | null;
+      };
+      if (!data?.synced) {
+        memberSyncEnabledRef.current = false;
+        return;
+      }
+      memberSyncEnabledRef.current = true;
+      const serverProfiles = Array.isArray(data.profiles) ? data.profiles : [];
+      const localProfiles = profilesRef.current;
+
+      if (serverProfiles.length === 0) {
+        if (hasMeaningfulProfileData(localProfiles)) {
+          scheduleServerProfileSave(localProfiles, activeProfileIdRef.current);
+        }
+        return;
+      }
+
+      const merged = mergeProfiles(serverProfiles, localProfiles);
+      const nextActive =
+        data.activeProfileId && merged.some((p) => p.id === data.activeProfileId)
+          ? data.activeProfileId
+          : merged.some((p) => p.id === activeProfileIdRef.current)
+          ? activeProfileIdRef.current
+          : merged[0].id;
+
+      setProfiles(merged);
+      setActiveProfileId(nextActive);
+      try {
+        window.localStorage.setItem(STORAGE_PROFILES_KEY, JSON.stringify(merged));
+        window.localStorage.setItem(STORAGE_ACTIVE_PROFILE_KEY, nextActive);
+      } catch {
+        // ignore
+      }
+
+      if (JSON.stringify(merged) !== JSON.stringify(serverProfiles)) {
+        scheduleServerProfileSave(merged, nextActive);
+      }
+    } catch {
+      // ignore network errors
+    }
+  }, [scheduleServerProfileSave]);
 
   const refreshCommerceStatus = useCallback(async () => {
     try {
@@ -141,16 +274,33 @@ export function SantaSessionProvider({ children }: { children: React.ReactNode }
           status?: string;
           productSnapshot?: { grantSeconds?: number };
         }>;
+        entitlements?: Array<{
+          status?: string;
+          sourceType?: string;
+          grantedSeconds?: number;
+        }>;
       };
       const hasPremiumContent = Boolean(data?.balance?.hasPremiumContent);
       const paidOrders = Array.isArray(data?.orders)
         ? data.orders.filter((o) => o.status === "paid")
         : [];
-      const hasPaidPass = Boolean(hasPremiumContent || paidOrders.length > 0);
-      const totalPaidSeconds = paidOrders.reduce(
+      const adminGrants = Array.isArray(data?.entitlements)
+        ? data.entitlements.filter(
+            (e) => e.status === "active" && e.sourceType === "admin_grant"
+          )
+        : [];
+      const hasPaidPass = Boolean(
+        hasPremiumContent || paidOrders.length > 0 || adminGrants.length > 0
+      );
+      const orderSeconds = paidOrders.reduce(
         (sum, o) => sum + Math.max(0, Number(o.productSnapshot?.grantSeconds || 0)),
         0
       );
+      const adminGrantSeconds = adminGrants.reduce(
+        (sum, e) => sum + Math.max(0, Number(e.grantedSeconds || 0)),
+        0
+      );
+      const totalPaidSeconds = orderSeconds + adminGrantSeconds;
       const letterThemeRank = Number(data?.balance?.letterThemeRank || 0);
       const hasParentingClips = Boolean(letterThemeRank >= 2 || totalPaidSeconds >= 1800);
       const next: CachedCommerceStatus = {
@@ -158,6 +308,7 @@ export function SantaSessionProvider({ children }: { children: React.ReactNode }
         hasPremiumContent,
         hasPaidPass,
         hasParentingClips,
+        totalPaidSeconds,
         availableSeconds: Number(data?.balance?.availableSeconds || 0),
         availableCalls: Number(data?.balance?.availableCalls || 0),
         availableLetters: Number(data?.balance?.availableLetters || 0),
@@ -177,10 +328,12 @@ export function SantaSessionProvider({ children }: { children: React.ReactNode }
       } catch {
         // ignore
       }
+      // 회원 계정이면 비밀 수첩·별 도장·리포트도 서버 DB와 자동 동기화
+      void syncProfilesFromServer();
     } catch {
       setCommerceStatus((prev) => (prev.loaded ? prev : { ...prev, loaded: true }));
     }
-  }, []);
+  }, [syncProfilesFromServer]);
 
   useEffect(() => {
     try {
@@ -228,6 +381,7 @@ export function SantaSessionProvider({ children }: { children: React.ReactNode }
             hasPremiumContent: Boolean(parsedCommerce.hasPremiumContent),
             hasPaidPass: Boolean(parsedCommerce.hasPaidPass),
             hasParentingClips: Boolean(parsedCommerce.hasParentingClips),
+            totalPaidSeconds: Number(parsedCommerce.totalPaidSeconds || 0),
             availableSeconds: Number(parsedCommerce.availableSeconds || 0),
             availableCalls: Number(parsedCommerce.availableCalls || 0),
             availableLetters: Number(parsedCommerce.availableLetters || 0),
@@ -250,6 +404,7 @@ export function SantaSessionProvider({ children }: { children: React.ReactNode }
   ) => {
     setProfiles((prev) => {
       const nextProfiles = updater(prev);
+      const resolvedActiveId = nextActiveId || activeProfileIdRef.current;
       try {
         window.localStorage.setItem(STORAGE_PROFILES_KEY, JSON.stringify(nextProfiles));
         if (nextActiveId) {
@@ -258,6 +413,7 @@ export function SantaSessionProvider({ children }: { children: React.ReactNode }
       } catch {
         // ignore
       }
+      scheduleServerProfileSave(nextProfiles, resolvedActiveId);
       return nextProfiles;
     });
   };
@@ -293,6 +449,7 @@ export function SantaSessionProvider({ children }: { children: React.ReactNode }
     } catch {
       // ignore
     }
+    scheduleServerProfileSave(profilesRef.current, profileId);
   };
 
   const addChildProfile = () => {
@@ -319,6 +476,7 @@ export function SantaSessionProvider({ children }: { children: React.ReactNode }
       } catch {
         // ignore
       }
+      scheduleServerProfileSave(filtered, nextActive);
       return filtered;
     });
   };

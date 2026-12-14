@@ -1066,6 +1066,91 @@ async function run() {
     assert.equal(restore.json.ok, true);
   });
 
+  // 11. 관리자 수동 이용권 지급 (/api/admin/grants) & 회원 아이 프로필·수첩·도장·리포트 DB 동기화 (/api/profiles)
+  await check("11. 관리자 체험단·CS 원클릭 수동 지급 · 회원 프로필/수첩/리포트 DB 동기화", async () => {
+    const u = `usr_grant_sync_${Date.now()}`;
+    await loginAsMember(u);
+    const email = `${u}@example.test`;
+
+    // 비관리자 수동 지급 차단 (401)
+    const unauthGrant = await api("/api/admin/grants", {
+      method: "POST",
+      userId: u,
+      body: { userLookup: email, preset: "10m", reason: "권한 없음 테스트" },
+    });
+    assert.equal(unauthGrant.status, 401);
+
+    // 관리자가 이메일로 10분권 프리셋 수동 지급
+    const granted = await api("/api/admin/grants", {
+      method: "POST",
+      headers: { "x-admin-key": ADMIN_KEY },
+      body: { userLookup: email, preset: "10m", reason: "체험단 테스트 지급" },
+    });
+    assert.equal(granted.status, 200);
+    assert.equal(granted.json.ok, true);
+    assert.equal(granted.json.balance.availableSeconds, TRIAL + 600);
+    assert.equal(granted.json.balance.availableLetters, 2);
+    assert.equal(granted.json.balance.hasPremiumContent, true);
+    assert.equal(granted.json.balance.letterThemeRank, 1);
+
+    // 비회원은 /api/profiles PUT 차단(401), GET은 synced=false
+    const guestId = `usr_sync_guest_${Date.now()}`;
+    const guestGet = await api("/api/profiles", { userId: guestId });
+    assert.equal(guestGet.status, 200);
+    assert.equal(guestGet.json.synced, false);
+    const guestPut = await api("/api/profiles", {
+      method: "PUT",
+      userId: guestId,
+      body: { profiles: [{ id: "child-1", note: { childName: "게스트" }, habitStamps: [], reports: [] }] },
+    });
+    assert.equal(guestPut.status, 401);
+
+    // 회원은 수첩·도장·리포트를 저장하고 다른 기기에서 그대로 복원한다
+    const sampleProfiles = [
+      {
+        id: "child-1",
+        note: {
+          childName: "서연",
+          childAge: "6",
+          praise: "양치질을 스스로 잘함",
+          mission: "밤 9시 전에 잠들기",
+          giftHint: "레고 공주 성",
+          avatarProvider: "loop",
+        },
+        habitStamps: ["slot-1", "slot-2"],
+        reports: [
+          {
+            id: "rep-sync-1",
+            createdAt: "2026-12-14T01:00:00.000Z",
+            childName: "서연",
+            callDurationSec: 120,
+            detectedGifts: ["레고 공주 성"],
+            conversationSummary: "산타와 즐겁게 대화했습니다.",
+            missionPromise: "밤 9시 전에 잠들기",
+            santaComment: "호호호 정말 기특하구나!",
+            transcript: [{ id: "t-1", speaker: "santa", text: "안녕 서연아!", timestamp: "00:02" }],
+          },
+        ],
+      },
+    ];
+    const saved = await api("/api/profiles", {
+      method: "PUT",
+      userId: u,
+      body: { profiles: sampleProfiles, activeProfileId: "child-1" },
+    });
+    assert.equal(saved.status, 200);
+    assert.equal(saved.json.synced, true);
+
+    const loaded = await api("/api/profiles", { userId: u });
+    assert.equal(loaded.status, 200);
+    assert.equal(loaded.json.synced, true);
+    assert.equal(loaded.json.activeProfileId, "child-1");
+    assert.equal(loaded.json.profiles.length, 1);
+    assert.equal(loaded.json.profiles[0].note.childName, "서연");
+    assert.equal(loaded.json.profiles[0].habitStamps.length, 2);
+    assert.equal(loaded.json.profiles[0].reports[0].detectedGifts[0], "레고 공주 성");
+  });
+
   console.log(`\nALL ${results.length} POSTGRESQL REGRESSION & CONCURRENCY CHECKS PASSED!\n`);
 }
 

@@ -16,10 +16,12 @@ import {
   Info,
   Video,
   Users,
+  Play,
 } from "lucide-react";
 import { NorthPoleBackdrop } from "@/components/NorthPoleBackdrop";
 import { BusinessFooter } from "@/components/BusinessFooter";
 import { ParentGateModal } from "@/components/ParentGateModal";
+import { SantaDemoVideoModal } from "@/components/SantaDemoVideoModal";
 import { useSantaSession } from "@/context/SantaSessionContext";
 import { SHOW_SUBSCRIPTIONS } from "@/lib/features";
 import { Product, UsageBalance } from "@/types/commerce";
@@ -149,7 +151,7 @@ function formatGrantLabel(p: Product) {
 function StoreContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { note, parentUnlocked, unlockParentGate } = useSantaSession();
+  const { note, commerceStatus, parentUnlocked, unlockParentGate } = useSantaSession();
   const hasCustomName = Boolean(
     note.childName && note.childName.trim() && note.childName !== "우리 아이"
   );
@@ -181,6 +183,7 @@ function StoreContent() {
   const initialPick = searchParams.get("pick") || RECOMMENDED_PRODUCT_ID;
   const [pickedOneTimeId, setPickedOneTimeId] = useState<string>(initialPick);
   const [showCompare, setShowCompare] = useState(false);
+  const [showDemoVideo, setShowDemoVideo] = useState(false);
   const [showGate, setShowGate] = useState(false);
   const [pendingProductId, setPendingProductId] = useState<string | null>(null);
 
@@ -331,6 +334,64 @@ function StoreContent() {
               </p>
             </div>
           </div>
+
+          {/* 20초 실제 산타 영상통화 시연 미리보기 (결제 직전 확신 제공) */}
+          <button
+            type="button"
+            onClick={() => setShowDemoVideo(true)}
+            className="w-full rounded-2xl bg-[#121C30]/92 hover:bg-[#172440] border border-[#DFBC68]/35 p-2.5 flex items-center gap-3 text-left transition cursor-pointer active:scale-[0.99]"
+          >
+            <div className="relative w-12 h-16 rounded-xl overflow-hidden shrink-0 border border-[#DFBC68]/40">
+              <img
+                src="/images/santa-demo-seoyeon-poster.jpg"
+                alt="서연이 실제 산타 영상통화 시연"
+                className="w-full h-full object-cover"
+              />
+              <span className="absolute inset-0 bg-black/30 flex items-center justify-center">
+                <span className="w-6 h-6 rounded-full bg-[#DFBC68] text-[#0A1120] flex items-center justify-center">
+                  <Play className="w-3 h-3 fill-current ml-0.5" />
+                </span>
+              </span>
+            </div>
+            <div className="min-w-0 flex-1 space-y-0.5">
+              <p className="text-[10.5px] font-bold text-[#EDD18B]">
+                실제 통화 미리보기 · 20초
+              </p>
+              <p className="text-xs font-bold text-[#F7F2E7] truncate">
+                “우리 서연이, 올해 양치질도 잘했다고…”
+              </p>
+              <p className="text-[10.5px] text-[#C9C1B0] truncate">
+                산타가 아이 이름과 수첩 내용을 직접 부르며 대화해요
+              </p>
+            </div>
+          </button>
+
+          {/* 5분·10분 구매자 대상: 누적 30분 육아 치트키 6종 업셀 게이지 */}
+          {commerceStatus.loaded &&
+            commerceStatus.totalPaidSeconds > 0 &&
+            !commerceStatus.hasParentingClips && (() => {
+              const paidMin = Math.floor(commerceStatus.totalPaidSeconds / 60);
+              const remainMin = Math.max(1, 30 - paidMin);
+              const pct = Math.min(95, Math.max(10, Math.round((commerceStatus.totalPaidSeconds / 1800) * 100)));
+              return (
+                <div className="rounded-2xl bg-[#121C30]/92 border border-[#DFBC68]/35 px-4 py-3 space-y-1.5">
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="font-bold text-[#EDD18B]">
+                      육아 치트키 영상 6종 해금까지 {remainMin}분 남았어요
+                    </span>
+                    <span className="text-[#C9C1B0] tabular-nums font-semibold">
+                      {paidMin} / 30분
+                    </span>
+                  </div>
+                  <div className="h-1.5 rounded-full bg-white/[0.08] overflow-hidden">
+                    <div
+                      className="h-full rounded-full bg-gradient-to-r from-[#B88E34] to-[#F3D88B]"
+                      style={{ width: `${pct}%` }}
+                    />
+                  </div>
+                </div>
+              );
+            })()}
 
           {balance && (balance.availableSeconds > 0 || balance.availableCalls > 0) && (
             <div className="rounded-2xl bg-[#121C30]/90 border border-[#DFBC68]/25 px-4 py-3 flex items-center justify-between">
@@ -1010,6 +1071,13 @@ function StoreContent() {
           </div>
         </div>
       )}
+
+      <SantaDemoVideoModal
+        open={showDemoVideo}
+        onClose={() => setShowDemoVideo(false)}
+        ctaLabel="이용권 선택하러 돌아가기"
+        onCtaClick={() => {}}
+      />
 
       <ParentGateModal
         open={showGate}

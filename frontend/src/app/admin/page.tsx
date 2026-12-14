@@ -46,11 +46,15 @@ interface AdminOverviewData {
   products: Product[];
   users: Array<{
     id: string;
+    email: string | null;
+    isMember: boolean;
     displayName: string;
     platform: string;
     country: string;
     availableSeconds: number;
     availableCalls: number;
+    availableLetters: number;
+    letterThemeRank: number;
     hasPremiumContent: boolean;
     createdAt: string;
   }>;
@@ -96,6 +100,17 @@ export default function AdminPage() {
 
   const [refundBusyId, setRefundBusyId] = useState<string | null>(null);
   const [refundNotes, setRefundNotes] = useState<Record<string, string>>({});
+
+  // 체험단·CS 수동 이용권 지급 폼 상태
+  const [grantLookup, setGrantLookup] = useState("");
+  const [grantPreset, setGrantPreset] = useState<"5m" | "10m" | "30m" | "custom">("10m");
+  const [grantMinutes, setGrantMinutes] = useState("10");
+  const [grantLetters, setGrantLetters] = useState("2");
+  const [grantPremium, setGrantPremium] = useState(true);
+  const [grantRank, setGrantRank] = useState(1);
+  const [grantReason, setGrantReason] = useState("맘카페 체험단 지급");
+  const [grantBusy, setGrantBusy] = useState(false);
+  const [userSearch, setUserSearch] = useState("");
 
   const showToast = (msg: string) => {
     setToast(msg);
@@ -188,6 +203,56 @@ export default function AdminPage() {
       showToast("네트워크 오류로 환불 상태를 처리하지 못했습니다.");
     } finally {
       setRefundBusyId(null);
+    }
+  };
+
+  const handleManualGrant = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (grantBusy) return;
+    const lookup = grantLookup.trim();
+    if (!lookup) {
+      showToast("대상 회원의 이메일 또는 사용자 ID를 입력해 주세요.");
+      return;
+    }
+    setGrantBusy(true);
+    try {
+      const payload =
+        grantPreset === "custom"
+          ? {
+              userLookup: lookup,
+              preset: "custom" as const,
+              seconds: Math.max(0, Math.round(Number(grantMinutes || 0) * 60)),
+              letters: Math.max(0, Math.floor(Number(grantLetters || 0))),
+              premiumContent: grantPremium,
+              letterThemeRank: grantRank,
+              reason: grantReason.trim() || "관리자 수동 지급",
+            }
+          : {
+              userLookup: lookup,
+              preset: grantPreset,
+              reason: grantReason.trim() || `관리자 수동 지급 (${grantPreset})`,
+            };
+
+      const res = await fetch("/api/admin/grants", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        showToast(data?.error || "수동 지급에 실패했습니다.");
+        return;
+      }
+      const mins = Math.floor(Number(data?.balance?.availableSeconds || 0) / 60);
+      showToast(
+        `${data?.email || data?.userId} 지급 완료 (보유 ${mins}분 · 편지 ${data?.balance?.availableLetters || 0}통)`
+      );
+      setGrantLookup("");
+      await loadOverview(dataFilter);
+    } catch {
+      showToast("네트워크 오류로 지급하지 못했습니다.");
+    } finally {
+      setGrantBusy(false);
     }
   };
 
@@ -745,33 +810,183 @@ export default function AdminPage() {
           );
         })()}
 
-        {/* 3. 사용자별 이용권 */}
-        {overview && section === "users" && (
-          <section className="space-y-2">
-            {overview.users.map((u) => (
-              <div
-                key={u.id}
-                className="rounded-xl bg-[#121C30] border border-white/10 p-3 text-xs space-y-1"
-              >
-                <div className="flex justify-between">
-                  <span className="font-mono text-[11px] text-[#EDD18B]">{u.id}</span>
-                  <span className="text-[10px] text-[#C9C1B0]">
-                    {u.platform}/{u.country}
-                  </span>
-                </div>
-                <div className="flex justify-between text-[11px]">
-                  <span>
-                    잔여 {Math.floor(u.availableSeconds / 60)}분 {u.availableSeconds % 60}초
-                    {u.availableCalls > 0 ? ` / ${u.availableCalls}회` : ""}
-                  </span>
-                  <span className={u.hasPremiumContent ? "text-emerald-300" : "text-[#C9C1B0]"}>
-                    {u.hasPremiumContent ? "프리미엄" : "일반"}
-                  </span>
-                </div>
+        {/* 3. 사용자별 이용권 + 체험단·CS 수동 이용권 지급 */}
+        {overview && section === "users" && (() => {
+          const q = userSearch.trim().toLowerCase();
+          const filteredUsers = q
+            ? overview.users.filter(
+                (u) =>
+                  u.id.toLowerCase().includes(q) ||
+                  (u.email && u.email.toLowerCase().includes(q)) ||
+                  u.displayName.toLowerCase().includes(q)
+              )
+            : overview.users;
+          return (
+          <section className="space-y-3">
+            {/* 체험단·CS 원클릭 이용권 지급 패널 */}
+            <form
+              onSubmit={handleManualGrant}
+              className="rounded-2xl bg-gradient-to-b from-[#162440] to-[#111B30] border border-[#DFBC68]/40 p-3.5 space-y-3"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-xs font-bold text-[#EDD18B]">
+                  체험단 · CS 원클릭 이용권 지급
+                </h2>
+                <span className="text-[10px] text-[#C9C1B0]">유효 90일 · 감사로그 자동 기록</span>
               </div>
-            ))}
+
+              <input
+                type="text"
+                value={grantLookup}
+                onChange={(e) => setGrantLookup(e.target.value)}
+                placeholder="회원 이메일 또는 usr_... ID (아래 목록에서 '선택' 가능)"
+                className="w-full h-9 px-3 rounded-xl bg-[#0A1120] border border-white/15 text-xs text-[#F7F2E7] placeholder-[#C9C1B0]/45"
+              />
+
+              <div className="grid grid-cols-4 gap-1.5">
+                {(
+                  [
+                    { id: "5m", label: "+5분권", sub: "편지1" },
+                    { id: "10m", label: "+10분권", sub: "이브·편지2" },
+                    { id: "30m", label: "+30분권", sub: "육아영상·편지3" },
+                    { id: "custom", label: "직접 입력", sub: "분·편지" },
+                  ] as const
+                ).map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => setGrantPreset(p.id)}
+                    className={`rounded-xl py-1.5 px-1 text-center border transition cursor-pointer ${
+                      grantPreset === p.id
+                        ? "bg-[#DFBC68] border-[#DFBC68] text-[#0E1628]"
+                        : "bg-[#0A1120] border-white/10 text-[#C9C1B0] hover:border-[#DFBC68]/40"
+                    }`}
+                  >
+                    <div className="text-[11px] font-bold leading-tight">{p.label}</div>
+                    <div
+                      className={`text-[9px] mt-0.5 leading-tight ${
+                        grantPreset === p.id ? "text-[#0E1628]/80" : "text-[#C9C1B0]/65"
+                      }`}
+                    >
+                      {p.sub}
+                    </div>
+                  </button>
+                ))}
+              </div>
+
+              {grantPreset === "custom" && (
+                <div className="grid grid-cols-3 gap-2 pt-0.5 text-[11px]">
+                  <label className="space-y-1">
+                    <span className="text-[#C9C1B0]">추가 분</span>
+                    <input
+                      type="number"
+                      min={0}
+                      max={600}
+                      value={grantMinutes}
+                      onChange={(e) => setGrantMinutes(e.target.value)}
+                      className="w-full h-8 px-2 rounded-lg bg-[#0A1120] border border-white/15 text-xs text-[#F7F2E7]"
+                    />
+                  </label>
+                  <label className="space-y-1">
+                    <span className="text-[#C9C1B0]">편지 (통)</span>
+                    <input
+                      type="number"
+                      min={0}
+                      max={50}
+                      value={grantLetters}
+                      onChange={(e) => setGrantLetters(e.target.value)}
+                      className="w-full h-8 px-2 rounded-lg bg-[#0A1120] border border-white/15 text-xs text-[#F7F2E7]"
+                    />
+                  </label>
+                  <label className="space-y-1">
+                    <span className="text-[#C9C1B0]">편지지 등급</span>
+                    <select
+                      value={grantRank}
+                      onChange={(e) => setGrantRank(Number(e.target.value))}
+                      className="w-full h-8 px-1.5 rounded-lg bg-[#0A1120] border border-white/15 text-xs text-[#F7F2E7]"
+                    >
+                      <option value={0}>클래식</option>
+                      <option value={1}>황금 (10분)</option>
+                      <option value={2}>오로라 (30분·육아영상)</option>
+                    </select>
+                  </label>
+                  <label className="col-span-3 flex items-center gap-2 text-[11px] text-[#F7F2E7]">
+                    <input
+                      type="checkbox"
+                      checked={grantPremium}
+                      onChange={(e) => setGrantPremium(e.target.checked)}
+                    />
+                    <span>이브 스페셜 산타 추적 특전 포함</span>
+                  </label>
+                </div>
+              )}
+
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={grantReason}
+                  onChange={(e) => setGrantReason(e.target.value)}
+                  placeholder="사유 (예: 맘카페 체험단, 통화 장애 보상)"
+                  className="flex-1 h-9 px-3 rounded-xl bg-[#0A1120] border border-white/15 text-xs text-[#F7F2E7] placeholder-[#C9C1B0]/45"
+                />
+                <button
+                  type="submit"
+                  disabled={grantBusy}
+                  className="px-4 h-9 rounded-xl bg-[#DFBC68] hover:bg-[#e8ca7e] text-[#0E1628] text-xs font-bold shrink-0 cursor-pointer disabled:opacity-50"
+                >
+                  {grantBusy ? "지급 중..." : "즉시 지급"}
+                </button>
+              </div>
+            </form>
+
+            {/* 회원 검색 */}
+            <input
+              type="text"
+              value={userSearch}
+              onChange={(e) => setUserSearch(e.target.value)}
+              placeholder="이메일 · 사용자 ID로 목록 검색..."
+              className="w-full h-9 px-3 rounded-xl bg-[#121C30] border border-white/10 text-xs text-[#F7F2E7] placeholder-[#C9C1B0]/45"
+            />
+
+            <div className="space-y-2">
+              {filteredUsers.map((u) => (
+                <div
+                  key={u.id}
+                  className="rounded-xl bg-[#121C30] border border-white/10 p-3 text-xs space-y-1.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="text-[11.5px] font-semibold text-[#F7F2E7] truncate">
+                        {u.email || "(비회원 게스트)"}
+                      </p>
+                      <p className="font-mono text-[10px] text-[#EDD18B]/80 truncate">{u.id}</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setGrantLookup(u.email || u.id)}
+                      className="px-2.5 py-1 rounded-full bg-[#DFBC68]/15 hover:bg-[#DFBC68]/25 border border-[#DFBC68]/40 text-[10px] font-semibold text-[#EDD18B] shrink-0 cursor-pointer"
+                    >
+                      선택
+                    </button>
+                  </div>
+                  <div className="flex items-center justify-between text-[11px] text-[#C9C1B0]">
+                    <span>
+                      잔여 {Math.floor(u.availableSeconds / 60)}분 {u.availableSeconds % 60}초 · 편지 {u.availableLetters}통
+                    </span>
+                    <span className={u.hasPremiumContent ? "text-emerald-300 font-semibold" : "text-[#C9C1B0]"}>
+                      {u.letterThemeRank >= 2
+                        ? "30분권·육아영상"
+                        : u.hasPremiumContent
+                        ? "이브 프리미엄"
+                        : "일반"}
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
           </section>
-        )}
+          );
+        })()}
 
         {/* 4. 통화 사용량 & API 원가 추적 */}
         {overview && section === "calls" && (

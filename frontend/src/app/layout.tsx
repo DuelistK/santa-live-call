@@ -32,6 +32,12 @@ export const metadata: Metadata = {
   metadataBase: new URL(getSiteUrl()),
   title: SITE_TITLE,
   description: SITE_DESCRIPTION,
+  manifest: "/manifest.webmanifest",
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: "black-translucent",
+    title: "산타링",
+  },
   openGraph: {
     type: "website",
     locale: "ko_KR",

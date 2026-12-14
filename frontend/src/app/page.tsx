@@ -46,6 +46,7 @@ import { SantaStoryIntro } from "@/components/SantaStoryIntro";
 import { BottomTabNav } from "@/components/BottomTabNav";
 import { BusinessFooter } from "@/components/BusinessFooter";
 import { SantaClipPlayerModal } from "@/components/SantaClipPlayerModal";
+import { SantaDemoVideoModal } from "@/components/SantaDemoVideoModal";
 import { GoodChildScannerModal } from "@/components/GoodChildScannerModal";
 import { WishlistCardModal } from "@/components/WishlistCardModal";
 import {
@@ -316,6 +317,7 @@ export default function HomePage() {
   const [showIncomingPicker, setShowIncomingPicker] = useState(false);
   const [showLabSheet, setShowLabSheet] = useState(false);
   const [activeClip, setActiveClip] = useState<SantaVoiceClip | null>(null);
+  const [showDemoVideo, setShowDemoVideo] = useState(false);
   const [showScannerModal, setShowScannerModal] = useState(false);
   const [showWishlistModal, setShowWishlistModal] = useState(false);
   const [daysToChristmas, setDaysToChristmas] = useState<number | null>(null);
@@ -879,14 +881,24 @@ export default function HomePage() {
               </button>
             </div>
 
-            <button
-              type="button"
-              onClick={() => setActiveClip(FREE_PREVIEW_CLIP)}
-              className="w-full h-10 rounded-full bg-[#121C30]/85 hover:bg-[#182542] border border-[#DFBC68]/30 text-[11.5px] font-semibold text-[#EDD18B] flex items-center justify-center gap-1.5 transition cursor-pointer active:scale-[0.98]"
-            >
-              <Play className="w-3.5 h-3.5 text-[#DFBC68] fill-current" />
-              <span>산타 목소리 · 영상 10초 무료 맛보기</span>
-            </button>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setActiveClip(FREE_PREVIEW_CLIP)}
+                className="h-10 rounded-full bg-[#121C30]/85 hover:bg-[#182542] border border-[#DFBC68]/30 text-[11px] font-semibold text-[#EDD18B] flex items-center justify-center gap-1.5 transition cursor-pointer active:scale-[0.98]"
+              >
+                <Play className="w-3.5 h-3.5 text-[#DFBC68] fill-current shrink-0" />
+                <span>10초 목소리 맛보기</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowDemoVideo(true)}
+                className="h-10 rounded-full bg-[#121C30]/85 hover:bg-[#182542] border border-[#DFBC68]/35 text-[11px] font-semibold text-[#F7F2E7] flex items-center justify-center gap-1.5 transition cursor-pointer active:scale-[0.98]"
+              >
+                <Video className="w-3.5 h-3.5 text-[#DFBC68] shrink-0" />
+                <span>20초 실제 통화 시연</span>
+              </button>
+            </div>
           </div>
         </section>
 
@@ -2117,6 +2129,13 @@ export default function HomePage() {
           </div>
         </div>
       )}
+
+      <SantaDemoVideoModal
+        open={showDemoVideo}
+        onClose={() => setShowDemoVideo(false)}
+        ctaLabel={hasCustomName ? "산타와 영상통화 시작" : "우리 아이 수첩 적고 시작"}
+        onCtaClick={handleImmediateCall}
+      />
 
       <SantaClipPlayerModal
         clip={activeClip}

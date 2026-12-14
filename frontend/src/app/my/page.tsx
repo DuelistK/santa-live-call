@@ -23,6 +23,8 @@ import {
   Sparkles,
   Star,
   Headphones,
+  Smartphone,
+  Cloud,
 } from "lucide-react";
 import { NorthPoleBackdrop } from "@/components/NorthPoleBackdrop";
 import { BottomTabNav } from "@/components/BottomTabNav";
@@ -118,7 +120,40 @@ export default function MyPage() {
 
   const [busyLogout, setBusyLogout] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const [isStandalonePwa, setIsStandalonePwa] = useState(true);
+  const [showIosPwaGuide, setShowIosPwaGuide] = useState(false);
+  const deferredInstallPromptRef = useRef<{ prompt: () => Promise<void> } | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // PWA 풀스크린 설치 가능 여부 감지 (이미 앱 모드로 실행 중이면 안내 카드 숨김)
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const standalone =
+      window.matchMedia?.("(display-mode: standalone)")?.matches ||
+      Boolean((window.navigator as unknown as { standalone?: boolean }).standalone);
+    setIsStandalonePwa(standalone);
+
+    const onBeforeInstall = (e: Event) => {
+      e.preventDefault();
+      deferredInstallPromptRef.current = e as unknown as { prompt: () => Promise<void> };
+    };
+    window.addEventListener("beforeinstallprompt", onBeforeInstall);
+    return () => window.removeEventListener("beforeinstallprompt", onBeforeInstall);
+  }, []);
+
+  const handleInstallPwa = async () => {
+    const promptEvt = deferredInstallPromptRef.current;
+    if (promptEvt) {
+      try {
+        await promptEvt.prompt();
+        deferredInstallPromptRef.current = null;
+        return;
+      } catch {
+        // fall through to manual guide
+      }
+    }
+    setShowIosPwaGuide((prev) => !prev);
+  };
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -448,9 +483,43 @@ export default function MyPage() {
             </div>
           </div>
 
+          {/* 5분·10분 구매자 대상: 누적 30분 육아 치트키 6종 업셀 게이지 */}
+          {commerceStatus.loaded &&
+            commerceStatus.totalPaidSeconds > 0 &&
+            !commerceStatus.hasParentingClips && (() => {
+              const paidMin = Math.floor(commerceStatus.totalPaidSeconds / 60);
+              const remainMin = Math.max(1, 30 - paidMin);
+              const pct = Math.min(95, Math.max(10, Math.round((commerceStatus.totalPaidSeconds / 1800) * 100)));
+              return (
+                <div className="rounded-2xl bg-[#0A1120]/85 border border-[#DFBC68]/30 p-3.5 space-y-2">
+                  <div className="flex items-center justify-between gap-2 text-[11px]">
+                    <span className="font-bold text-[#EDD18B]">
+                      육아 치트키 영상 6종까지 {remainMin}분 남았어요
+                    </span>
+                    <span className="text-[#C9C1B0] tabular-nums font-semibold">
+                      누적 {paidMin}분 / 30분
+                    </span>
+                  </div>
+                  <div className="h-2 rounded-full bg-white/[0.08] overflow-hidden">
+                    <div
+                      className="h-full rounded-full bg-gradient-to-r from-[#B88E34] to-[#F3D88B]"
+                      style={{ width: `${pct}%` }}
+                    />
+                  </div>
+                  <p className="text-[10.5px] text-[#C9C1B0] leading-relaxed break-keep">
+                    이용권을 추가해 누적 30분이 되면 양치·취침·식사 산타 영상 6종이 자동으로 무제한 열려요.
+                  </p>
+                </div>
+              );
+            })()}
+
           <div className="pt-0.5">
             <Link
-              href="/store"
+              href={
+                commerceStatus.totalPaidSeconds > 0 && !commerceStatus.hasParentingClips
+                  ? "/store?pick=prod_time_30m"
+                  : "/store"
+              }
               className="w-full h-11 rounded-full bg-[#DFBC68] hover:bg-[#e8ca7e] text-[#0A1120] font-bold text-xs flex items-center justify-center gap-1.5 transition active:scale-[0.98]"
             >
               <CreditCard className="w-3.5 h-3.5" />
@@ -468,9 +537,17 @@ export default function MyPage() {
                 우리 아이 · 비밀 산타 수첩
               </h2>
             </div>
-            <span className="text-[11px] text-[#C9C1B0]">
-              프로필 {profiles.length}명
-            </span>
+            <div className="flex items-center gap-2">
+              {myMeta.isMember && (
+                <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-300">
+                  <Cloud className="w-3 h-3" />
+                  <span>계정 동기화</span>
+                </span>
+              )}
+              <span className="text-[11px] text-[#C9C1B0]">
+                프로필 {profiles.length}명
+              </span>
+            </div>
           </div>
 
           {/* 다자녀 프로필 전환 칩 */}
@@ -548,6 +625,48 @@ export default function MyPage() {
             <span>비밀 산타 수첩 수정하기</span>
           </Link>
         </section>
+
+        {/* 3-b. 홈 화면에 앱처럼 추가 (PWA 풀스크린 모드: 주소창 없이 동심 몰입) */}
+        {!isStandalonePwa && (
+          <section className="rounded-[22px] bg-[#121C30]/92 border border-[#DFBC68]/25 p-4 space-y-2.5">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-start gap-2.5 min-w-0">
+                <span className="w-9 h-9 rounded-2xl bg-[#DFBC68]/14 border border-[#DFBC68]/35 flex items-center justify-center shrink-0">
+                  <Smartphone className="w-4 h-4 text-[#DFBC68]" />
+                </span>
+                <div className="min-w-0 space-y-0.5">
+                  <p className="text-xs font-bold text-[#F7F2E7]">
+                    홈 화면에 산타링 앱 추가하기
+                  </p>
+                  <p className="text-[11px] text-[#C9C1B0] leading-snug break-keep">
+                    주소창 없이 전체 화면으로 열려 아이가 진짜 산타 앱처럼 몰입해요
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={handleInstallPwa}
+                className="px-3 py-1.5 rounded-full bg-[#DFBC68]/18 hover:bg-[#DFBC68]/28 border border-[#DFBC68]/45 text-[11px] font-bold text-[#EDD18B] shrink-0 cursor-pointer"
+              >
+                설치 방법
+              </button>
+            </div>
+            {showIosPwaGuide && (
+              <div className="rounded-xl bg-[#0A1120]/85 border border-white/10 p-3 text-[11px] text-[#C9C1B0] space-y-1 leading-relaxed break-keep">
+                <p>
+                  <strong className="text-[#EDD18B]">아이폰 (Safari):</strong> 화면 아래{" "}
+                  <strong className="text-[#F7F2E7]">공유 버튼(□↑)</strong> →{" "}
+                  <strong className="text-[#F7F2E7]">홈 화면에 추가</strong>
+                </p>
+                <p>
+                  <strong className="text-[#EDD18B]">안드로이드 (Chrome):</strong> 우측 상단{" "}
+                  <strong className="text-[#F7F2E7]">메뉴(⋮)</strong> →{" "}
+                  <strong className="text-[#F7F2E7]">홈 화면에 추가 / 앱 설치</strong>
+                </p>
+              </div>
+            )}
+          </section>
+        )}
 
         {/* 4. 빠른 메뉴 & 고객지원 */}
         <section className="rounded-[22px] bg-[#121C30]/92 border border-[#F6E8C6]/12 overflow-hidden divide-y divide-[#F6E8C6]/[0.08]">

@@ -2933,9 +2933,11 @@ export async function getAdminOverview(dataFilter: "all" | "live" | "test" = "al
     await Promise.all([
       listProducts(true),
       db.query(
-        `SELECT u.id, u.display_name, u.platform, u.country, u.created_at,
+        `SELECT u.id, u.email, u.auth_user_id, u.display_name, u.platform, u.country, u.created_at,
                 COALESCE(b.available_seconds, 0) AS available_seconds,
                 COALESCE(b.available_calls, 0) AS available_calls,
+                COALESCE(b.available_letters, 0) AS available_letters,
+                COALESCE(b.letter_theme_rank, 0) AS letter_theme_rank,
                 COALESCE(b.has_premium_content, FALSE) AS has_premium_content,
                 b.active_season_pass_until
          FROM users u
@@ -3043,11 +3045,15 @@ export async function getAdminOverview(dataFilter: "all" | "live" | "test" = "al
     products,
     users: users.map((u) => ({
       id: String(u.id),
+      email: u.email ? String(u.email) : null,
+      isMember: Boolean(u.auth_user_id),
       displayName: String(u.display_name),
       platform: String(u.platform),
       country: String(u.country),
       availableSeconds: Number(u.available_seconds || 0),
       availableCalls: Number(u.available_calls || 0),
+      availableLetters: Number(u.available_letters || 0),
+      letterThemeRank: Number(u.letter_theme_rank || 0),
       hasPremiumContent: Boolean(u.has_premium_content),
       activeSeasonPassUntil: toIsoOrNull(u.active_season_pass_until),
       createdAt: toIso(u.created_at),
@@ -3057,5 +3063,135 @@ export async function getAdminOverview(dataFilter: "all" | "live" | "test" = "al
     subscriptions,
     callSessions,
     auditLogs,
+  };
+}
+
+/** 관리자 전용: 체험단·CS 보상용 수동 이용권(통화 시간 · 산타 편지 · 특전) 즉시 지급 */
+export async function adminGrantManualEntitlement(params: {
+  userLookup: string;
+  seconds: number;
+  letters: number;
+  premiumContent: boolean;
+  letterThemeRank: number;
+  validityDays?: number;
+  reason: string;
+  actorId: string;
+}) {
+  const lookup = String(params.userLookup || "").trim();
+  if (!lookup) throw new Error("USER_LOOKUP_REQUIRED");
+
+  const seconds = Math.max(0, Math.min(36000, Math.floor(Number(params.seconds) || 0)));
+  const letters = Math.max(0, Math.min(50, Math.floor(Number(params.letters) || 0)));
+  const letterThemeRank = Math.max(0, Math.min(2, Math.floor(Number(params.letterThemeRank) || 0)));
+  const validityDays = Math.max(1, Math.min(365, Math.floor(Number(params.validityDays) || 90)));
+  const premiumContent = Boolean(params.premiumContent);
+  if (seconds <= 0 && letters <= 0 && !premiumContent) {
+    throw new Error("GRANT_AMOUNT_REQUIRED");
+  }
+
+  const cleanReason =
+    String(params.reason || "")
+      .replace(/[\r\n\t\x00-\x1f\x7f]+/g, " ")
+      .trim()
+      .slice(0, 180) || "관리자 수동 이용권 지급";
+
+  const db = await getDb();
+  const targetUser = await db.queryOne<{ id: string; email: string | null }>(
+    `SELECT id, email FROM users
+     WHERE id = $1 OR (email IS NOT NULL AND LOWER(email) = LOWER($1))
+     ORDER BY linked_at DESC NULLS LAST, created_at DESC
+     LIMIT 1`,
+    [lookup]
+  );
+  if (!targetUser) {
+    throw new Error("USER_NOT_FOUND");
+  }
+
+  const grantId = generateId("adm");
+  const now = new Date();
+  const nowIso = now.toISOString();
+  const expiresAt = new Date(now.getTime() + validityDays * 86_400_000).toISOString();
+
+  const result = await runInTransaction(async (tx) => {
+    await lockUserForUpdate(tx, targetUser.id);
+    const beforeBal = await recomputeUserBalanceTx(tx, targetUser.id);
+
+    if (seconds > 0 || letters > 0 || letterThemeRank > 0) {
+      await tx.execute(
+        `INSERT INTO entitlements (
+           id, user_id, source_type, source_id, product_id, entitlement_type,
+           status, granted_seconds, remaining_seconds, granted_calls, remaining_calls,
+           granted_letters, remaining_letters, letter_theme_rank,
+           starts_at, expires_at, is_test, created_at, updated_at
+         ) VALUES ($1, $2, 'admin_grant', $3, NULL, 'call_time', 'active', $4, $4, 0, 0, $5, $5, $6, $7, $8, FALSE, $7, $7)`,
+        [generateId("ent"), targetUser.id, grantId, seconds, letters, letterThemeRank, nowIso, expiresAt]
+      );
+    }
+
+    if (premiumContent) {
+      await tx.execute(
+        `INSERT INTO entitlements (
+           id, user_id, source_type, source_id, product_id, entitlement_type,
+           status, granted_seconds, remaining_seconds, granted_calls, remaining_calls,
+           granted_letters, remaining_letters, letter_theme_rank,
+           starts_at, expires_at, is_test, created_at, updated_at
+         ) VALUES ($1, $2, 'admin_grant', $3, NULL, 'premium_content', 'active', 0, 0, 0, 0, 0, 0, $4, $5, $6, FALSE, $5, $5)`,
+        [generateId("ent"), targetUser.id, grantId, letterThemeRank, nowIso, expiresAt]
+      );
+    }
+
+    const afterBal = await recomputeUserBalanceTx(tx, targetUser.id);
+
+    await tx.execute(
+      `INSERT INTO usage_ledger (
+         id, user_id, delta_seconds, delta_calls, balance_after_seconds, balance_after_calls,
+         reason, reference_type, reference_id, idempotency_key, note, is_test, created_at
+       ) VALUES ($1, $2, $3, 0, $4, $5, 'admin_adjust', 'admin_grant', $6, $7, $8, FALSE, $9)`,
+      [
+        generateId("ldg"),
+        targetUser.id,
+        seconds,
+        afterBal.availableSeconds,
+        afterBal.availableCalls,
+        grantId,
+        `admin_grant:${grantId}`,
+        cleanReason,
+        nowIso,
+      ]
+    );
+
+    return { beforeBal, afterBal };
+  });
+
+  await writeAdminAuditLog(db, {
+    actorId: params.actorId,
+    action: "entitlement.manual_grant",
+    targetType: "user",
+    targetId: targetUser.id,
+    before: {
+      availableSeconds: result.beforeBal.availableSeconds,
+      availableLetters: result.beforeBal.availableLetters,
+      hasPremiumContent: result.beforeBal.hasPremiumContent,
+    },
+    after: {
+      grantId,
+      addedSeconds: seconds,
+      addedLetters: letters,
+      premiumContent,
+      letterThemeRank,
+      validityDays,
+      reason: cleanReason,
+      availableSeconds: result.afterBal.availableSeconds,
+      availableLetters: result.afterBal.availableLetters,
+      hasPremiumContent: result.afterBal.hasPremiumContent,
+    },
+  });
+
+  return {
+    ok: true,
+    grantId,
+    userId: targetUser.id,
+    email: targetUser.email,
+    balance: result.afterBal,
   };
 }
