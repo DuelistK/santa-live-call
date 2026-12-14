@@ -33,6 +33,8 @@ import {
   CreditCard,
   FileText,
   Fingerprint,
+  Camera,
+  Timer,
 } from "lucide-react";
 import { useSantaSession } from "@/context/SantaSessionContext";
 import { SantaAvatarMode, SecretSantaNote } from "@/types/santa";
@@ -49,6 +51,8 @@ import { SantaClipPlayerModal } from "@/components/SantaClipPlayerModal";
 import { SantaDemoVideoModal } from "@/components/SantaDemoVideoModal";
 import { GoodChildScannerModal } from "@/components/GoodChildScannerModal";
 import { WishlistCardModal } from "@/components/WishlistCardModal";
+import { LivingRoomSantaModal } from "@/components/LivingRoomSantaModal";
+import { SantaHabitTimerModal } from "@/components/SantaHabitTimerModal";
 import {
   FREE_PREVIEW_CLIP,
   PARENTING_CHEAT_CLIPS,
@@ -320,6 +324,8 @@ export default function HomePage() {
   const [showDemoVideo, setShowDemoVideo] = useState(false);
   const [showScannerModal, setShowScannerModal] = useState(false);
   const [showWishlistModal, setShowWishlistModal] = useState(false);
+  const [showLivingRoomModal, setShowLivingRoomModal] = useState(false);
+  const [showTimerModal, setShowTimerModal] = useState(false);
   const [daysToChristmas, setDaysToChristmas] = useState<number | null>(null);
   const balance = commerceStatus.loaded ? commerceStatus : null;
   const [claimedAdventDays, setClaimedAdventDays] = useState<number[]>([]);
@@ -902,7 +908,7 @@ export default function HomePage() {
           </div>
         </section>
 
-        {/* 북극 놀이 & 가족방 공유: 착한 어린이 스캐너 · 공식 크리스마스 소원장 (누구나 무료 · 원가 0원) */}
+        {/* 북극 놀이 & 생활 마법 4종: 스캐너 · 소원장 · 거실 산타 인증샷 · 3분 양치/5분 정리 타이머 (누구나 무료 · 원가 0원) */}
         <section className="grid grid-cols-2 gap-2.5">
           <button
             type="button"
@@ -946,6 +952,52 @@ export default function HomePage() {
               </p>
               <p className="text-[10.5px] text-[#C9C1B0] mt-0.5 leading-snug break-keep">
                 받고 싶은 선물 1~3순위 카드 발급·공유
+              </p>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowLivingRoomModal(true)}
+            className="rounded-[20px] bg-gradient-to-b from-[#162440] to-[#10192D] hover:border-[#DFBC68]/45 border border-[#DFBC68]/25 p-3.5 text-left space-y-2 transition cursor-pointer active:scale-[0.98]"
+          >
+            <div className="flex items-center justify-between">
+              <span className="w-9 h-9 rounded-2xl bg-[#DFBC68]/15 border border-[#DFBC68]/35 flex items-center justify-center">
+                <Camera className="w-5 h-5 text-[#DFBC68]" />
+              </span>
+              <span className="text-[9.5px] font-bold px-2 py-0.5 rounded-full bg-rose-500/15 text-rose-200 border border-rose-400/35">
+                NEW · 무료
+              </span>
+            </div>
+            <div>
+              <p className="font-story text-[13px] font-bold text-[#F7F2E7] leading-snug">
+                거실 산타 인증샷
+              </p>
+              <p className="text-[10.5px] text-[#C9C1B0] mt-0.5 leading-snug break-keep">
+                우리 집 거실 사진에 산타 방문 합성·CCTV 스탬프
+              </p>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowTimerModal(true)}
+            className="rounded-[20px] bg-gradient-to-b from-[#162440] to-[#10192D] hover:border-[#DFBC68]/45 border border-[#DFBC68]/25 p-3.5 text-left space-y-2 transition cursor-pointer active:scale-[0.98]"
+          >
+            <div className="flex items-center justify-between">
+              <span className="w-9 h-9 rounded-2xl bg-[#DFBC68]/15 border border-[#DFBC68]/35 flex items-center justify-center">
+                <Timer className="w-5 h-5 text-[#DFBC68]" />
+              </span>
+              <span className="text-[9.5px] font-bold px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-200 border border-sky-400/35">
+                3분·5분
+              </span>
+            </div>
+            <div>
+              <p className="font-story text-[13px] font-bold text-[#F7F2E7] leading-snug">
+                산타 양치·정리 타이머
+              </p>
+              <p className="text-[10.5px] text-[#C9C1B0] mt-0.5 leading-snug break-keep">
+                산타 응원과 캐럴로 매일 습관 미션·별 도장
               </p>
             </div>
           </button>
@@ -2162,6 +2214,20 @@ export default function HomePage() {
         mission={note.mission}
         initialGifts={note.giftHint ? [note.giftHint] : []}
         onClose={() => setShowWishlistModal(false)}
+      />
+
+      <LivingRoomSantaModal
+        open={showLivingRoomModal}
+        childName={hasCustomName ? note.childName : "우리 아이"}
+        onClose={() => setShowLivingRoomModal(false)}
+      />
+
+      <SantaHabitTimerModal
+        open={showTimerModal}
+        childName={hasCustomName ? note.childName : "우리 아이"}
+        stamps={habitStamps}
+        onAwardStamp={toggleHabitStamp}
+        onClose={() => setShowTimerModal(false)}
       />
     </div>
   );

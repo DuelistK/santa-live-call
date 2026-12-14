@@ -18,10 +18,12 @@ import {
   Lock,
   Crown,
   Sparkles,
+  Camera,
 } from "lucide-react";
 import { NorthPoleBackdrop } from "@/components/NorthPoleBackdrop";
 import { BottomTabNav } from "@/components/BottomTabNav";
 import { WishlistCardModal } from "@/components/WishlistCardModal";
+import { LivingRoomSantaModal } from "@/components/LivingRoomSantaModal";
 import { useSantaSession } from "@/context/SantaSessionContext";
 import { SantaLetterRecord } from "@/types/commerce";
 import { generateGoodChildCertificateBlob } from "@/utils/certificateGenerator";
@@ -51,6 +53,7 @@ export default function MemoriesPage() {
   const [shareBusy, setShareBusy] = useState(false);
   const [certPreviewUrl, setCertPreviewUrl] = useState<string | null>(null);
   const [showWishlistModal, setShowWishlistModal] = useState(false);
+  const [showLivingRoomModal, setShowLivingRoomModal] = useState(false);
 
   const childName =
     note.childName && note.childName !== "우리 아이" ? note.childName : "우리 아이";
@@ -162,6 +165,27 @@ export default function MemoriesPage() {
           >
             <Sparkles className="w-3 h-3" />
             <span>만들기</span>
+          </button>
+        </section>
+
+        {/* 우리 집 거실 산타 인증샷 합성 (무료 · 기기 내 즉시 합성) */}
+        <section className="rounded-[20px] bg-[#121C30]/92 border border-[#DFBC68]/25 p-4 flex items-center justify-between gap-3">
+          <div className="min-w-0 space-y-1">
+            <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#EDD18B]">
+              <Camera className="w-3.5 h-3.5 text-[#DFBC68]" />
+              <span>우리 집 거실 산타 인증샷</span>
+            </span>
+            <p className="text-xs text-[#C9C1B0] leading-snug break-keep">
+              거실 사진에 산타와 눈 발자국·심야 CCTV 스탬프를 바로 합성해요.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setShowLivingRoomModal(true)}
+            className="px-3.5 py-2 rounded-full bg-[#DFBC68] hover:bg-[#e8ca7e] text-[#0A1120] text-[11px] font-bold shrink-0 inline-flex items-center gap-1 transition cursor-pointer active:scale-95"
+          >
+            <Camera className="w-3 h-3" />
+            <span>합성하기</span>
           </button>
         </section>
 
@@ -368,6 +392,12 @@ export default function MemoriesPage() {
         mission={note.mission}
         initialGifts={allGifts.length > 0 ? allGifts : note.giftHint ? [note.giftHint] : []}
         onClose={() => setShowWishlistModal(false)}
+      />
+
+      <LivingRoomSantaModal
+        open={showLivingRoomModal}
+        childName={childName}
+        onClose={() => setShowLivingRoomModal(false)}
       />
 
       <BottomTabNav />

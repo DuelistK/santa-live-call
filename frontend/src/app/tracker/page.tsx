@@ -2,11 +2,12 @@
 // 하단 탭 3: 산타 추적 (북극 썰매 레이더 · 경로 단계 · 루돌프 상태 · 이브 준비 체크리스트 · 프리미엄 이브 스페셜)
 
 import React, { useEffect, useState } from "react";
-import { Compass, Sparkles, Check, MapPin, Wind, ThermometerSnowflake, Lock, Star } from "lucide-react";
+import { Compass, Sparkles, Check, MapPin, Wind, ThermometerSnowflake, Lock, Star, Timer } from "lucide-react";
 import { NorthPoleBackdrop } from "@/components/NorthPoleBackdrop";
 import { BottomTabNav } from "@/components/BottomTabNav";
 import { EveSpecialTracker, isEveWindow } from "@/components/EveSpecialTracker";
 import { RudolphCarrotCard } from "@/components/RudolphCarrotCard";
+import { SantaHabitTimerModal, HabitTimerMode } from "@/components/SantaHabitTimerModal";
 import { useSantaSession } from "@/context/SantaSessionContext";
 import { SHOW_SUBSCRIPTIONS } from "@/lib/features";
 
@@ -28,7 +29,8 @@ export default function TrackerPage() {
   const [now, setNow] = useState<Date | null>(null);
   const [checkedItems, setCheckedItems] = useState<string[]>([]);
   const [carrotsToday, setCarrotsToday] = useState<number>(0);
-  const { note, activeProfileId, commerceStatus } = useSantaSession();
+  const [timerModalMode, setTimerModalMode] = useState<HabitTimerMode | null>(null);
+  const { note, activeProfileId, commerceStatus, habitStamps, toggleHabitStamp } = useSantaSession();
   const hasPremium = commerceStatus.hasPremiumContent;
   const premiumLoaded = commerceStatus.loaded;
 
@@ -329,8 +331,35 @@ export default function TrackerPage() {
               );
             })}
           </div>
+          <div className="grid grid-cols-2 gap-2 pt-1">
+            <button
+              type="button"
+              onClick={() => setTimerModalMode("brush")}
+              className="py-2.5 px-3 rounded-xl bg-[#DFBC68]/15 hover:bg-[#DFBC68]/25 border border-[#DFBC68]/40 text-[11px] font-bold text-[#EDD18B] flex items-center justify-center gap-1.5 transition cursor-pointer active:scale-[0.98]"
+            >
+              <Timer className="w-3.5 h-3.5 text-[#DFBC68]" />
+              <span>🪥 3분 양치 타이머</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setTimerModalMode("cleanup")}
+              className="py-2.5 px-3 rounded-xl bg-[#DFBC68]/15 hover:bg-[#DFBC68]/25 border border-[#DFBC68]/40 text-[11px] font-bold text-[#EDD18B] flex items-center justify-center gap-1.5 transition cursor-pointer active:scale-[0.98]"
+            >
+              <Timer className="w-3.5 h-3.5 text-[#DFBC68]" />
+              <span>🧸 5분 정리 타이머</span>
+            </button>
+          </div>
         </section>
       </div>
+
+      <SantaHabitTimerModal
+        open={timerModalMode !== null}
+        initialMode={timerModalMode || "brush"}
+        childName={note.childName}
+        stamps={habitStamps}
+        onAwardStamp={toggleHabitStamp}
+        onClose={() => setTimerModalMode(null)}
+      />
 
       <BottomTabNav />
     </div>
