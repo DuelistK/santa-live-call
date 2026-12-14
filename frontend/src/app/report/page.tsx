@@ -36,6 +36,7 @@ export default function ReportPage() {
     (!recordedVideoProfileId || recordedVideoProfileId === activeProfileId);
   const [showTranscript, setShowTranscript] = useState(false);
   const [shareToast, setShareToast] = useState<string | null>(null);
+  const [shareBusy, setShareBusy] = useState(false);
 
   const childDisplayName =
     report.childName && report.childName !== "우리 아이"
@@ -67,15 +68,20 @@ export default function ReportPage() {
     .slice(0, 10)}.${recordedVideoExt || "webm"}`;
 
   const handleShareVideo = async () => {
-    if (!recordedVideoUrl) return;
-    const result = await shareHighlightVideo({
-      videoUrl: recordedVideoUrl,
-      filename: downloadFilename,
-      childName: childDisplayName,
-    });
-    if (result === "downloaded") {
-      setShareToast("영상 파일 다운로드를 시작했습니다.");
-      setTimeout(() => setShareToast(null), 3000);
+    if (!recordedVideoUrl || shareBusy) return;
+    setShareBusy(true);
+    try {
+      const result = await shareHighlightVideo({
+        videoUrl: recordedVideoUrl,
+        filename: downloadFilename,
+        childName: childDisplayName,
+      });
+      if (result === "downloaded") {
+        setShareToast("영상 파일 다운로드를 시작했습니다.");
+        setTimeout(() => setShareToast(null), 3000);
+      }
+    } finally {
+      setShareBusy(false);
     }
   };
 
@@ -154,11 +160,12 @@ export default function ReportPage() {
               </a>
               <button
                 type="button"
+                disabled={shareBusy}
                 onClick={handleShareVideo}
-                className="h-10 rounded-xl bg-[#0A1120] hover:bg-[#17233B] border border-[#F6E8C6]/15 text-[#F7F2E7] font-semibold text-xs flex items-center justify-center gap-1.5 transition cursor-pointer active:scale-95"
+                className="h-10 rounded-xl bg-[#0A1120] hover:bg-[#17233B] border border-[#F6E8C6]/15 text-[#F7F2E7] font-semibold text-xs flex items-center justify-center gap-1.5 transition cursor-pointer active:scale-95 disabled:opacity-50"
               >
                 <Share2 className="w-3.5 h-3.5 text-[#DFBC68]" />
-                <span>가족에게 공유</span>
+                <span>{shareBusy ? "공유 준비 중..." : "가족에게 공유"}</span>
               </button>
             </div>
 

@@ -55,37 +55,56 @@ export function SantaClipPlayerModal({
     const lVid = listenVidRef.current;
     const tVid = talkVidRef.current;
 
+    const seekThenShow = (vid: HTMLVideoElement | null, targetSec: number, showTalk: boolean) => {
+      const reveal = () => {
+        if (talkingRef.current !== showTalk) return;
+        vid?.play().catch(() => {});
+        requestAnimationFrame(() => requestAnimationFrame(() => setIsTalking(showTalk)));
+        if (!showTalk) {
+          setTimeout(() => {
+            if (!talkingRef.current) tVid?.pause();
+          }, 420);
+        } else {
+          setTimeout(() => {
+            if (talkingRef.current) lVid?.pause();
+          }, 420);
+        }
+      };
+
+      if (!vid || !Number.isFinite(vid.duration) || vid.duration <= targetSec + 0.5) {
+        reveal();
+        return;
+      }
+      if (Math.abs(vid.currentTime - targetSec) < 0.12) {
+        reveal();
+        return;
+      }
+      try {
+        let done = false;
+        const finish = () => {
+          if (done) return;
+          done = true;
+          vid.removeEventListener("seeked", finish);
+          reveal();
+        };
+        vid.addEventListener("seeked", finish, { once: true });
+        vid.currentTime = targetSec;
+        setTimeout(finish, 300);
+      } catch {
+        reveal();
+      }
+    };
+
     if (nextTalking) {
       const targetTalk = pickMatchedTalkingCue(
         "listening",
         lVid?.currentTime || 0,
         cueIdxRef.current++
       );
-      if (tVid && Number.isFinite(tVid.duration) && tVid.duration > targetTalk + 0.5) {
-        try {
-          tVid.currentTime = targetTalk;
-        } catch {
-          // ignore
-        }
-      }
-      tVid?.play().catch(() => {});
-      requestAnimationFrame(() => setIsTalking(true));
+      seekThenShow(tVid, targetTalk, true);
     } else {
       const targetListen = pickMatchedListeningCue(tVid?.currentTime || 0);
-      if (lVid && Number.isFinite(lVid.duration) && lVid.duration > targetListen + 0.5) {
-        try {
-          lVid.currentTime = targetListen;
-        } catch {
-          // ignore
-        }
-      }
-      lVid?.play().catch(() => {});
-      requestAnimationFrame(() => setIsTalking(false));
-      setTimeout(() => {
-        if (!talkingRef.current) {
-          tVid?.pause();
-        }
-      }, 400);
+      seekThenShow(lVid, targetListen, false);
     }
   }, []);
 

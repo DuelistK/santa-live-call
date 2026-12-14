@@ -593,7 +593,6 @@ export default function CallPage() {
   const stageContainerRef = useRef<HTMLDivElement | null>(null);
   const childPipVideoRef = useRef<HTMLVideoElement | null>(null);
   const talkingLoopVideoRef = useRef<HTMLVideoElement | null>(null);
-  const laughingLoopVideoRef = useRef<HTMLVideoElement | null>(null);
   const listeningLoopVideoRef = useRef<HTMLVideoElement | null>(null);
   const noddingLoopVideoRef = useRef<HTMLVideoElement | null>(null);
   const talkingCueIdxRef = useRef(0);
@@ -877,30 +876,36 @@ export default function CallPage() {
     }
   }, [isHydrated, callPhase, fetchConnectionToken]);
 
-  // 말하기 레이어가 완전히 투명해진 뒤(420ms) 보이지 않는 상태에서 일시정지해
-  // 대기 중 엉뚱한 자세로 흘러가는 것과 모바일 GPU 소모를 방지한다
+  // 보이지 않는 모션 루프 비디오는 전환 완료(460ms) 후 자동 일시정지해 모바일 하드웨어 디코더 점유를 1개로 유지
   useEffect(() => {
     if (talkingPrecueTimerRef.current) {
       clearTimeout(talkingPrecueTimerRef.current);
       talkingPrecueTimerRef.current = null;
     }
-    if (
-      callPhase !== "connected" ||
-      santaMotionState === "talking" ||
-      santaMotionState === "laughing"
-    ) {
+    if (callPhase !== "connected") {
       return;
     }
     talkingPrecueTimerRef.current = setTimeout(() => {
-      const vid = talkingLoopVideoRef.current;
       const curState = latestStateRef.current.santaMotionState;
-      if (!vid || curState === "talking" || curState === "laughing") return;
-      try {
-        vid.pause();
-      } catch {
-        // ignore
+      const pauseSafe = (vid: HTMLVideoElement | null) => {
+        if (!vid || vid.paused) return;
+        try {
+          vid.pause();
+        } catch {
+          // ignore
+        }
+      };
+      if (curState === "talking" || curState === "laughing") {
+        pauseSafe(listeningLoopVideoRef.current);
+        pauseSafe(noddingLoopVideoRef.current);
+      } else if (curState === "nodding") {
+        pauseSafe(talkingLoopVideoRef.current);
+        pauseSafe(listeningLoopVideoRef.current);
+      } else {
+        pauseSafe(talkingLoopVideoRef.current);
+        pauseSafe(noddingLoopVideoRef.current);
       }
-    }, 420);
+    }, 460);
     return () => {
       if (talkingPrecueTimerRef.current) {
         clearTimeout(talkingPrecueTimerRef.current);
@@ -909,13 +914,10 @@ export default function CallPage() {
     };
   }, [callPhase, santaMotionState]);
 
-  // 통화 연결 시 4종 멀티 모션 루프 비디오(Listening / Nodding / Talking / Laughing) 자동 재생 보장
+  // 통화 연결 시 기본 대기 모션(Listening)만 먼저 재생해 모바일 동시 디코더 과부하 방지
   useEffect(() => {
     if (callPhase === "connected") {
       listeningLoopVideoRef.current?.play().catch(() => {});
-      noddingLoopVideoRef.current?.play().catch(() => {});
-      talkingLoopVideoRef.current?.play().catch(() => {});
-      laughingLoopVideoRef.current?.play().catch(() => {});
     }
   }, [callPhase]);
 
@@ -1131,7 +1133,6 @@ export default function CallPage() {
             !drewSantaStage &&
             v !== childPipVideoRef.current &&
             v !== talkingLoopVideoRef.current &&
-            v !== laughingLoopVideoRef.current &&
             v !== listeningLoopVideoRef.current &&
             v !== noddingLoopVideoRef.current &&
             v.readyState >= 2 &&
@@ -1156,10 +1157,10 @@ export default function CallPage() {
         });
       }
 
-      // (우선순위 2) 4종 멀티 모션 루프 비디오 (대안 B 단독 모드 또는 WebRTC 연결 전 구간)
+      // (우선순위 2) 3종 포즈 매칭 모션 루프 비디오 (대안 B 단독 모드 또는 WebRTC 연결 전 구간)
       if (!drewSantaStage) {
         const stateVidMap = {
-          laughing: laughingLoopVideoRef.current,
+          laughing: talkingLoopVideoRef.current,
           talking: talkingLoopVideoRef.current,
           nodding: noddingLoopVideoRef.current,
           listening: listeningLoopVideoRef.current,
@@ -1169,7 +1170,6 @@ export default function CallPage() {
           talkingLoopVideoRef.current,
           listeningLoopVideoRef.current,
           noddingLoopVideoRef.current,
-          laughingLoopVideoRef.current,
         ];
         const candidateVid =
           orderedCandidates.find(
@@ -1527,8 +1527,6 @@ export default function CallPage() {
         const remoteFreqBuf = new Uint8Array(remoteAnalyser.frequencyBinCount);
 
         let lastVoiceActiveAt = 0;
-        let lastLaughActiveAt = 0;
-        let highEnergyStreak = 0;
         let lastChildVoiceAt = 0;
         let prevSpeaking = latestStateRef.current.santaSpeaking;
         let prevMotionState = latestStateRef.current.santaMotionState;
@@ -1536,7 +1534,8 @@ export default function CallPage() {
         let prevWebAudioReady = false;
         let transitionSeq = 0;
 
-        // 포즈 일치 시점으로 시크 완료(또는 최대 45ms) 직후 레이어 투명도를 전환해 이중 얼굴 잔상 제거
+        // 포즈 일치 시점으로 완전히 시크·디코딩된 뒤(최대 320ms 대기 + 2프레임 안정화)에만
+        // 레이어 투명도를 전환해 얼굴 순간이동(미완성 시크 점프)과 이중 얼굴 잔상을 원천 차단한다
         const seekAndCommitMotion = (
           vid: HTMLVideoElement | null,
           targetSec: number,
@@ -1563,19 +1562,28 @@ export default function CallPage() {
             return;
           }
 
+          // 이미 목표 포즈와 0.12초 이내라면 불필요한 시크 없이 바로 부드럽게 크로스페이드
+          if (Math.abs(vid.currentTime - targetSec) < 0.12) {
+            vid.play().catch(() => {});
+            requestAnimationFrame(() => requestAnimationFrame(commit));
+            return;
+          }
+
           try {
             const onSeeked = () => {
               vid.removeEventListener("seeked", onSeeked);
               vid.play().catch(() => {});
-              requestAnimationFrame(commit);
+              // GPU 텍스처에 시크된 새 프레임이 실제 업로드된 뒤 크로스페이드 시작
+              requestAnimationFrame(() => requestAnimationFrame(commit));
             };
             vid.addEventListener("seeked", onSeeked, { once: true });
             vid.currentTime = targetSec;
-            vid.play().catch(() => {});
+            // 모바일 H.264 디코더 시크 시간(100~260ms)을 충분히 기다려 조기 전환으로 인한 순간이동 방지
             pendingTransitionTimer = setTimeout(() => {
               vid.removeEventListener("seeked", onSeeked);
+              vid.play().catch(() => {});
               commit();
-            }, 45);
+            }, 320);
           } catch {
             vid.play().catch(() => {});
             commit();
@@ -1702,39 +1710,23 @@ export default function CallPage() {
             lastVoiceActiveAt = now;
             nextSpeaking = true;
 
-            // 음절 에너지 크기에 비례하여 발화 비디오 재생 속도(0.90x ~ 1.12x)를 미세 조절해 자연스러운 박자감 유지
-            const dynamicRate = Math.min(1.12, Math.max(0.9, 0.89 + (santaEnergy / 42) * 0.22));
+            // 음절 에너지 크기에 비례하여 발화 비디오 재생 속도(0.92x ~ 1.10x)를 미세 조절해 자연스러운 박자감 유지
+            const dynamicRate = Math.min(1.1, Math.max(0.92, 0.91 + (santaEnergy / 44) * 0.18));
             if (talkingLoopVideoRef.current) {
               talkingLoopVideoRef.current.playbackRate = dynamicRate;
             }
-            if (laughingLoopVideoRef.current) {
-              laughingLoopVideoRef.current.playbackRate = dynamicRate;
-            }
-
-            // 평범한 큰 모음에 웃음 레이어가 튀지 않도록 강한 에너지가 3프레임(180ms) 이상 지속될 때만 웃음 전환
-            if (santaEnergy > 36) {
-              highEnergyStreak += 1;
-            } else {
-              highEnergyStreak = 0;
-            }
-
-            if (highEnergyStreak >= 3) {
-              lastLaughActiveAt = now;
-              nextMotionState = "laughing";
-            } else if (now - lastLaughActiveAt < 1100) {
-              nextMotionState = "laughing";
-            } else {
-              nextMotionState = "talking";
-            }
-          } else if (now - lastVoiceActiveAt > 300) {
-            // 문장 사이 짧은 숨 고르기엔 깜빡이지 않고 0.30초 이상 멈출 때만 대기 모션으로 부드럽게 전환
-            highEnergyStreak = 0;
+            // laughing 클립(얼굴 각도 오차 RMSE 23.17)의 순간이동 전환을 막기 위해
+            // 발화 중에는 고개 각도가 맞춰진 확장 발화 영상(talking)으로 일관되게 유지한다
+            nextMotionState = "talking";
+          } else if (now - lastVoiceActiveAt > 680) {
+            // 문장 사이 자연스러운 숨 고르기(0.3~0.6초)에는 전환하지 않고,
+            // 완전히 발화가 끝난 뒤(0.68초 이상 정적)에만 대기/끄덕임 모션으로 한 번만 부드럽게 전환
             nextSpeaking = false;
-            // 산타 스피커 잔향(에코)으로 인한 오인식을 막기 위해 발화 종료 0.35초 이후 + 임계값 12 이상일 때만 끄덕임 반응
-            if (now - lastVoiceActiveAt > 350 && childEnergy > 12) {
+            // 산타 스피커 잔향(에코)으로 인한 오인식을 막기 위해 발화 종료 0.72초 이후 + 임계값 13 이상일 때만 끄덕임 반응
+            if (now - lastVoiceActiveAt > 720 && childEnergy > 13) {
               lastChildVoiceAt = now;
               nextMotionState = "nodding";
-            } else if (now - lastChildVoiceAt < 900) {
+            } else if (now - lastChildVoiceAt < 1000) {
               nextMotionState = "nodding";
             } else {
               nextMotionState = "listening";
@@ -1764,9 +1756,6 @@ export default function CallPage() {
                 talkingCueIdxRef.current
               );
               talkingCueIdxRef.current += 1;
-              if (nextMotionState === "laughing") {
-                laughingLoopVideoRef.current?.play().catch(() => {});
-              }
               seekAndCommitMotion(talkingLoopVideoRef.current, targetTalkSec, nextMotionState);
             } else if (!wasIdle && !nowTalking) {
               // 말하기 -> 대기/끄덕임: 아래층(z-0) 대기 영상을 현재 말하기 포즈와 일치시킨 뒤 페이드아웃
@@ -1777,17 +1766,24 @@ export default function CallPage() {
               }
               seekAndCommitMotion(listeningLoopVideoRef.current, targetListenSec, nextMotionState);
             } else {
-              if (nextMotionState === "nodding") {
-                noddingLoopVideoRef.current?.play().catch(() => {});
-              } else if (nextMotionState === "laughing") {
-                laughingLoopVideoRef.current?.play().catch(() => {});
-              }
+              // 대기 <-> 끄덕임 전환 시 일시정지됐던 목표 레이어를 먼저 재생하고 2프레임 뒤 페이드
+              const targetIdleVid =
+                nextMotionState === "nodding"
+                  ? noddingLoopVideoRef.current
+                  : listeningLoopVideoRef.current;
+              targetIdleVid?.play().catch(() => {});
               transitionSeq += 1;
+              const seq = transitionSeq;
               if (pendingTransitionTimer) {
                 clearTimeout(pendingTransitionTimer);
                 pendingTransitionTimer = null;
               }
-              setSantaMotionState(nextMotionState);
+              requestAnimationFrame(() =>
+                requestAnimationFrame(() => {
+                  if (seq !== transitionSeq) return;
+                  setSantaMotionState(nextMotionState);
+                })
+              );
             }
           }
         };
@@ -2368,45 +2364,30 @@ export default function CallPage() {
           ref={noddingLoopVideoRef}
           src="/videos/santa-nodding.mp4"
           poster="/images/santa-live-stage.png"
-          autoPlay
           loop
           muted
           playsInline
           preload="auto"
           className={`absolute inset-0 z-[1] w-full h-full object-cover will-change-[opacity] transition-opacity ease-in-out ${
             santaMotionState === "nodding"
-              ? "opacity-100 duration-[360ms]"
+              ? "opacity-100 duration-[320ms]"
               : santaMotionState === "talking" || santaMotionState === "laughing"
-              ? "opacity-0 duration-150 delay-[360ms]"
-              : "opacity-0 duration-[360ms]"
+              ? "opacity-0 duration-150 delay-[340ms]"
+              : "opacity-0 duration-[320ms]"
           }`}
         />
         <video
           ref={talkingLoopVideoRef}
           src="/videos/santa-talking-extended.mp4"
           poster="/images/santa-live-stage.png"
-          autoPlay
           loop
           muted
           playsInline
           preload="auto"
-          className={`absolute inset-0 z-[2] w-full h-full object-cover will-change-[opacity] transition-opacity duration-[360ms] ease-in-out ${
+          className={`absolute inset-0 z-[2] w-full h-full object-cover will-change-[opacity] transition-opacity duration-[320ms] ease-in-out ${
             santaMotionState === "talking" || santaMotionState === "laughing"
               ? "opacity-100"
               : "opacity-0"
-          }`}
-        />
-        <video
-          ref={laughingLoopVideoRef}
-          src="/videos/santa-laughing.mp4"
-          poster="/images/santa-live-stage.png"
-          autoPlay
-          loop
-          muted
-          playsInline
-          preload="auto"
-          className={`absolute inset-0 z-[3] w-full h-full object-cover will-change-[opacity] transition-opacity duration-[380ms] ease-in-out ${
-            santaMotionState === "laughing" ? "opacity-100" : "opacity-0"
           }`}
         />
       </div>

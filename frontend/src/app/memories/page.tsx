@@ -48,6 +48,7 @@ export default function MemoriesPage() {
   const hasPaidPass = commerceStatus.hasPaidPass;
   const passLoaded = commerceStatus.loaded;
   const [certBusy, setCertBusy] = useState(false);
+  const [shareBusy, setShareBusy] = useState(false);
   const [certPreviewUrl, setCertPreviewUrl] = useState<string | null>(null);
   const [showWishlistModal, setShowWishlistModal] = useState(false);
 
@@ -258,17 +259,24 @@ export default function MemoriesPage() {
                 </a>
                 <button
                   type="button"
-                  onClick={() =>
-                    shareHighlightVideo({
-                      videoUrl: recordedVideoUrl,
-                      filename: `santa-highlight-${childName}.${recordedVideoExt || "webm"}`,
-                      childName,
-                    })
-                  }
-                  className="inline-flex items-center gap-1 text-[11px] text-[#DFBC68] cursor-pointer"
+                  disabled={shareBusy}
+                  onClick={async () => {
+                    if (shareBusy) return;
+                    setShareBusy(true);
+                    try {
+                      await shareHighlightVideo({
+                        videoUrl: recordedVideoUrl,
+                        filename: `santa-highlight-${childName}.${recordedVideoExt || "webm"}`,
+                        childName,
+                      });
+                    } finally {
+                      setShareBusy(false);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1 text-[11px] text-[#DFBC68] cursor-pointer disabled:opacity-50"
                 >
                   <Share2 className="w-3.5 h-3.5" />
-                  <span>공유</span>
+                  <span>{shareBusy ? "공유 중" : "공유"}</span>
                 </button>
               </span>
             </div>
