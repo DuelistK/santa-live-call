@@ -36,9 +36,10 @@ _CA_BUNDLE_CONFIGURED = False
 
 
 # Windows / 사내 네트워크 환경에서 Python 및 Rust(livekit-rtc) 엔진 모두 OS 루트 인증서를 신뢰하도록 설정
+# (Linux/Docker 클라우드 환경에서는 표준 시스템 CA를 그대로 사용한다)
 def _configure_windows_ca_bundle() -> None:
     global _CA_BUNDLE_CONFIGURED
-    if _CA_BUNDLE_CONFIGURED:
+    if os.name != "nt" or _CA_BUNDLE_CONFIGURED:
         return
     with _CA_BUNDLE_LOCK:
         if _CA_BUNDLE_CONFIGURED:
@@ -1286,7 +1287,8 @@ def prewarm_process(proc: JobProcess) -> None:
 
 
 if __name__ == "__main__":
-    _cleanup_stale_agent_workers()
+    if os.name == "nt":
+        _cleanup_stale_agent_workers()
     # 워커 스레드 풀 시작 전에 메인 스레드에서 livekit-rtc FfiClient + soxr 리샘플러를 1회 사전 초기화
     try:
         _r_quick = rtc.AudioResampler(48000, 16000, quality=rtc.AudioResamplerQuality.QUICK)
@@ -1294,10 +1296,15 @@ if __name__ == "__main__":
         del _r_quick, _r_high
     except Exception:
         pass
-    cli.run_app(
-        WorkerOptions(
-            entrypoint_fnc=entrypoint,
-            prewarm_fnc=prewarm_process,
-            num_idle_processes=2,
-        )
-    )
+    worker_kwargs: dict[str, Any] = {
+        "entrypoint_fnc": entrypoint,
+        "prewarm_fnc": prewarm_process,
+        "num_idle_processes": max(1, int(os.getenv("AGENT_IDLE_PROCESSES", "2"))),
+        "initialize_process_timeout": 20.0,
+    }
+    if os.getenv("PORT"):
+        try:
+            worker_kwargs["port"] = int(os.environ["PORT"])
+        except ValueError:
+            pass
+    cli.run_app(WorkerOptions(**worker_kwargs))
