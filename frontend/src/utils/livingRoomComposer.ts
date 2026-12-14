@@ -66,6 +66,7 @@ export interface LivingRoomCompositeOptions {
   showFootprints: boolean; // 눈 발자국 + 금빛 요정 가루
   showCctvStamp: boolean; // 북극 심야 CCTV 스탬프
   childName: string;
+  previewWatermark?: boolean; // 미구매자 무료 미리보기용 대각선 워터마크
 }
 
 const imageCache = new Map<string, HTMLImageElement>();
@@ -265,6 +266,32 @@ function drawCctvOverlay(
   ctx.restore();
 }
 
+function drawPreviewWatermark(ctx: CanvasRenderingContext2D, cw: number, ch: number) {
+  ctx.save();
+  ctx.translate(cw / 2, ch / 2);
+  ctx.rotate(-Math.PI / 6);
+
+  const fontSize = Math.max(18, Math.round(Math.min(cw, ch) * 0.044));
+  ctx.font = `800 ${fontSize}px -apple-system, BlinkMacSystemFont, sans-serif`;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillStyle = "rgba(255, 248, 228, 0.24)";
+  ctx.strokeStyle = "rgba(10, 17, 32, 0.22)";
+  ctx.lineWidth = Math.max(2, Math.round(fontSize * 0.08));
+
+  const stepX = fontSize * 10.5;
+  const stepY = fontSize * 4.2;
+  const diag = Math.hypot(cw, ch);
+  for (let y = -diag; y <= diag; y += stepY) {
+    for (let x = -diag; x <= diag; x += stepX) {
+      const label = "SantaRing PREVIEW";
+      ctx.strokeText(label, x, y);
+      ctx.fillText(label, x, y);
+    }
+  }
+  ctx.restore();
+}
+
 /**
  * 거실 사진 위에 투명 산타 이미지를 자연스럽게 합성해 대상 Canvas에 그린다.
  * (밝기·야간 조명 톤·바닥 접촉 그림자·눈 발자국·CCTV 스탬프 포함)
@@ -396,6 +423,11 @@ export function renderLivingRoomComposite(
   // 6. 북극 심야 CCTV 오버레이 (옵션)
   if (opts.showCctvStamp) {
     drawCctvOverlay(ctx, cw, ch, opts.childName);
+  }
+
+  // 7. 미구매자 미리보기 워터마크 (10분권 이상 구매 시 자동 제거)
+  if (opts.previewWatermark) {
+    drawPreviewWatermark(ctx, cw, ch);
   }
 }
 

@@ -168,15 +168,21 @@ export default function MemoriesPage() {
           </button>
         </section>
 
-        {/* 우리 집 거실 산타 인증샷 합성 (무료 · 기기 내 즉시 합성) */}
+        {/* 우리 집 거실 산타 인증샷 합성 (미리보기 무료 · 10분권 이상 워터마크 없는 고화질 저장) */}
         <section className="rounded-[20px] bg-[#121C30]/92 border border-[#DFBC68]/25 p-4 flex items-center justify-between gap-3">
           <div className="min-w-0 space-y-1">
-            <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#EDD18B]">
-              <Camera className="w-3.5 h-3.5 text-[#DFBC68]" />
-              <span>우리 집 거실 산타 인증샷</span>
-            </span>
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#EDD18B]">
+                <Camera className="w-3.5 h-3.5 text-[#DFBC68]" />
+                <span>우리 집 거실 산타 인증샷</span>
+              </span>
+              <span className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full bg-[#DFBC68]/18 border border-[#DFBC68]/45 text-[9px] font-bold text-[#EDD18B]">
+                <Crown className="w-2.5 h-2.5" />
+                <span>10분권~ 특전</span>
+              </span>
+            </div>
             <p className="text-xs text-[#C9C1B0] leading-snug break-keep">
-              거실 사진에 산타와 눈 발자국·심야 CCTV 스탬프를 바로 합성해요.
+              거실 사진에 산타와 눈 발자국·CCTV 스탬프를 무료 미리보기하고 고화질 저장해요.
             </p>
           </div>
           <button
@@ -185,7 +191,7 @@ export default function MemoriesPage() {
             className="px-3.5 py-2 rounded-full bg-[#DFBC68] hover:bg-[#e8ca7e] text-[#0A1120] text-[11px] font-bold shrink-0 inline-flex items-center gap-1 transition cursor-pointer active:scale-95"
           >
             <Camera className="w-3 h-3" />
-            <span>합성하기</span>
+            <span>{commerceStatus.hasPremiumContent ? "합성하기" : "미리보기"}</span>
           </button>
         </section>
 
@@ -397,6 +403,9 @@ export default function MemoriesPage() {
       <LivingRoomSantaModal
         open={showLivingRoomModal}
         childName={childName}
+        unlocked={commerceStatus.hasPremiumContent}
+        passLoaded={passLoaded}
+        onUnlockClick={() => router.push("/store?pick=prod_time_10m")}
         onClose={() => setShowLivingRoomModal(false)}
       />
 

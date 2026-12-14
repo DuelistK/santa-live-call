@@ -15,6 +15,8 @@ import {
   Move,
   Sun,
   RefreshCw,
+  Crown,
+  Lock,
 } from "lucide-react";
 import {
   SANTA_VISIT_PRESETS,
@@ -29,6 +31,9 @@ import {
 interface LivingRoomSantaModalProps {
   open: boolean;
   childName: string;
+  unlocked: boolean;
+  passLoaded?: boolean;
+  onUnlockClick: () => void;
   onClose: () => void;
 }
 
@@ -38,6 +43,9 @@ let photoShareInFlight = false;
 export function LivingRoomSantaModal({
   open,
   childName,
+  unlocked,
+  passLoaded = true,
+  onUnlockClick,
   onClose,
 }: LivingRoomSantaModalProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -87,7 +95,7 @@ export function LivingRoomSantaModal({
   }, [open, presetId]);
 
   const buildOptions = useCallback(
-    (): LivingRoomCompositeOptions => ({
+    (includeWatermark: boolean): LivingRoomCompositeOptions => ({
       presetId,
       xRatio,
       yRatio,
@@ -98,6 +106,7 @@ export function LivingRoomSantaModal({
       showFootprints,
       showCctvStamp,
       childName: displayName,
+      previewWatermark: includeWatermark,
     }),
     [
       presetId,
@@ -116,8 +125,15 @@ export function LivingRoomSantaModal({
   // 옵션이나 사진 변경 시 실시간 Canvas 미리보기 렌더링
   useEffect(() => {
     if (!open || !roomImg || !santaImg || !previewCanvasRef.current) return;
-    renderLivingRoomComposite(previewCanvasRef.current, roomImg, santaImg, buildOptions(), 960);
-  }, [open, roomImg, santaImg, buildOptions]);
+    const showWatermark = passLoaded && !unlocked;
+    renderLivingRoomComposite(
+      previewCanvasRef.current,
+      roomImg,
+      santaImg,
+      buildOptions(showWatermark),
+      960
+    );
+  }, [open, roomImg, santaImg, buildOptions, passLoaded, unlocked]);
 
   if (!open) return null;
 
@@ -183,10 +199,19 @@ export function LivingRoomSantaModal({
 
   const handleSavePng = async () => {
     if (!roomImg || !santaImg || busy) return;
+    if (!unlocked) {
+      onClose();
+      onUnlockClick();
+      return;
+    }
     setBusy(true);
     setStatusMsg(null);
     try {
-      const { dataUrl } = await exportLivingRoomCompositePng(roomImg, santaImg, buildOptions());
+      const { dataUrl } = await exportLivingRoomCompositePng(
+        roomImg,
+        santaImg,
+        buildOptions(false)
+      );
       const a = document.createElement("a");
       a.href = dataUrl;
       a.download = `santaring-livingroom-${displayName}.png`;
@@ -203,6 +228,11 @@ export function LivingRoomSantaModal({
 
   const handleSharePng = async () => {
     if (!roomImg || !santaImg || busy || photoShareInFlight) return;
+    if (!unlocked) {
+      onClose();
+      onUnlockClick();
+      return;
+    }
     photoShareInFlight = true;
     setBusy(true);
     setStatusMsg(null);
@@ -211,7 +241,7 @@ export function LivingRoomSantaModal({
       const { blob, dataUrl } = await exportLivingRoomCompositePng(
         roomImg,
         santaImg,
-        buildOptions()
+        buildOptions(false)
       );
       const fileName = `santaring-livingroom-${displayName}.png`;
       const file = new File([blob], fileName, { type: "image/png" });
@@ -272,10 +302,24 @@ export function LivingRoomSantaModal({
         {/* 헤더 */}
         <div className="flex items-start justify-between gap-2">
           <div className="space-y-0.5">
-            <span className="inline-flex items-center gap-1.5 text-[10.5px] font-bold text-[#DFBC68] tracking-wide">
-              <Camera className="w-3.5 h-3.5" />
-              <span>SANTA CAUGHT AT HOME</span>
-            </span>
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <span className="inline-flex items-center gap-1.5 text-[10.5px] font-bold text-[#DFBC68] tracking-wide">
+                <Camera className="w-3.5 h-3.5" />
+                <span>SANTA CAUGHT AT HOME</span>
+              </span>
+              {passLoaded && (
+                <span
+                  className={`inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full text-[9px] font-bold border ${
+                    unlocked
+                      ? "bg-emerald-500/15 border-emerald-400/35 text-emerald-300"
+                      : "bg-[#DFBC68]/18 border-[#DFBC68]/45 text-[#EDD18B]"
+                  }`}
+                >
+                  <Crown className="w-2.5 h-2.5" />
+                  <span>{unlocked ? "고화질 무제한 열림" : "미리보기 무료 · 10분권~ 저장"}</span>
+                </span>
+              )}
+            </div>
             <h2 className="font-story text-lg font-bold text-[#F7F2E7] leading-snug">
               우리 집 거실 산타 인증샷
             </h2>
@@ -491,27 +535,53 @@ export function LivingRoomSantaModal({
               <p className="text-center text-[11.5px] font-medium text-emerald-300">{statusMsg}</p>
             )}
 
-            {/* 저장 + 가족방 공유 버튼 */}
-            <div className="grid grid-cols-2 gap-2 pt-0.5">
-              <button
-                type="button"
-                disabled={busy}
-                onClick={handleSavePng}
-                className="h-11 rounded-full bg-white/[0.08] hover:bg-white/[0.14] border border-white/15 text-[#F7F2E7] text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer disabled:opacity-50"
-              >
-                <Download className="w-3.5 h-3.5 text-[#DFBC68]" />
-                <span>{busy ? "합성 중..." : "사진 저장"}</span>
-              </button>
-              <button
-                type="button"
-                disabled={busy}
-                onClick={handleSharePng}
-                className="h-11 rounded-full bg-[#DFBC68] hover:bg-[#e8ca7e] text-[#0A1120] text-xs font-bold flex items-center justify-center gap-1.5 shadow-[0_8px_20px_rgba(223,188,104,0.28)] transition cursor-pointer disabled:opacity-50"
-              >
-                <Share2 className="w-3.5 h-3.5" />
-                <span>{busy ? "준비 중..." : "가족방에 공유"}</span>
-              </button>
-            </div>
+            {/* 저장 + 가족방 공유 버튼 (10분권 이상 열림, 미구매자는 미리보기 후 잠금 해제 유도) */}
+            {!passLoaded ? (
+              <div className="h-11 rounded-full bg-white/[0.06] animate-pulse" />
+            ) : unlocked ? (
+              <div className="grid grid-cols-2 gap-2 pt-0.5">
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={handleSavePng}
+                  className="h-11 rounded-full bg-white/[0.08] hover:bg-white/[0.14] border border-white/15 text-[#F7F2E7] text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer disabled:opacity-50"
+                >
+                  <Download className="w-3.5 h-3.5 text-[#DFBC68]" />
+                  <span>{busy ? "합성 중..." : "사진 저장"}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={handleSharePng}
+                  className="h-11 rounded-full bg-[#DFBC68] hover:bg-[#e8ca7e] text-[#0A1120] text-xs font-bold flex items-center justify-center gap-1.5 shadow-[0_8px_20px_rgba(223,188,104,0.28)] transition cursor-pointer disabled:opacity-50"
+                >
+                  <Share2 className="w-3.5 h-3.5" />
+                  <span>{busy ? "준비 중..." : "가족방에 공유"}</span>
+                </button>
+              </div>
+            ) : (
+              <div className="rounded-2xl bg-[#DFBC68]/10 border border-[#DFBC68]/35 p-3 space-y-2.5">
+                <div className="flex items-start gap-2">
+                  <Lock className="w-3.5 h-3.5 text-[#DFBC68] shrink-0 mt-0.5" />
+                  <p className="text-[11px] text-[#F7F2E7]/90 leading-snug break-keep">
+                    지금 보시는 합성 화면이 마음에 드시나요?{" "}
+                    <strong className="text-[#EDD18B]">10분권(9,900원~)</strong> 이용권으로
+                    워터마크 없는 고화질 인증샷을 무제한 저장·공유할 수 있어요.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onUnlockClick();
+                  }}
+                  className="w-full h-11 rounded-full bg-[#DFBC68] hover:bg-[#e8ca7e] text-[#0A1120] text-xs font-bold flex items-center justify-center gap-1.5 shadow-[0_8px_20px_rgba(223,188,104,0.28)] transition cursor-pointer active:scale-[0.98]"
+                >
+                  <Crown className="w-3.5 h-3.5" />
+                  <span>10분권으로 워터마크 없이 고화질 저장하기</span>
+                </button>
+              </div>
+            )}
           </div>
         )}
       </div>

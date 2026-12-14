@@ -15,6 +15,8 @@ import {
   CheckCircle2,
   Music,
   Timer,
+  Lock,
+  Crown,
 } from "lucide-react";
 
 export type HabitTimerMode = "brush" | "cleanup";
@@ -128,6 +130,9 @@ interface SantaHabitTimerModalProps {
   initialMode?: HabitTimerMode;
   childName: string;
   stamps: string[];
+  unlocked: boolean;
+  passLoaded?: boolean;
+  onUnlockClick: () => void;
   onAwardStamp?: (slotId: string) => void;
   onClose: () => void;
 }
@@ -137,6 +142,9 @@ export function SantaHabitTimerModal({
   initialMode = "brush",
   childName,
   stamps,
+  unlocked,
+  passLoaded = true,
+  onUnlockClick,
   onAwardStamp,
   onClose,
 }: SantaHabitTimerModalProps) {
@@ -363,6 +371,11 @@ export function SantaHabitTimerModal({
   };
 
   const handleToggleStartPause = () => {
+    if (!unlocked) {
+      onClose();
+      onUnlockClick();
+      return;
+    }
     if (completed) {
       handleReset();
       return;
@@ -379,6 +392,15 @@ export function SantaHabitTimerModal({
       if (voiceAudioRef.current) voiceAudioRef.current.pause();
       setSantaTalking(false);
     }
+  };
+
+  const handlePreviewVoice = () => {
+    if (santaTalking) {
+      stopAllAudio();
+      return;
+    }
+    playTimerChime("stage");
+    playSantaVoice(config.startVoiceSrc, config.startCaption);
   };
 
   const handleReset = () => {
@@ -419,10 +441,24 @@ export function SantaHabitTimerModal({
         {/* 헤더 */}
         <div className="flex items-start justify-between gap-2">
           <div className="space-y-0.5">
-            <span className="inline-flex items-center gap-1.5 text-[10.5px] font-bold text-[#DFBC68] tracking-wide">
-              <Timer className="w-3.5 h-3.5" />
-              <span>SANTA HABIT TIMER</span>
-            </span>
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <span className="inline-flex items-center gap-1.5 text-[10.5px] font-bold text-[#DFBC68] tracking-wide">
+                <Timer className="w-3.5 h-3.5" />
+                <span>SANTA HABIT TIMER</span>
+              </span>
+              {passLoaded && (
+                <span
+                  className={`inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full text-[9px] font-bold border ${
+                    unlocked
+                      ? "bg-emerald-500/15 border-emerald-400/35 text-emerald-300"
+                      : "bg-[#DFBC68]/18 border-[#DFBC68]/45 text-[#EDD18B]"
+                  }`}
+                >
+                  <Crown className="w-2.5 h-2.5" />
+                  <span>{unlocked ? "무제한 열림" : "5분권~ 이용권 특전"}</span>
+                </span>
+              )}
+            </div>
             <h2 className="font-story text-lg font-bold text-[#F7F2E7] leading-snug">
               산타와 함께 {config.shortLabel} 미션
             </h2>
@@ -589,42 +625,77 @@ export function SantaHabitTimerModal({
           </div>
         )}
 
-        {/* 메인 제어 버튼 */}
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={handleToggleStartPause}
-            className="flex-1 h-12 rounded-full bg-[#DFBC68] hover:bg-[#e8ca7e] text-[#0A1120] text-sm font-bold flex items-center justify-center gap-2 shadow-[0_10px_24px_rgba(223,188,104,0.28)] transition cursor-pointer active:scale-[0.98]"
-          >
-            {completed ? (
-              <>
-                <RotateCcw className="w-4 h-4" />
-                <span>다시 도전하기</span>
-              </>
-            ) : running ? (
-              <>
-                <Pause className="w-4 h-4 fill-current" />
-                <span>잠시 멈추기</span>
-              </>
-            ) : (
-              <>
-                <Play className="w-4 h-4 fill-current ml-0.5" />
-                <span>
-                  {remainingSec === config.durationSec ? "미션 시작하기" : "이어서 계속하기"}
-                </span>
-              </>
-            )}
-          </button>
+        {/* 메인 제어 버튼 (5분권 이상 모든 이용권 구매자 무제한, 미구매자는 10초 응원 미리듣기 + 잠금 해제 유도) */}
+        {!passLoaded ? (
+          <div className="h-12 rounded-full bg-white/[0.06] animate-pulse" />
+        ) : unlocked ? (
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleToggleStartPause}
+              className="flex-1 h-12 rounded-full bg-[#DFBC68] hover:bg-[#e8ca7e] text-[#0A1120] text-sm font-bold flex items-center justify-center gap-2 shadow-[0_10px_24px_rgba(223,188,104,0.28)] transition cursor-pointer active:scale-[0.98]"
+            >
+              {completed ? (
+                <>
+                  <RotateCcw className="w-4 h-4" />
+                  <span>다시 도전하기</span>
+                </>
+              ) : running ? (
+                <>
+                  <Pause className="w-4 h-4 fill-current" />
+                  <span>잠시 멈추기</span>
+                </>
+              ) : (
+                <>
+                  <Play className="w-4 h-4 fill-current ml-0.5" />
+                  <span>
+                    {remainingSec === config.durationSec ? "미션 시작하기" : "이어서 계속하기"}
+                  </span>
+                </>
+              )}
+            </button>
 
-          <button
-            type="button"
-            onClick={handleReset}
-            aria-label="초기화"
-            className="w-12 h-12 rounded-full bg-white/[0.06] hover:bg-white/[0.12] border border-white/15 flex items-center justify-center text-[#C9C1B0] hover:text-[#F7F2E7] transition cursor-pointer"
-          >
-            <RotateCcw className="w-4 h-4" />
-          </button>
-        </div>
+            <button
+              type="button"
+              onClick={handleReset}
+              aria-label="초기화"
+              className="w-12 h-12 rounded-full bg-white/[0.06] hover:bg-white/[0.12] border border-white/15 flex items-center justify-center text-[#C9C1B0] hover:text-[#F7F2E7] transition cursor-pointer"
+            >
+              <RotateCcw className="w-4 h-4" />
+            </button>
+          </div>
+        ) : (
+          <div className="rounded-2xl bg-[#DFBC68]/10 border border-[#DFBC68]/35 p-3 space-y-2.5">
+            <div className="flex items-start gap-2">
+              <Lock className="w-3.5 h-3.5 text-[#DFBC68] shrink-0 mt-0.5" />
+              <p className="text-[11px] text-[#F7F2E7]/90 leading-snug break-keep">
+                <strong className="text-[#EDD18B]">5분권(5,900원) 이상</strong> 이용권을 1장만
+                구매해도 3분 양치·5분 정리정돈 타이머와 칭찬 도장 연동이 90일 내내 무제한 열려요.
+              </p>
+            </div>
+            <div className="grid grid-cols-[auto_1fr] gap-2">
+              <button
+                type="button"
+                onClick={handlePreviewVoice}
+                className="h-11 px-3.5 rounded-full bg-white/[0.08] hover:bg-white/[0.14] border border-white/15 text-[#F7F2E7] text-xs font-bold inline-flex items-center justify-center gap-1.5 transition cursor-pointer"
+              >
+                <Volume2 className="w-3.5 h-3.5 text-[#DFBC68]" />
+                <span>{santaTalking ? "멈추기" : "응원 미리듣기"}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onUnlockClick();
+                }}
+                className="h-11 rounded-full bg-[#DFBC68] hover:bg-[#e8ca7e] text-[#0A1120] text-xs font-bold flex items-center justify-center gap-1.5 shadow-[0_8px_20px_rgba(223,188,104,0.28)] transition cursor-pointer active:scale-[0.98]"
+              >
+                <Crown className="w-3.5 h-3.5" />
+                <span>이용권으로 무제한 열기</span>
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* 하단 오디오 토글 + 안내 */}
         <div className="flex items-center justify-between gap-2 pt-1 border-t border-white/10">

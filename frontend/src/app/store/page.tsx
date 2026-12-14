@@ -117,7 +117,7 @@ function buildOneTimeBenefitBullets(p: Product): Array<{ text: string; highlight
 
   if (p.premiumContent && !includesParentingClips(p)) {
     items.push({
-      text: "크리스마스 이브 실시간 산타 썰매 추적 (12/24~25)",
+      text: "우리 집 거실 산타 인증샷 고화질 무제한 + 이브 실시간 썰매 추적 (12/24~25)",
       highlight: true,
     });
   }
@@ -126,7 +126,7 @@ function buildOneTimeBenefitBullets(p: Product): Array<{ text: string; highlight
     const theme = formatLetterThemes(p);
     items.push({
       text: includesParentingClips(p)
-        ? `산타 목소리 답장 편지 ${p.grantLetterCount}통 (${theme}) + 이브 실시간 썰매 추적`
+        ? `거실 산타 인증샷 무제한 + 목소리 답장 편지 ${p.grantLetterCount}통 (${theme}) + 이브 썰매 추적`
         : theme
         ? `산타 목소리 답장 편지 ${p.grantLetterCount}통 (직접 읽어줘요 · ${theme})`
         : `산타 목소리 답장 편지 ${p.grantLetterCount}통 (산타가 직접 읽어줘요)`,
@@ -134,7 +134,7 @@ function buildOneTimeBenefitBullets(p: Product): Array<{ text: string; highlight
   }
 
   items.push({
-    text: "아이 반응 PIP 영상 녹화·소장 + 공식 착한 어린이 임명장 · 비밀 리포트",
+    text: "산타 3분 양치·5분 정리정돈 타이머 무제한 + 공식 착한 어린이 임명장 · 반응 영상 소장",
   });
 
   return items;
@@ -763,10 +763,20 @@ function StoreContent() {
                 </span>
               </div>
               <div className="flex justify-between">
+                <span className="text-[#C9C1B0]">우리 집 거실 산타 인증샷</span>
+                <span className={`font-semibold ${selectedProduct.premiumContent ? "text-[#EDD18B]" : "text-[#C9C1B0]/60"}`}>
+                  {selectedProduct.premiumContent ? "고화질 무제한" : "10분권~ 전용"}
+                </span>
+              </div>
+              <div className="flex justify-between">
                 <span className="text-[#C9C1B0]">이브 산타 추적</span>
                 <span className="font-semibold text-[#F7F2E7]">
                   {selectedProduct.premiumContent ? "포함" : "-"}
                 </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-[#C9C1B0]">3분 양치 · 5분 정리 타이머</span>
+                <span className="font-semibold text-[#F7F2E7]">무제한 포함</span>
               </div>
               <div className="flex justify-between">
                 <span className="text-[#C9C1B0]">아이 반응 영상 녹화 · 리포트</span>
@@ -902,6 +912,27 @@ function StoreContent() {
                     })}
                   </tr>
                   <tr>
+                    <td className="py-2.5 pr-2 text-[#C9C1B0]">거실 산타 인증샷</td>
+                    {compareProducts.map((p) => {
+                      const highlight = p.id === RECOMMENDED_PRODUCT_ID || p.id === BEST_VALUE_PRODUCT_ID;
+                      return (
+                        <td
+                          key={p.id}
+                          className={`py-2.5 px-2 text-center ${highlight ? "bg-[#DFBC68]/[0.07]" : ""}`}
+                        >
+                          {p.premiumContent ? (
+                            <span className="inline-flex items-center justify-center gap-0.5 font-bold text-[#EDD18B]">
+                              <Check className="w-3 h-3 text-[#DFBC68]" />
+                              고화질
+                            </span>
+                          ) : (
+                            <span className="text-[#C9C1B0]/45">미리보기</span>
+                          )}
+                        </td>
+                      );
+                    })}
+                  </tr>
+                  <tr>
                     <td className="py-2.5 pr-2 text-[#C9C1B0]">이브 산타 추적</td>
                     {compareProducts.map((p) => {
                       const highlight = p.id === RECOMMENDED_PRODUCT_ID || p.id === BEST_VALUE_PRODUCT_ID;
@@ -918,6 +949,23 @@ function StoreContent() {
                           ) : (
                             <span className="text-[#C9C1B0]/25">-</span>
                           )}
+                        </td>
+                      );
+                    })}
+                  </tr>
+                  <tr>
+                    <td className="py-2.5 pr-2 text-[#C9C1B0]">3분 양치·5분 정리 타이머</td>
+                    {compareProducts.map((p) => {
+                      const highlight = p.id === RECOMMENDED_PRODUCT_ID || p.id === BEST_VALUE_PRODUCT_ID;
+                      return (
+                        <td
+                          key={p.id}
+                          className={`py-2.5 px-2 text-center ${highlight ? "bg-[#DFBC68]/[0.07]" : ""}`}
+                        >
+                          <span className="inline-flex items-center justify-center gap-0.5 font-bold text-[#EDD18B]">
+                            <Check className="w-3 h-3 text-[#DFBC68]" />
+                            포함
+                          </span>
                         </td>
                       );
                     })}

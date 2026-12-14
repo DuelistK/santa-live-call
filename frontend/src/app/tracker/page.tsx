@@ -2,6 +2,7 @@
 // 하단 탭 3: 산타 추적 (북극 썰매 레이더 · 경로 단계 · 루돌프 상태 · 이브 준비 체크리스트 · 프리미엄 이브 스페셜)
 
 import React, { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
 import { Compass, Sparkles, Check, MapPin, Wind, ThermometerSnowflake, Lock, Star, Timer } from "lucide-react";
 import { NorthPoleBackdrop } from "@/components/NorthPoleBackdrop";
 import { BottomTabNav } from "@/components/BottomTabNav";
@@ -26,6 +27,7 @@ const EVE_CHECKLIST = [
 ];
 
 export default function TrackerPage() {
+  const router = useRouter();
   const [now, setNow] = useState<Date | null>(null);
   const [checkedItems, setCheckedItems] = useState<string[]>([]);
   const [carrotsToday, setCarrotsToday] = useState<number>(0);
@@ -357,6 +359,9 @@ export default function TrackerPage() {
         initialMode={timerModalMode || "brush"}
         childName={note.childName}
         stamps={habitStamps}
+        unlocked={commerceStatus.hasPaidPass}
+        passLoaded={commerceStatus.loaded}
+        onUnlockClick={() => router.push("/store?pick=prod_time_5m")}
         onAwardStamp={toggleHabitStamp}
         onClose={() => setTimerModalMode(null)}
       />

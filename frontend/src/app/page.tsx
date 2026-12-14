@@ -965,8 +965,16 @@ export default function HomePage() {
               <span className="w-9 h-9 rounded-2xl bg-[#DFBC68]/15 border border-[#DFBC68]/35 flex items-center justify-center">
                 <Camera className="w-5 h-5 text-[#DFBC68]" />
               </span>
-              <span className="text-[9.5px] font-bold px-2 py-0.5 rounded-full bg-rose-500/15 text-rose-200 border border-rose-400/35">
-                NEW · 무료
+              <span
+                className={`text-[9.5px] font-bold px-2 py-0.5 rounded-full border ${
+                  commerceStatus.loaded && commerceStatus.hasPremiumContent
+                    ? "bg-emerald-500/15 text-emerald-300 border-emerald-400/35"
+                    : "bg-[#DFBC68]/15 text-[#EDD18B] border-[#DFBC68]/35"
+                }`}
+              >
+                {commerceStatus.loaded && commerceStatus.hasPremiumContent
+                  ? "무제한 열림"
+                  : "미리보기 무료"}
               </span>
             </div>
             <div>
@@ -988,8 +996,16 @@ export default function HomePage() {
               <span className="w-9 h-9 rounded-2xl bg-[#DFBC68]/15 border border-[#DFBC68]/35 flex items-center justify-center">
                 <Timer className="w-5 h-5 text-[#DFBC68]" />
               </span>
-              <span className="text-[9.5px] font-bold px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-200 border border-sky-400/35">
-                3분·5분
+              <span
+                className={`text-[9.5px] font-bold px-2 py-0.5 rounded-full border ${
+                  commerceStatus.loaded && commerceStatus.hasPaidPass
+                    ? "bg-emerald-500/15 text-emerald-300 border-emerald-400/35"
+                    : "bg-[#DFBC68]/15 text-[#EDD18B] border-[#DFBC68]/35"
+                }`}
+              >
+                {commerceStatus.loaded && commerceStatus.hasPaidPass
+                  ? "무제한 열림"
+                  : "이용권 특전"}
               </span>
             </div>
             <div>
@@ -2219,6 +2235,9 @@ export default function HomePage() {
       <LivingRoomSantaModal
         open={showLivingRoomModal}
         childName={hasCustomName ? note.childName : "우리 아이"}
+        unlocked={commerceStatus.hasPremiumContent}
+        passLoaded={commerceStatus.loaded}
+        onUnlockClick={() => router.push("/store?pick=prod_time_10m")}
         onClose={() => setShowLivingRoomModal(false)}
       />
 
@@ -2226,6 +2245,9 @@ export default function HomePage() {
         open={showTimerModal}
         childName={hasCustomName ? note.childName : "우리 아이"}
         stamps={habitStamps}
+        unlocked={commerceStatus.hasPaidPass}
+        passLoaded={commerceStatus.loaded}
+        onUnlockClick={() => router.push("/store?pick=prod_time_5m")}
         onAwardStamp={toggleHabitStamp}
         onClose={() => setShowTimerModal(false)}
       />
