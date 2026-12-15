@@ -366,7 +366,7 @@ export function SantaClipPlayerModal({
           <video
             ref={listenVidRef}
             src="/videos/santa-listening.mp4"
-            poster="/images/santa-live-stage.png"
+            poster="/images/santa-live-stage.webp"
             autoPlay
             loop
             muted
@@ -377,7 +377,7 @@ export function SantaClipPlayerModal({
           <video
             ref={talkVidRef}
             src="/videos/santa-talking-extended.mp4"
-            poster="/images/santa-live-stage.png"
+            poster="/images/santa-live-stage.webp"
             loop
             muted
             playsInline

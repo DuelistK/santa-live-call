@@ -218,7 +218,7 @@ export function SignupCouponPopup() {
           <div className="space-y-3">
             <div className="mx-auto w-[62px] h-[62px] rounded-full p-[2px] bg-gradient-to-b from-[#F5E0A6] via-[#C9A045] to-[#6E4E16] shadow-[0_10px_24px_-6px_rgba(0,0,0,0.75)]">
               <img
-                src="/images/santa-portal-portrait.png?v=2"
+                src="/images/santa-portal-portrait.webp?v=2"
                 alt="산타할아버지"
                 className="w-full h-full rounded-full object-cover"
               />

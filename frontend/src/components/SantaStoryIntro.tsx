@@ -418,7 +418,7 @@ export function SantaStoryIntro({
         >
           <img
             key={`np-${chapterIdx === 0 ? "active" : "idle"}`}
-            src="/images/story-north-pole.png"
+            src="/images/story-north-pole.webp"
             alt="오로라 아래 빛나는 북극 산타 공방"
             className="w-full h-full object-cover animate-ken-burns"
           />
@@ -436,7 +436,7 @@ export function SantaStoryIntro({
         >
           <img
             key={`mb-${chapterIdx === 1 || phase !== "story" ? "active" : "idle"}`}
-            src="/images/story-magic-book.png"
+            src="/images/story-magic-book.webp"
             alt="벽난로 옆 산타의 마법 수첩"
             className={`w-full h-full object-cover transition-transform duration-1000 ${
               phase === "story"
@@ -455,7 +455,7 @@ export function SantaStoryIntro({
           <video
             ref={santaPreviewVideoRef}
             src="/videos/santa-listening.mp4"
-            poster="/images/santa-live-stage.png"
+            poster="/images/santa-live-stage.webp"
             autoPlay
             loop
             muted
@@ -791,7 +791,7 @@ export function SantaStoryIntro({
                 {/* 실시간 산타 첫인사 미리보기 */}
                 <div className="p-3.5 rounded-2xl bg-[#0A1120]/80 border border-[#F6E8C6]/10 flex items-start gap-3">
                   <img
-                    src="/images/santa-portal-portrait.png?v=2"
+                    src="/images/santa-portal-portrait.webp?v=2"
                     alt="산타할아버지"
                     className="w-9 h-9 rounded-full object-cover border border-[#DFBC68]/50 shrink-0 mt-0.5"
                   />

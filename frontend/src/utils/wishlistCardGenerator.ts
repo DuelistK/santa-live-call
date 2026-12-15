@@ -106,7 +106,7 @@ export async function generateWishlistCardBlob(
   ctx.fillText("NORTH POLE OFFICIAL WISHLIST", W / 2, 134);
 
   try {
-    const emblem = await loadImage("/images/santa-report-emblem.png");
+    const emblem = await loadImage("/images/santa-report-emblem.webp");
     const size = 190;
     const off = document.createElement("canvas");
     off.width = size;

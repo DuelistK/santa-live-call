@@ -860,7 +860,7 @@ export default function CallPage() {
     // 녹화 캔버스에서 첫 프레임부터 실사 산타가 그려지도록 배경 이미지를 사전 로드
     if (typeof window !== "undefined") {
       const preloadImg = new window.Image();
-      preloadImg.src = "/images/santa-live-stage.png";
+      preloadImg.src = "/images/santa-live-stage.webp";
       santaStageImgRef.current = preloadImg;
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -2097,7 +2097,7 @@ export default function CallPage() {
         <div className="relative z-10 max-w-[330px] space-y-5">
           <div className="mx-auto w-24 h-24 rounded-full p-[2px] bg-gradient-to-b from-[#F2DA9A] via-[#C69E45] to-[#77581A] shadow-xl">
             <img
-              src="/images/santa-portal-portrait.png?v=2"
+              src="/images/santa-portal-portrait.webp?v=2"
               alt="산타할아버지"
               className="w-full h-full rounded-full object-cover"
             />
@@ -2217,7 +2217,7 @@ export default function CallPage() {
               }`}
             >
               <img
-                src="/images/santa-portal-portrait.png"
+                src="/images/santa-portal-portrait.webp"
                 alt="산타할아버지"
                 className="w-full h-full object-cover"
               />
@@ -2355,7 +2355,7 @@ export default function CallPage() {
         <video
           ref={listeningLoopVideoRef}
           src="/videos/santa-listening.mp4"
-          poster="/images/santa-live-stage.png"
+          poster="/images/santa-live-stage.webp"
           autoPlay
           loop
           muted
@@ -2366,7 +2366,7 @@ export default function CallPage() {
         <video
           ref={noddingLoopVideoRef}
           src="/videos/santa-nodding.mp4"
-          poster="/images/santa-live-stage.png"
+          poster="/images/santa-live-stage.webp"
           loop
           muted
           playsInline
@@ -2382,7 +2382,7 @@ export default function CallPage() {
         <video
           ref={talkingLoopVideoRef}
           src="/videos/santa-talking-extended.mp4"
-          poster="/images/santa-live-stage.png"
+          poster="/images/santa-live-stage.webp"
           loop
           muted
           playsInline
@@ -2432,7 +2432,7 @@ export default function CallPage() {
 
             <div className="relative w-36 h-36 rounded-full bg-[#111827] border-2 border-[#D4AF37]/75 shadow-[0_24px_60px_rgba(0,0,0,0.7)] overflow-hidden flex flex-col items-center justify-center">
               <img
-                src="/images/santa-portal-portrait.png"
+                src="/images/santa-portal-portrait.webp"
                 alt="산타할아버지"
                 className="w-full h-full object-cover"
               />

@@ -101,7 +101,7 @@ export function SantaSnowglobePortal({
       >
         <div className="relative w-full h-full rounded-full overflow-hidden bg-[#121C30]">
           <img
-            src="/images/santa-portal-portrait.png?v=2"
+            src="/images/santa-portal-portrait.webp?v=2"
             alt="북극 공방의 산타할아버지"
             className="w-full h-full object-cover scale-[1.03] select-none"
             draggable={false}

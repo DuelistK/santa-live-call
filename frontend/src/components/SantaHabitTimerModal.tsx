@@ -530,7 +530,7 @@ export function SantaHabitTimerModal({
               <video
                 ref={idleVideoRef}
                 src="/videos/santa-nodding.mp4"
-                poster="/images/santa-portal-portrait.png"
+                poster="/images/santa-portal-portrait.webp"
                 muted
                 loop
                 playsInline

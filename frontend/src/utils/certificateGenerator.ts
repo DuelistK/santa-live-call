@@ -111,7 +111,7 @@ export async function generateGoodChildCertificateBlob(
 
   // 4. 산타 황금 인장 엠블럼 이미지 합성 (원형 페이드 처리)
   try {
-    const emblem = await loadImage("/images/santa-report-emblem.png");
+    const emblem = await loadImage("/images/santa-report-emblem.webp");
     const size = 280;
     const ex = (W - size) / 2;
     const ey = 165;

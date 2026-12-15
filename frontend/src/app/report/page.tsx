@@ -293,7 +293,7 @@ export default function ReportPage() {
         <section className="text-center space-y-3">
           <div className="mx-auto w-16 h-16 rounded-full p-[2px] bg-gradient-to-b from-[#F2DA9A] via-[#C69E45] to-[#77581A] shadow-[0_12px_28px_-8px_rgba(0,0,0,0.7)]">
             <img
-              src="/images/santa-portal-portrait.png?v=2"
+              src="/images/santa-portal-portrait.webp?v=2"
               alt="산타할아버지"
               className="w-full h-full rounded-full object-cover"
             />

@@ -17,32 +17,41 @@ import {
   Video,
   Users,
   Play,
+  Ticket,
 } from "lucide-react";
 import { NorthPoleBackdrop } from "@/components/NorthPoleBackdrop";
 import { BusinessFooter } from "@/components/BusinessFooter";
 import { ParentGateModal } from "@/components/ParentGateModal";
 import { SantaDemoVideoModal } from "@/components/SantaDemoVideoModal";
 import { useSantaSession } from "@/context/SantaSessionContext";
+import { calculateCouponDiscount, getCouponRemainingDays } from "@/lib/coupons";
 import { SHOW_SUBSCRIPTIONS } from "@/lib/features";
-import { Product, UsageBalance } from "@/types/commerce";
+import { Product, UsageBalance, UserCouponRecord } from "@/types/commerce";
+
+interface StoreSignupOffer {
+  enabled: boolean;
+  couponName: string;
+  discountPercent: number;
+  validDays: number;
+}
 
 type StoreTab = "one_time" | "subscription" | "season_pass";
 
 
 /** 상품(이용권 등급)별로 전용 일러스트를 보여 준다 (5분 첫 만남 · 10분 황금 왁스실 · 30분 오로라 특급) */
 function productImageFor(p: Product): string {
-  if (p.id === "prod_time_5m") return "/images/pass-5m.png";
-  if (p.id === "prod_time_10m") return "/images/pass-10m.png";
-  if (p.id === "prod_time_30m") return "/images/pass-30m.png";
+  if (p.id === "prod_time_5m") return "/images/pass-5m.webp";
+  if (p.id === "prod_time_10m") return "/images/pass-10m.webp";
+  if (p.id === "prod_time_30m") return "/images/pass-30m.webp";
   switch (p.productType) {
     case "one_time_count":
-      return "/images/santa-live-stage.png";
+      return "/images/santa-live-stage.webp";
     case "one_time_split":
-      return "/images/story-north-pole.png";
+      return "/images/story-north-pole.webp";
     case "season_pass":
-      return "/images/story-magic-book.png";
+      return "/images/story-magic-book.webp";
     default:
-      return "/images/santa-portal-portrait.png";
+      return "/images/santa-portal-portrait.webp";
   }
 }
 
@@ -186,6 +195,9 @@ function StoreContent() {
   const [showDemoVideo, setShowDemoVideo] = useState(false);
   const [showGate, setShowGate] = useState(false);
   const [pendingProductId, setPendingProductId] = useState<string | null>(null);
+  const [bestCoupon, setBestCoupon] = useState<UserCouponRecord | null>(null);
+  const [signupOffer, setSignupOffer] = useState<StoreSignupOffer | null>(null);
+  const [isMember, setIsMember] = useState<boolean | null>(null);
 
   useEffect(() => {
     setLoadError(null);
@@ -196,8 +208,11 @@ function StoreContent() {
       fetch("/api/commerce/me", { cache: "no-store" }).then((r) =>
         r.ok ? r.json() : Promise.reject(new Error("me"))
       ),
+      fetch("/api/commerce/coupons?available=1", { cache: "no-store" }).then((r) =>
+        r.ok ? r.json() : Promise.reject(new Error("coupons"))
+      ),
     ])
-      .then(([prodRes, meRes]) => {
+      .then(([prodRes, meRes, cpnRes]) => {
         if (prodRes.status === "fulfilled" && Array.isArray(prodRes.value?.products)) {
           setProducts(prodRes.value.products);
           setMockAllowed(Boolean(prodRes.value?.mockPaymentAllowed));
@@ -206,6 +221,24 @@ function StoreContent() {
         }
         if (meRes.status === "fulfilled" && meRes.value?.balance) {
           setBalance(meRes.value.balance);
+        }
+        if (cpnRes.status === "fulfilled" && cpnRes.value) {
+          const member = Boolean(cpnRes.value.isMember);
+          setIsMember(member);
+          const coupons = Array.isArray(cpnRes.value.coupons)
+            ? (cpnRes.value.coupons as UserCouponRecord[])
+            : [];
+          if (coupons.length > 0) {
+            const top = [...coupons].sort(
+              (a, b) =>
+                b.discountPercent - a.discountPercent ||
+                Date.parse(a.expiresAt) - Date.parse(b.expiresAt)
+            )[0];
+            setBestCoupon(top);
+          } else {
+            setBestCoupon(null);
+          }
+          setSignupOffer(cpnRes.value.signupOffer?.enabled ? cpnRes.value.signupOffer : null);
         }
       })
       .finally(() => setLoading(false));
@@ -459,6 +492,52 @@ function StoreContent() {
           </section>
         ) : (
           <div className="space-y-3">
+            {/* 보유 할인 쿠폰 적용 예고 배너 또는 비회원 신규 가입 쿠폰 안내 */}
+            {bestCoupon ? (() => {
+              const daysLeft = getCouponRemainingDays(bestCoupon.expiresAt);
+              return (
+                <div className="rounded-2xl bg-emerald-500/12 border border-emerald-400/35 px-3.5 py-2.5 flex items-center justify-between gap-2.5">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Ticket className="w-4 h-4 text-emerald-300 shrink-0" />
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold text-emerald-200 truncate">
+                        내 {bestCoupon.discountPercent}% 할인 쿠폰 적용 예정
+                      </p>
+                      <p className="text-[10.5px] text-emerald-100/80 truncate">
+                        {bestCoupon.couponName}
+                        {daysLeft > 0 ? ` · D-${daysLeft}` : ""}
+                      </p>
+                    </div>
+                  </div>
+                  <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-[10px] font-bold text-emerald-200 shrink-0 whitespace-nowrap">
+                    결제 시 자동 적용
+                  </span>
+                </div>
+              );
+            })() : isMember === false && signupOffer ? (
+              <div className="rounded-2xl bg-[#16223A] border border-[#DFBC68]/40 px-3.5 py-2.5 flex items-center justify-between gap-2.5">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Ticket className="w-4 h-4 text-[#DFBC68] shrink-0" />
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-[#F2DA9A] truncate">
+                      신규 가입 시 {signupOffer.discountPercent}% 할인 쿠폰 즉시 발급
+                    </p>
+                    <p className="text-[10.5px] text-[#C9C1B0] truncate">
+                      {signupOffer.validDays <= 7
+                        ? `수령 후 ${signupOffer.validDays}일(${signupOffer.validDays * 24}시간) 유효`
+                        : `수령 후 ${signupOffer.validDays}일 유효`}
+                    </p>
+                  </div>
+                </div>
+                <Link
+                  href="/login?next=%2Fstore"
+                  className="px-2.5 py-1 rounded-full bg-[#DFBC68] text-[#0E1628] text-[10.5px] font-bold shrink-0 whitespace-nowrap"
+                >
+                  쿠폰 받기
+                </Link>
+              </div>
+            ) : null}
+
             {activeTab === "one_time" && filteredProducts.length > 0 && (
               <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label="일회성 이용권 선택">
                 {filteredProducts.map((p) => {
@@ -466,6 +545,9 @@ function StoreContent() {
                   const isRecommended = p.id === RECOMMENDED_PRODUCT_ID;
                   const isBestValue = p.id === BEST_VALUE_PRODUCT_ID;
                   const saving = savingsVsSmaller(p, filteredProducts);
+                  const couponCalc = bestCoupon
+                    ? calculateCouponDiscount(p.priceAmount, bestCoupon.discountPercent)
+                    : null;
                   return (
                     <button
                       key={p.id}
@@ -499,9 +581,20 @@ function StoreContent() {
                         {Math.floor(p.grantSeconds / 60)}분
                       </p>
 
-                      <p className="mt-1 text-sm font-extrabold text-[#EDD18B] tabular-nums">
-                        {formatPrice(p.priceAmount, p.currency)}
-                      </p>
+                      {couponCalc && couponCalc.discountAmount > 0 ? (
+                        <div className="mt-1 space-y-0.5">
+                          <p className="text-[10px] text-[#C9C1B0]/65 line-through tabular-nums leading-none">
+                            {formatPrice(p.priceAmount, p.currency)}
+                          </p>
+                          <p className="text-sm font-extrabold text-emerald-300 tabular-nums leading-tight">
+                            {formatPrice(couponCalc.finalAmount, p.currency)}
+                          </p>
+                        </div>
+                      ) : (
+                        <p className="mt-1 text-sm font-extrabold text-[#EDD18B] tabular-nums">
+                          {formatPrice(p.priceAmount, p.currency)}
+                        </p>
+                      )}
 
                       <div className="mt-2 pt-2 border-t border-white/10 space-y-1 flex-1">
                         {saving && (
@@ -537,7 +630,11 @@ function StoreContent() {
                 })}
               </div>
             )}
-            {detailProducts.map((product) => (
+            {detailProducts.map((product) => {
+              const detailCouponCalc = bestCoupon
+                ? calculateCouponDiscount(product.priceAmount, bestCoupon.discountPercent)
+                : null;
+              return (
               <article
                 key={product.id}
                 className="rounded-[22px] bg-[#121C30]/95 border border-[#F6E8C6]/12 p-4 space-y-3 shadow-lg"
@@ -582,12 +679,28 @@ function StoreContent() {
                   </div>
 
                   <div className="text-right shrink-0">
-                    <div className="text-base font-extrabold text-[#EDD18B] tabular-nums">
-                      {formatPrice(product.priceAmount, product.currency)}
-                    </div>
-                    <div className="text-[10px] text-[#C9C1B0]/80">
-                      최종 결제금액
-                    </div>
+                    {detailCouponCalc && detailCouponCalc.discountAmount > 0 ? (
+                      <>
+                        <div className="text-[11px] text-[#C9C1B0]/65 line-through tabular-nums">
+                          {formatPrice(product.priceAmount, product.currency)}
+                        </div>
+                        <div className="text-base font-extrabold text-emerald-300 tabular-nums">
+                          {formatPrice(detailCouponCalc.finalAmount, product.currency)}
+                        </div>
+                        <div className="text-[10px] font-semibold text-emerald-300/90 tabular-nums">
+                          {bestCoupon?.discountPercent}% 쿠폰가 (-{detailCouponCalc.discountAmount.toLocaleString("ko-KR")}원)
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        <div className="text-base font-extrabold text-[#EDD18B] tabular-nums">
+                          {formatPrice(product.priceAmount, product.currency)}
+                        </div>
+                        <div className="text-[10px] text-[#C9C1B0]/80">
+                          최종 결제금액
+                        </div>
+                      </>
+                    )}
                     {activeTab === "one_time" && savingsVsSmaller(product, filteredProducts) && (
                       <div className="mt-0.5 text-[10px] font-semibold text-emerald-300">
                         {savingsVsSmaller(product, filteredProducts)?.long}
@@ -656,11 +769,14 @@ function StoreContent() {
                     onClick={() => handleStartCheckout(product.id)}
                     className="h-10 rounded-full btn-velvet-crimson text-xs font-bold text-[#F7F2E7] transition cursor-pointer active:scale-95"
                   >
-                    선택하고 진행
+                    {detailCouponCalc && detailCouponCalc.discountAmount > 0
+                      ? `${formatPrice(detailCouponCalc.finalAmount, product.currency)} 결제하기`
+                      : "선택하고 진행"}
                   </button>
                 </div>
               </article>
-            ))}
+              );
+            })}
           </div>
         )}
 
