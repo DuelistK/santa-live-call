@@ -21,51 +21,58 @@ export function BottomTabNav() {
   const { parentUnlocked } = useSantaSession();
 
   return (
-    <nav
-      aria-label="주요 메뉴"
-      className="sticky bottom-0 z-30 w-full bg-[#0A1120]/95 backdrop-blur-xl border-t border-[#F6E8C6]/12 px-2 pt-2 pb-[max(0.65rem,env(safe-area-inset-bottom))]"
-    >
-      <div className="grid grid-cols-5 gap-0.5">
-        {TABS.map((tab) => {
-          const isActive =
-            tab.href === "/"
-              ? pathname === "/"
-              : tab.href === "/my"
-              ? pathname.startsWith("/my") || pathname.startsWith("/store/account")
-              : pathname.startsWith(tab.href);
-          const Icon = tab.icon;
-          return (
-            <Link
-              key={tab.href}
-              href={tab.href}
-              aria-current={isActive ? "page" : undefined}
-              className={`flex flex-col items-center justify-center gap-1 py-1.5 rounded-2xl transition ${
-                isActive
-                  ? "text-[#EDD18B] bg-[#DFBC68]/12"
-                  : "text-[#C9C1B0]/70 hover:text-[#F7F2E7]"
-              }`}
-            >
-              <span className="relative inline-flex items-center justify-center">
-                <Icon
-                  className={`w-[18px] h-[18px] ${
-                    isActive ? "text-[#DFBC68]" : "text-[#C9C1B0]/70"
-                  }`}
-                />
-                {tab.guardianOnly && !parentUnlocked && (
-                  <Lock
-                    className={`w-2.5 h-2.5 absolute -top-0.5 -right-2 ${
+    <>
+      {/* 모바일에서 고정 하단 탭에 마지막 카드·푸터가 가려지지 않도록 높이만큼 여백 확보 */}
+      <div
+        aria-hidden="true"
+        className="sm:hidden shrink-0 h-[calc(4.25rem+env(safe-area-inset-bottom))]"
+      />
+      <nav
+        aria-label="주요 메뉴"
+        className="fixed bottom-0 inset-x-0 mx-auto w-full max-w-[420px] sm:sticky sm:inset-x-auto sm:mx-0 sm:max-w-none z-30 bg-[#0A1120]/95 backdrop-blur-xl border-t border-[#F6E8C6]/12 shadow-[0_-8px_28px_rgba(0,0,0,0.45)] sm:shadow-none px-2 pt-2 pb-[max(0.65rem,env(safe-area-inset-bottom))]"
+      >
+        <div className="grid grid-cols-5 gap-0.5">
+          {TABS.map((tab) => {
+            const isActive =
+              tab.href === "/"
+                ? pathname === "/"
+                : tab.href === "/my"
+                ? pathname.startsWith("/my") || pathname.startsWith("/store/account")
+                : pathname.startsWith(tab.href);
+            const Icon = tab.icon;
+            return (
+              <Link
+                key={tab.href}
+                href={tab.href}
+                aria-current={isActive ? "page" : undefined}
+                className={`flex flex-col items-center justify-center gap-1 py-1.5 rounded-2xl transition ${
+                  isActive
+                    ? "text-[#EDD18B] bg-[#DFBC68]/12"
+                    : "text-[#C9C1B0]/70 hover:text-[#F7F2E7]"
+                }`}
+              >
+                <span className="relative inline-flex items-center justify-center">
+                  <Icon
+                    className={`w-[18px] h-[18px] ${
                       isActive ? "text-[#DFBC68]" : "text-[#C9C1B0]/70"
                     }`}
                   />
-                )}
-              </span>
-              <span className="text-[10.5px] font-medium leading-none">
-                {tab.label}
-              </span>
-            </Link>
-          );
-        })}
-      </div>
-    </nav>
+                  {tab.guardianOnly && !parentUnlocked && (
+                    <Lock
+                      className={`w-2.5 h-2.5 absolute -top-0.5 -right-2 ${
+                        isActive ? "text-[#DFBC68]" : "text-[#C9C1B0]/70"
+                      }`}
+                    />
+                  )}
+                </span>
+                <span className="text-[10.5px] font-medium leading-none">
+                  {tab.label}
+                </span>
+              </Link>
+            );
+          })}
+        </div>
+      </nav>
+    </>
   );
 }
