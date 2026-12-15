@@ -12,6 +12,16 @@ import { playSantaRingSignatureChime } from "@/lib/santaChimeAudio";
 /** 현재 브라우저 문서 로드에서 스플래시가 이미 끝났는지 (앱 내 라우트 전환 시 재실행 방지) */
 let splashCompletedInThisLoad = false;
 
+export function isSantaSplashCompleted(): boolean {
+  return splashCompletedInThisLoad;
+}
+
+function notifySplashDone(): void {
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new Event("santaring:splash-done"));
+  }
+}
+
 /** 아치 궤적을 따라 썰매가 지나간 자리에 순서대로 반짝이는 금빛 별가루 */
 const ARC_STARDUST: Array<{ x: number; y: number; r: number; delay: string }> = [
   { x: 56, y: 126, r: 1.5, delay: "0.32s" },
@@ -71,6 +81,7 @@ export function SantaRingSplash() {
       setPhase("exiting");
       doneTimerRef.current = window.setTimeout(() => {
         setPhase("done");
+        notifySplashDone();
       }, exitDurationMs);
     },
     [clearTimers]
@@ -83,6 +94,7 @@ export function SantaRingSplash() {
     if (pathname !== "/") {
       splashCompletedInThisLoad = true;
       setPhase("done");
+      notifySplashDone();
       return;
     }
 
@@ -91,6 +103,7 @@ export function SantaRingSplash() {
 
     if (splashCompletedInThisLoad && !forceSplash) {
       setPhase("done");
+      notifySplashDone();
       return;
     }
 

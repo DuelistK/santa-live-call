@@ -4,6 +4,7 @@
 import React from "react";
 import { usePathname } from "next/navigation";
 import { SantaRingSplash } from "@/components/SantaRingSplash";
+import { SignupCouponPopup } from "@/components/SignupCouponPopup";
 import { DesktopBusinessFooter } from "@/components/BusinessFooter";
 
 export function AppViewportShell({ children }: { children: React.ReactNode }) {
@@ -32,6 +33,7 @@ export function AppViewportShell({ children }: { children: React.ReactNode }) {
 
       <main className="relative z-10 w-full max-w-[420px] min-h-dvh sm:min-h-[852px] sm:max-h-[900px] bg-[#0A1120] sm:rounded-[44px] sm:border border-[#F6E8C6]/[0.12] shadow-[0_32px_90px_-12px_rgba(0,0,0,0.88)] overflow-hidden flex flex-col">
         <SantaRingSplash />
+        <SignupCouponPopup />
         {children}
       </main>
 
