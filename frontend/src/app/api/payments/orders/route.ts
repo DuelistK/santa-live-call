@@ -19,6 +19,7 @@ export async function POST(req: NextRequest) {
       productId?: string;
       provider?: PaymentProviderId;
       guardianVerified?: boolean;
+      couponId?: string;
       idempotencyKey?: string;
     };
 
@@ -38,6 +39,7 @@ export async function POST(req: NextRequest) {
       platform: user.platform,
       country: user.country,
       guardianVerified: Boolean(body.guardianVerified),
+      couponId: typeof body.couponId === "string" ? body.couponId : undefined,
       idempotencyKey: body.idempotencyKey,
     });
 
@@ -52,6 +54,14 @@ export async function POST(req: NextRequest) {
         { error: "하루 결제 한도(5만원 미만)를 넘어 오늘은 더 구매할 수 없어요. 내일 다시 시도해 주세요.", code: msg },
         { status: 400 }
       );
+    }
+    const couponErrors: Record<string, string> = {
+      COUPON_NOT_FOUND: "선택한 쿠폰을 찾을 수 없어요. 쿠폰을 다시 확인해 주세요.",
+      COUPON_ALREADY_USED: "이미 사용했거나 사용할 수 없는 쿠폰이에요.",
+      COUPON_EXPIRED: "사용 기간이 만료된 쿠폰이에요.",
+    };
+    if (couponErrors[msg]) {
+      return NextResponse.json({ error: couponErrors[msg], code: msg }, { status: 400 });
     }
     const status = msg.startsWith("MOCK_BLOCKED")
       ? 403

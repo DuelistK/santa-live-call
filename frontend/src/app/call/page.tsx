@@ -2018,12 +2018,15 @@ export default function CallPage() {
         : [note.giftHint || "크리스마스 깜짝 선물"];
 
     const finalReport = {
+      id: `rep-${Date.now()}`,
+      createdAt: new Date().toISOString(),
       childName: finalChildName,
       callDurationSec: Math.max(elapsedSec, 1),
       detectedGifts: finalGifts,
       conversationSummary: `${finalChildName}와(과) 따뜻한 인사를 나누며 '${note.praise}'에 대해 칭찬해 주었고, 크리스마스 소원(${finalGifts.join(", ")})에 대해 즐겁게 대화했습니다.`,
       missionPromise: `'${note.mission}' 약속을 산타할아버지와 손가락 걸고 지키기로 다짐했습니다.`,
       santaComment: `호호호! ${finalChildName}의 반짝이는 목소리를 들으니 북극 마을까지 따뜻해졌답니다. 메리 크리스마스!`,
+      aiEnhanced: false,
       transcript,
     };
 

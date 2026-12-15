@@ -252,6 +252,58 @@ async function grantWelcomeTrialTx(tx: DbClient, userId: string): Promise<void> 
 }
 
 /**
+ * 관리자 콘솔에서 '신규 가입 할인 쿠폰'을 켜 둔 경우, 최초 회원가입(계정 연결) 시 1회 자동 발급합니다.
+ * 멱등 키 signup_coupon:<userId>로 중복 발급을 원천 차단하며, 017 마이그레이션 미적용 DB에서도 안전하게 건너뜁니다.
+ */
+async function grantSignupWelcomeCouponTx(tx: DbClient, userId: string): Promise<void> {
+  try {
+    const policy = await tx.queryOne<{
+      id: string;
+      enabled: boolean;
+      coupon_name: string;
+      discount_percent: number;
+      valid_days: number;
+    }>("SELECT id, enabled, coupon_name, discount_percent, valid_days FROM coupon_policies WHERE id = 'signup_welcome'");
+    if (!policy || !policy.enabled) return;
+
+    const discountPercent = Math.min(90, Math.max(1, Math.floor(Number(policy.discount_percent) || 10)));
+    const validDays = Math.min(365, Math.max(1, Math.floor(Number(policy.valid_days) || 7)));
+    const couponName = String(policy.coupon_name || "신규 가입 환영 할인 쿠폰").trim().slice(0, 60) || "신규 가입 환영 할인 쿠폰";
+
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    const expiresAtIso = new Date(nowMs + validDays * 86_400_000).toISOString();
+
+    await tx.execute(
+      `INSERT INTO user_coupons (
+         id, user_id, policy_id, source_type, idempotency_key, coupon_name, discount_percent,
+         status, issued_at, expires_at, created_at, updated_at
+       ) VALUES ($1, $2, $3, 'signup_welcome', $4, $5, $6, 'available', $7, $8, $9, $10)
+       ON CONFLICT (idempotency_key) DO NOTHING`,
+      [
+        generateId("cpn"),
+        userId,
+        policy.id,
+        `signup_coupon:${userId}`,
+        couponName,
+        discountPercent,
+        nowIso,
+        expiresAtIso,
+        nowIso,
+        nowIso,
+      ]
+    );
+  } catch (err) {
+    const code = (err as { code?: string })?.code;
+    const msg = err instanceof Error ? err.message : "";
+    if (code === "42P01" || msg.includes("coupon_policies") || msg.includes("user_coupons")) {
+      return;
+    }
+    throw err;
+  }
+}
+
+/**
  * Supabase Auth로 확인된 계정을 앱 사용자(users 행)와 연결하고, 세션 쿠키에 쓸 사용자 ID를 돌려줍니다.
  * 1) 이미 연결된 users 행이 있으면 그 사용자로 전환 (체험 시간은 이미 받았으므로 다시 주지 않음)
  * 2) 없고 현재 쿠키 사용자가 미연결이면 현재 사용자에 연결하고 체험 시간 지급 (계정당 1회)
@@ -296,6 +348,7 @@ export async function linkAuthIdentity(params: {
             [current.id, identity.authUserId, identity.provider, email, now]
           );
           await grantWelcomeTrialTx(tx, current.id);
+          await grantSignupWelcomeCouponTx(tx, current.id);
           return { userId: current.id, outcome: "linked_current" as const };
         }
       }
@@ -303,6 +356,7 @@ export async function linkAuthIdentity(params: {
       const newUserId = generateId("usr");
       await insertUserTx(tx, newUserId, params.platform, params.country, normalized);
       await grantWelcomeTrialTx(tx, newUserId);
+      await grantSignupWelcomeCouponTx(tx, newUserId);
       return { userId: newUserId, outcome: "created" as const };
     });
 

@@ -62,6 +62,12 @@ export async function POST(req: NextRequest) {
         { status: 400 }
       );
     }
+    if (msg === "COUPON_NO_LONGER_AVAILABLE") {
+      return NextResponse.json(
+        { error: "적용한 할인 쿠폰이 이미 사용되었거나 만료되어 승인할 수 없어요. 결제 화면에서 다시 진행해 주세요.", code: msg },
+        { status: 400 }
+      );
+    }
     const status = msg.startsWith("MOCK_BLOCKED")
       ? 403
       : msg === "ORDER_NOT_FOUND"

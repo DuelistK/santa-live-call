@@ -25,16 +25,20 @@ import {
   ChevronDown,
   ChevronUp,
   Gift,
+  Ticket,
 } from "lucide-react";
 import {
   AdminAuditLog,
   CallSessionRecord,
+  CouponPolicy,
   Order,
   Product,
   ProductType,
   RefundRecord,
   SubscriptionRecord,
+  UserCouponRecord,
 } from "@/types/commerce";
+import { calculateCouponDiscount } from "@/lib/coupons";
 
 interface AdminUserRow {
   id: string;
@@ -78,9 +82,17 @@ interface AdminOverviewData {
   subscriptions: SubscriptionRecord[];
   callSessions: CallSessionRecord[];
   auditLogs: AdminAuditLog[];
+  couponPolicy?: CouponPolicy;
+  couponStats?: {
+    total: number;
+    available: number;
+    used: number;
+    expired: number;
+  };
+  recentCoupons?: UserCouponRecord[];
 }
 
-type AdminSection = "orders" | "users" | "products" | "calls" | "funnel" | "audit";
+type AdminSection = "orders" | "users" | "products" | "coupons" | "calls" | "funnel" | "audit";
 
 // =========================================================================
 // 한글 라벨 · 상태 배지 · 시간 포맷 유틸리티
@@ -144,6 +156,8 @@ const AUDIT_ACTION_LABELS: Record<string, string> = {
   "product.upsert": "상품 생성 · 수정",
   "product.update": "상품 수정",
   "product.create": "새 상품 등록",
+  "coupon_policy.update": "신규 가입 쿠폰 설정",
+  "coupon.manual_issue": "할인 쿠폰 수동 발급",
 };
 
 const SECTION_META: Record<AdminSection, { title: string; subtitle: string }> = {
@@ -158,6 +172,10 @@ const SECTION_META: Record<AdminSection, { title: string; subtitle: string }> = 
   products: {
     title: "상품 · 가격 관리",
     subtitle: "판매 중인 이용권 가격·시간·활성 상태를 관리합니다.",
+  },
+  coupons: {
+    title: "신규 가입 할인 쿠폰",
+    subtitle: "회원가입 시 자동 발급할 할인 쿠폰의 이름·할인율·사용 가능 기간(만료일)을 설정합니다.",
   },
   calls: {
     title: "통화 · API 원가",
@@ -228,6 +246,15 @@ export default function AdminPage() {
   // 감사 로그 펼침 상태
   const [expandedAuditId, setExpandedAuditId] = useState<string | null>(null);
 
+  // 신규 가입 할인 쿠폰 정책 설정 및 수동 발급 폼 상태
+  const [couponEnabled, setCouponEnabled] = useState(false);
+  const [couponName, setCouponName] = useState("신규 가입 환영 할인 쿠폰");
+  const [couponDiscount, setCouponDiscount] = useState("10");
+  const [couponValidDays, setCouponValidDays] = useState("7");
+  const [couponSaving, setCouponSaving] = useState(false);
+  const [couponIssueLookup, setCouponIssueLookup] = useState("");
+  const [couponIssuing, setCouponIssuing] = useState(false);
+
   const showToast = useCallback((msg: string) => {
     setToast(msg);
     window.setTimeout(() => {
@@ -252,7 +279,14 @@ export default function AdminPage() {
         return;
       }
       if (res.ok) {
-        setOverview((await res.json()) as AdminOverviewData);
+        const next = (await res.json()) as AdminOverviewData;
+        setOverview(next);
+        if (next.couponPolicy) {
+          setCouponEnabled(Boolean(next.couponPolicy.enabled));
+          setCouponName(next.couponPolicy.couponName || "신규 가입 환영 할인 쿠폰");
+          setCouponDiscount(String(next.couponPolicy.discountPercent ?? 10));
+          setCouponValidDays(String(next.couponPolicy.validDays ?? 7));
+        }
       }
     } finally {
       setRefreshing(false);
@@ -298,6 +332,73 @@ export default function AdminPage() {
     await fetch("/api/admin/auth", { method: "DELETE" });
     setAuthenticated(false);
     setOverview(null);
+  };
+
+  const handleSaveCouponPolicy = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setCouponSaving(true);
+    try {
+      const res = await fetch("/api/admin/coupons", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          enabled: couponEnabled,
+          couponName,
+          discountPercent: Number(couponDiscount),
+          validDays: Number(couponValidDays),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        showToast(data?.error || "쿠폰 정책 저장 실패");
+        return;
+      }
+      showToast(
+        couponEnabled
+          ? `신규 가입 쿠폰(${couponDiscount}% · ${couponValidDays}일) 활성화 저장 완료`
+          : "신규 가입 쿠폰 설정을 저장했습니다 (자동 발급 꺼짐)"
+      );
+      await loadOverview(dataFilter);
+    } catch {
+      showToast("쿠폰 정책 저장 중 네트워크 오류가 발생했습니다.");
+    } finally {
+      setCouponSaving(false);
+    }
+  };
+
+  const handleManualIssueCoupon = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!couponIssueLookup.trim()) {
+      showToast("쿠폰을 발급할 회원의 이메일 또는 사용자 ID를 입력해 주세요.");
+      return;
+    }
+    setCouponIssuing(true);
+    try {
+      const res = await fetch("/api/admin/coupons", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          userLookup: couponIssueLookup.trim(),
+          couponName,
+          discountPercent: Number(couponDiscount),
+          validDays: Number(couponValidDays),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        showToast(data?.error || "쿠폰 발급 실패");
+        return;
+      }
+      showToast(
+        `${data.user?.email || data.user?.id} 회원에게 '${data.coupon?.couponName}' (${data.coupon?.discountPercent}%) 발급 완료`
+      );
+      setCouponIssueLookup("");
+      await loadOverview(dataFilter);
+    } catch {
+      showToast("쿠폰 발급 중 네트워크 오류가 발생했습니다.");
+    } finally {
+      setCouponIssuing(false);
+    }
   };
 
   const handleRefundReview = async (
@@ -572,6 +673,13 @@ export default function AdminPage() {
       icon: Package,
       badge: overview ? activeProducts.length : undefined,
       badgeTone: "neutral",
+    },
+    {
+      id: "coupons",
+      label: "할인 쿠폰",
+      icon: Ticket,
+      badge: overview?.couponPolicy ? (overview.couponPolicy.enabled ? "ON" : "OFF") : undefined,
+      badgeTone: overview?.couponPolicy?.enabled ? "emerald" : "neutral",
     },
     {
       id: "calls",
@@ -1462,6 +1570,343 @@ export default function AdminPage() {
             {/* =================================================================
                 섹션 3: 상품 · 가격 관리 (판매 중 강조 + 판매 중지 접기)
                ================================================================= */}
+            {/* =============================================================== */}
+            {/* 섹션 3-2: 신규 가입 할인 쿠폰 설정 및 발급 내역                      */}
+            {/* =============================================================== */}
+            {overview && section === "coupons" && (
+              <div className="space-y-5">
+                {/* 쿠폰 발급 현황 KPI 4칸 */}
+                <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                  {[
+                    {
+                      label: "전체 발급 쿠폰",
+                      value: `${(overview.couponStats?.total ?? 0).toLocaleString()}건`,
+                      sub: overview.couponPolicy?.enabled ? "신규 가입 자동 발급 켜짐" : "자동 발급 꺼짐",
+                      tone: "text-[#EDD18B]",
+                    },
+                    {
+                      label: "사용 가능",
+                      value: `${(overview.couponStats?.available ?? 0).toLocaleString()}건`,
+                      sub: "결제 시 즉시 적용 가능",
+                      tone: "text-emerald-300",
+                    },
+                    {
+                      label: "결제 사용 완료",
+                      value: `${(overview.couponStats?.used ?? 0).toLocaleString()}건`,
+                      sub: "실제 할인 결제 반영",
+                      tone: "text-sky-300",
+                    },
+                    {
+                      label: "기간 만료",
+                      value: `${(overview.couponStats?.expired ?? 0).toLocaleString()}건`,
+                      sub: "유효기간 경과",
+                      tone: "text-[#A9A391]",
+                    },
+                  ].map((stat) => (
+                    <div
+                      key={stat.label}
+                      className="rounded-2xl bg-[#111B2E] border border-white/[0.08] p-4 space-y-1"
+                    >
+                      <div className="text-[11px] font-medium text-[#A9A391]">{stat.label}</div>
+                      <div className={`text-xl font-bold tabular-nums ${stat.tone}`}>{stat.value}</div>
+                      <div className="text-[11px] text-[#C9C1B0]/80">{stat.sub}</div>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
+                  {/* 좌측: 신규 가입 쿠폰 정책 설정 + 테스트 수동 발급 */}
+                  <div className="xl:col-span-5 space-y-5">
+                    <form
+                      onSubmit={handleSaveCouponPolicy}
+                      className="rounded-2xl bg-[#111B2E] border border-[#DFBC68]/25 p-5 space-y-4"
+                    >
+                      <div className="flex items-start justify-between gap-3">
+                        <div>
+                          <h2 className="text-sm font-bold text-[#F7F2E7] flex items-center gap-2">
+                            <Ticket className="w-4 h-4 text-[#DFBC68]" />
+                            <span>신규 가입 자동 발급 쿠폰 설정</span>
+                          </h2>
+                          <p className="text-[11px] text-[#A9A391] mt-1 leading-relaxed">
+                            활성화하면 카카오·구글·이메일로 최초 가입하는 회원 계정에 1회 자동 발급됩니다.
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={couponEnabled}
+                          onClick={() => setCouponEnabled((v) => !v)}
+                          className={`shrink-0 relative inline-flex h-7 w-12 items-center rounded-full transition cursor-pointer ${
+                            couponEnabled ? "bg-emerald-500" : "bg-white/15"
+                          }`}
+                        >
+                          <span
+                            className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition ${
+                              couponEnabled ? "translate-x-6" : "translate-x-1"
+                            }`}
+                          />
+                        </button>
+                      </div>
+
+                      <div className="rounded-xl bg-[#080F1E] border border-white/10 px-3.5 py-2.5 flex items-center justify-between text-xs">
+                        <span className="text-[#C9C1B0]">현재 자동 발급 상태</span>
+                        <span
+                          className={`font-bold ${
+                            couponEnabled ? "text-emerald-300" : "text-[#A9A391]"
+                          }`}
+                        >
+                          {couponEnabled ? "켜짐 (신규 가입 시 즉시 발급)" : "꺼짐 (발급 중단)"}
+                        </span>
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <label className="text-xs font-medium text-[#C9C1B0]">쿠폰명</label>
+                        <input
+                          type="text"
+                          required
+                          maxLength={50}
+                          value={couponName}
+                          onChange={(e) => setCouponName(e.target.value)}
+                          placeholder="예: 신규 가입 환영 15% 할인 쿠폰"
+                          className="w-full h-10 px-3 rounded-xl bg-[#080F1E] border border-white/15 text-xs text-[#F7F2E7] placeholder-[#A9A391]/50 focus:outline-none focus:border-[#DFBC68]"
+                        />
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-3">
+                        <div className="space-y-1.5">
+                          <label className="text-xs font-medium text-[#C9C1B0]">할인율 (%)</label>
+                          <div className="relative">
+                            <input
+                              type="number"
+                              required
+                              min={1}
+                              max={90}
+                              value={couponDiscount}
+                              onChange={(e) => setCouponDiscount(e.target.value)}
+                              className="w-full h-10 pl-3 pr-8 rounded-xl bg-[#080F1E] border border-white/15 text-xs font-semibold text-[#F7F2E7] tabular-nums focus:outline-none focus:border-[#DFBC68]"
+                            />
+                            <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-[#A9A391]">
+                              %
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap gap-1 pt-0.5">
+                            {[5, 10, 15, 20, 30].map((pct) => (
+                              <button
+                                key={pct}
+                                type="button"
+                                onClick={() => setCouponDiscount(String(pct))}
+                                className={`px-2 py-0.5 rounded-md text-[10.5px] font-semibold cursor-pointer border transition ${
+                                  Number(couponDiscount) === pct
+                                    ? "bg-[#DFBC68] text-[#0E1628] border-[#DFBC68]"
+                                    : "bg-[#080F1E] text-[#C9C1B0] border-white/10 hover:border-[#DFBC68]/40"
+                                }`}
+                              >
+                                {pct}%
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
+                        <div className="space-y-1.5">
+                          <label className="text-xs font-medium text-[#C9C1B0]">
+                            사용 가능 기간 (발급 후 일수)
+                          </label>
+                          <div className="relative">
+                            <input
+                              type="number"
+                              required
+                              min={1}
+                              max={365}
+                              value={couponValidDays}
+                              onChange={(e) => setCouponValidDays(e.target.value)}
+                              className="w-full h-10 pl-3 pr-8 rounded-xl bg-[#080F1E] border border-white/15 text-xs font-semibold text-[#F7F2E7] tabular-nums focus:outline-none focus:border-[#DFBC68]"
+                            />
+                            <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-[#A9A391]">
+                              일
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap gap-1 pt-0.5">
+                            {[3, 7, 14, 30].map((days) => (
+                              <button
+                                key={days}
+                                type="button"
+                                onClick={() => setCouponValidDays(String(days))}
+                                className={`px-2 py-0.5 rounded-md text-[10.5px] font-semibold cursor-pointer border transition ${
+                                  Number(couponValidDays) === days
+                                    ? "bg-[#DFBC68] text-[#0E1628] border-[#DFBC68]"
+                                    : "bg-[#080F1E] text-[#C9C1B0] border-white/10 hover:border-[#DFBC68]/40"
+                                }`}
+                              >
+                                {days}일
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* 현재 판매 상품 기준 실시간 할인 금액 미리보기 */}
+                      {activeProducts.length > 0 && (
+                        <div className="rounded-xl bg-[#080F1E] border border-white/10 p-3 space-y-2">
+                          <div className="text-[11px] font-semibold text-[#EDD18B]">
+                            현재 판매 상품 적용 시 예상 결제 금액 ({Math.min(90, Math.max(1, Number(couponDiscount) || 0))}% 할인)
+                          </div>
+                          <div className="space-y-1.5">
+                            {activeProducts.map((p) => {
+                              const calc = calculateCouponDiscount(
+                                p.priceAmount,
+                                Number(couponDiscount) || 0
+                              );
+                              return (
+                                <div
+                                  key={p.id}
+                                  className="flex items-center justify-between gap-2 text-xs"
+                                >
+                                  <span className="text-[#C9C1B0] truncate">{p.name}</span>
+                                  <span className="tabular-nums shrink-0">
+                                    <span className="text-[#A9A391] line-through mr-1.5">
+                                      {p.priceAmount.toLocaleString()}원
+                                    </span>
+                                    <span className="font-bold text-[#F7F2E7]">
+                                      {calc.finalAmount.toLocaleString()}원
+                                    </span>
+                                    <span className="text-[10.5px] text-emerald-300 ml-1">
+                                      (-{calc.discountAmount.toLocaleString()}원)
+                                    </span>
+                                  </span>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+
+                      <button
+                        type="submit"
+                        disabled={couponSaving}
+                        className="w-full h-11 rounded-xl bg-[#DFBC68] hover:bg-[#e8ca7e] text-[#0E1628] text-xs font-bold transition cursor-pointer disabled:opacity-50"
+                      >
+                        {couponSaving ? "저장 중..." : "신규 가입 쿠폰 설정 저장"}
+                      </button>
+                    </form>
+
+                    {/* 특정 회원 쿠폰 수동 발급 (기존 계정 결제 테스트 · CS 보상용) */}
+                    <form
+                      onSubmit={handleManualIssueCoupon}
+                      className="rounded-2xl bg-[#111B2E] border border-white/[0.08] p-5 space-y-3"
+                    >
+                      <div>
+                        <h3 className="text-xs font-bold text-[#F7F2E7]">
+                          개별 회원 쿠폰 수동 발급 (테스트 · CS용)
+                        </h3>
+                        <p className="text-[11px] text-[#A9A391] mt-0.5">
+                          위에서 입력한 쿠폰명·할인율·기간으로 기존 회원에게 즉시 쿠폰을 발급합니다.
+                        </p>
+                      </div>
+                      <div className="flex gap-2">
+                        <input
+                          type="text"
+                          value={couponIssueLookup}
+                          onChange={(e) => setCouponIssueLookup(e.target.value)}
+                          placeholder="회원 이메일 또는 user ID"
+                          className="flex-1 h-10 px-3 rounded-xl bg-[#080F1E] border border-white/15 text-xs text-[#F7F2E7] placeholder-[#A9A391]/50 focus:outline-none focus:border-[#DFBC68]"
+                        />
+                        <button
+                          type="submit"
+                          disabled={couponIssuing}
+                          className="px-4 h-10 rounded-xl bg-[#DFBC68]/20 hover:bg-[#DFBC68]/30 border border-[#DFBC68]/45 text-[#F2DA9A] text-xs font-bold transition cursor-pointer shrink-0 disabled:opacity-50"
+                        >
+                          {couponIssuing ? "발급 중..." : "즉시 발급"}
+                        </button>
+                      </div>
+                    </form>
+                  </div>
+
+                  {/* 우측: 최근 발급된 쿠폰 목록 테이블 */}
+                  <div className="xl:col-span-7 space-y-3 min-w-0">
+                    <div className="flex items-center justify-between gap-2">
+                      <h2 className="text-sm font-bold text-[#F7F2E7]">
+                        최근 발급 쿠폰 내역 ({overview.recentCoupons?.length ?? 0})
+                      </h2>
+                      <span className="text-[11px] text-[#A9A391]">최근 60건</span>
+                    </div>
+
+                    <div className="rounded-2xl bg-[#111B2E] border border-white/[0.08] overflow-x-auto">
+                      {(overview.recentCoupons || []).length === 0 ? (
+                        <div className="p-8 text-center text-xs text-[#A9A391]">
+                          아직 발급된 쿠폰이 없습니다. 신규 가입 자동 발급을 켜거나 왼쪽에서 테스트 발급해 보세요.
+                        </div>
+                      ) : (
+                        <table className="w-full text-left text-xs border-collapse">
+                          <thead>
+                            <tr className="border-b border-white/[0.08] text-[11px] text-[#A9A391]">
+                              <th className="py-3 px-4 font-medium">회원</th>
+                              <th className="py-3 px-3 font-medium">쿠폰명</th>
+                              <th className="py-3 px-3 font-medium">할인</th>
+                              <th className="py-3 px-3 font-medium">상태</th>
+                              <th className="py-3 px-4 font-medium">발급 / 만료</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-white/[0.05]">
+                            {(overview.recentCoupons || []).map((c) => {
+                              const statusBadge =
+                                c.status === "available"
+                                  ? {
+                                      label: "사용 가능",
+                                      cls: "bg-emerald-500/15 text-emerald-300 border-emerald-400/35",
+                                    }
+                                  : c.status === "used"
+                                  ? {
+                                      label: "사용 완료",
+                                      cls: "bg-sky-500/15 text-sky-300 border-sky-400/35",
+                                    }
+                                  : c.status === "expired"
+                                  ? {
+                                      label: "만료됨",
+                                      cls: "bg-slate-500/15 text-slate-300 border-slate-400/25",
+                                    }
+                                  : {
+                                      label: "회수됨",
+                                      cls: "bg-rose-500/15 text-rose-300 border-rose-400/35",
+                                    };
+                              return (
+                                <tr key={c.id} className="hover:bg-white/[0.02]">
+                                  <td className="py-3 px-4 align-top">
+                                    <div className="font-medium text-[#F7F2E7] max-w-[160px] truncate">
+                                      {c.userEmail || c.userId}
+                                    </div>
+                                    <div className="text-[10.5px] text-[#A9A391]">
+                                      {c.sourceType === "signup_welcome" ? "신규 가입 자동" : "관리자 수동"}
+                                    </div>
+                                  </td>
+                                  <td className="py-3 px-3 align-top text-[#F7F2E7]/90">
+                                    {c.couponName}
+                                  </td>
+                                  <td className="py-3 px-3 align-top font-bold text-[#EDD18B] tabular-nums">
+                                    {c.discountPercent}%
+                                  </td>
+                                  <td className="py-3 px-3 align-top">
+                                    <span
+                                      className={`inline-flex px-2 py-0.5 rounded-full text-[10.5px] font-semibold border ${statusBadge.cls}`}
+                                    >
+                                      {statusBadge.label}
+                                    </span>
+                                  </td>
+                                  <td className="py-3 px-4 align-top text-[11px] text-[#C9C1B0] tabular-nums whitespace-nowrap">
+                                    <div>발급 {formatKstShort(c.issuedAt)}</div>
+                                    <div className="text-[#A9A391]">만료 {formatKstShort(c.expiresAt)}</div>
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
             {overview && section === "products" && (
               <div className="space-y-5">
                 <div className="flex flex-wrap items-center justify-between gap-2">

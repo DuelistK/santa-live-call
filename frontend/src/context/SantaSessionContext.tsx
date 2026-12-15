@@ -92,6 +92,8 @@ interface SantaSessionContextValue {
   resetHabitStamps: () => void;
   callHistory: SantaReportData[];
   appendReportToHistory: (newReport: SantaReportData) => void;
+  updateReportInHistory: (updatedReport: SantaReportData) => void;
+  saveNextCallMemo: (memo: string) => void;
   parentUnlocked: boolean;
   unlockParentGate: () => void;
   lockParentGate: () => void;
@@ -146,7 +148,10 @@ function mergeProfiles(server: ChildProfile[], local: ChildProfile[]): ChildProf
     const reportMap = new Map<string, SantaReportData>();
     [...sp.reports, ...lp.reports].forEach((r, idx) => {
       const key = r.id || `${r.createdAt || "rep"}-${idx}`;
-      reportMap.set(key, r);
+      const existing = reportMap.get(key);
+      if (!existing || (r.aiEnhanced && !existing.aiEnhanced)) {
+        reportMap.set(key, r);
+      }
     });
     const mergedReports = Array.from(reportMap.values())
       .sort((a, b) => (a.createdAt || "").localeCompare(b.createdAt || ""))
@@ -433,6 +438,7 @@ export function SantaSessionProvider({ children }: { children: React.ReactNode }
       lastCallDate: lastReport?.createdAt || "",
       lastGifts: lastReport?.detectedGifts || [],
       lastPromise: lastReport?.missionPromise || activeProfile.note.mission,
+      nextCallHook: activeProfile.note.nextCallMemo || lastReport?.nextCallHook || "",
       stampsCollected: activeProfile.habitStamps.length,
     },
   };
@@ -518,6 +524,50 @@ export function SantaSessionProvider({ children }: { children: React.ReactNode }
     );
   };
 
+  const updateReportInHistory = useCallback((updatedReport: SantaReportData) => {
+    if (!updatedReport.id) return;
+    const targetProfileId = activeProfileIdRef.current;
+    setProfiles((prev) => {
+      let changed = false;
+      const nextProfiles = prev.map((p) => {
+        if (p.id !== targetProfileId) return p;
+        const nextReports = p.reports.map((r) => {
+          if (r.id !== updatedReport.id) return r;
+          changed = true;
+          return { ...r, ...updatedReport };
+        });
+        return changed ? { ...p, reports: nextReports } : p;
+      });
+      if (!changed) return prev;
+      try {
+        window.localStorage.setItem(STORAGE_PROFILES_KEY, JSON.stringify(nextProfiles));
+      } catch {
+        // ignore
+      }
+      scheduleServerProfileSave(nextProfiles, targetProfileId);
+      return nextProfiles;
+    });
+  }, [scheduleServerProfileSave]);
+
+  const saveNextCallMemo = useCallback((memo: string) => {
+    const cleaned = memo.trim().slice(0, 160);
+    const targetProfileId = activeProfileIdRef.current;
+    setProfiles((prev) => {
+      const nextProfiles = prev.map((p) =>
+        p.id === targetProfileId
+          ? { ...p, note: { ...p.note, nextCallMemo: cleaned || undefined } }
+          : p
+      );
+      try {
+        window.localStorage.setItem(STORAGE_PROFILES_KEY, JSON.stringify(nextProfiles));
+      } catch {
+        // ignore
+      }
+      scheduleServerProfileSave(nextProfiles, targetProfileId);
+      return nextProfiles;
+    });
+  }, [scheduleServerProfileSave]);
+
   const setReport: React.Dispatch<React.SetStateAction<SantaReportData>> = (updater) => {
     setReportState((prev) => {
       const resolved = typeof updater === "function" ? updater(prev) : updater;
@@ -581,6 +631,8 @@ export function SantaSessionProvider({ children }: { children: React.ReactNode }
         resetHabitStamps,
         callHistory: activeProfile.reports,
         appendReportToHistory,
+        updateReportInHistory,
+        saveNextCallMemo,
         parentUnlocked,
         unlockParentGate,
         lockParentGate,

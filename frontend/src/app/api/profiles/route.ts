@@ -3,9 +3,22 @@ import { NextRequest, NextResponse } from "next/server";
 import { attachSessionCookie, getExistingSessionUser, requireMember } from "@/lib/auth";
 import { DatabaseError, getDb } from "@/lib/db";
 import { DEFAULT_AVATAR_PROVIDER } from "@/lib/features";
-import type { ChildProfile, SantaAvatarMode, SantaReportData, SecretSantaNote } from "@/types/santa";
+import type {
+  ChildProfile,
+  GiftWishDetail,
+  MissionPromiseStatus,
+  SantaAvatarMode,
+  SantaReportData,
+  SecretSantaNote,
+} from "@/types/santa";
 
 const ALLOWED_AVATARS = new Set<SantaAvatarMode>(["anam", "simli", "hybrid", "loop"]);
+const ALLOWED_CONFIDENCE = new Set<GiftWishDetail["confidence"]>(["high", "medium", "low"]);
+const ALLOWED_PROMISE_STATUS = new Set<MissionPromiseStatus>([
+  "committed",
+  "hesitant",
+  "not_discussed",
+]);
 
 function cleanStr(v: unknown, maxLen: number, fallback = ""): string {
   if (typeof v !== "string") return fallback;
@@ -30,6 +43,7 @@ function sanitizeProfiles(raw: unknown): ChildProfile[] {
       praise: cleanStr(n.praise, 200, "올해도 건강하고 밝게 자라며 친구들과 사이좋게 지낸 일"),
       mission: cleanStr(n.mission, 200, "밤에 일찍 잠자리에 들고 스스로 깨끗이 양치질하기"),
       giftHint: cleanStr(n.giftHint, 120, "크리스마스 깜짝 선물"),
+      nextCallMemo: cleanStr(n.nextCallMemo, 160) || undefined,
       avatarProvider: ALLOWED_AVATARS.has(avatarRaw) ? avatarRaw : DEFAULT_AVATAR_PROVIDER,
     };
 
@@ -44,29 +58,54 @@ function sanitizeProfiles(raw: unknown): ChildProfile[] {
       ? obj.reports
           .slice(-10)
           .filter((r): r is Record<string, unknown> => Boolean(r && typeof r === "object"))
-          .map((r) => ({
-            id: cleanStr(r.id, 80, `rep-${Date.now()}`),
-            createdAt: cleanStr(r.createdAt, 40, new Date().toISOString()),
-            childName: cleanStr(r.childName, 30, "우리 아이"),
-            callDurationSec: Math.max(0, Math.min(7200, Math.floor(Number(r.callDurationSec) || 0))),
-            detectedGifts: Array.isArray(r.detectedGifts)
-              ? r.detectedGifts.slice(0, 8).map((g) => cleanStr(g, 40)).filter(Boolean)
-              : [],
-            conversationSummary: cleanStr(r.conversationSummary, 600),
-            missionPromise: cleanStr(r.missionPromise, 300),
-            santaComment: cleanStr(r.santaComment, 400),
-            transcript: Array.isArray(r.transcript)
-              ? r.transcript
-                  .slice(0, 60)
-                  .filter((t): t is Record<string, unknown> => Boolean(t && typeof t === "object"))
-                  .map((t, idx) => ({
-                    id: cleanStr(t.id, 60, `t-${idx}`),
-                    speaker: t.speaker === "child" ? "child" : "santa",
-                    text: cleanStr(t.text, 400),
-                    timestamp: cleanStr(t.timestamp, 16, "00:00"),
-                  }))
-              : [],
-          }))
+          .map((r) => {
+            const rawDetails = Array.isArray(r.giftDetails)
+              ? r.giftDetails
+                  .slice(0, 4)
+                  .filter((d): d is Record<string, unknown> => Boolean(d && typeof d === "object"))
+                  .map((d, idx): GiftWishDetail => {
+                    const confRaw = String(d.confidence || "medium") as GiftWishDetail["confidence"];
+                    return {
+                      name: cleanStr(d.name, 40),
+                      priority: Math.max(1, Math.min(5, Math.floor(Number(d.priority) || idx + 1))),
+                      confidence: ALLOWED_CONFIDENCE.has(confRaw) ? confRaw : "medium",
+                      reason: cleanStr(d.reason, 160) || undefined,
+                    };
+                  })
+                  .filter((d) => Boolean(d.name))
+              : undefined;
+            const promiseRaw = String(r.promiseStatus || "") as MissionPromiseStatus;
+            return {
+              id: cleanStr(r.id, 80, `rep-${Date.now()}`),
+              createdAt: cleanStr(r.createdAt, 40, new Date().toISOString()),
+              childName: cleanStr(r.childName, 30, "우리 아이"),
+              callDurationSec: Math.max(0, Math.min(7200, Math.floor(Number(r.callDurationSec) || 0))),
+              detectedGifts: Array.isArray(r.detectedGifts)
+                ? r.detectedGifts.slice(0, 8).map((g) => cleanStr(g, 40)).filter(Boolean)
+                : [],
+              giftDetails: rawDetails && rawDetails.length > 0 ? rawDetails : undefined,
+              childMood: cleanStr(r.childMood, 24) || undefined,
+              childReactionTag: cleanStr(r.childReactionTag, 24) || undefined,
+              promiseStatus: ALLOWED_PROMISE_STATUS.has(promiseRaw) ? promiseRaw : undefined,
+              conversationSummary: cleanStr(r.conversationSummary, 600),
+              missionPromise: cleanStr(r.missionPromise, 300),
+              santaComment: cleanStr(r.santaComment, 400),
+              highlightQuote: cleanStr(r.highlightQuote, 180) || undefined,
+              nextCallHook: cleanStr(r.nextCallHook, 180) || undefined,
+              aiEnhanced: typeof r.aiEnhanced === "boolean" ? r.aiEnhanced : undefined,
+              transcript: Array.isArray(r.transcript)
+                ? r.transcript
+                    .slice(0, 60)
+                    .filter((t): t is Record<string, unknown> => Boolean(t && typeof t === "object"))
+                    .map((t, idx) => ({
+                      id: cleanStr(t.id, 60, `t-${idx}`),
+                      speaker: t.speaker === "child" ? "child" : "santa",
+                      text: cleanStr(t.text, 400),
+                      timestamp: cleanStr(t.timestamp, 16, "00:00"),
+                    }))
+                : [],
+            };
+          })
       : [];
 
     out.push({ id, note, habitStamps, reports });

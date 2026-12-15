@@ -21,6 +21,7 @@ export interface PreviousCallMemory {
   lastCallDate: string;
   lastGifts: string[];
   lastPromise: string;
+  nextCallHook?: string;
   stampsCollected?: number;
 }
 
@@ -30,6 +31,7 @@ export interface SecretSantaNote {
   praise: string;
   mission: string;
   giftHint: string;
+  nextCallMemo?: string;
   avatarProvider?: SantaAvatarMode;
   previousMemory?: PreviousCallMemory;
 }
@@ -48,16 +50,32 @@ export interface ChatTurn {
   timestamp: string;
 }
 
+export interface GiftWishDetail {
+  name: string;
+  priority: number;
+  confidence: "high" | "medium" | "low";
+  reason?: string;
+}
+
+export type MissionPromiseStatus = "committed" | "hesitant" | "not_discussed";
+
 export interface SantaReportData {
   id?: string;
   createdAt?: string;
   childName: string;
   callDurationSec: number;
   detectedGifts: string[];
+  giftDetails?: GiftWishDetail[];
   giftReasonSummary?: string;
+  childMood?: string;
+  childReactionTag?: string;
+  promiseStatus?: MissionPromiseStatus;
   conversationSummary: string;
   missionPromise: string;
   santaComment: string;
+  highlightQuote?: string;
+  nextCallHook?: string;
+  aiEnhanced?: boolean;
   transcript: ChatTurn[];
 }
 

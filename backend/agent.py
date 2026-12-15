@@ -167,6 +167,7 @@ class SecretSantaNote:
     previousCallCount: int = 0
     lastPromise: str = ""
     lastGifts: str = ""
+    nextCallHook: str = ""
     stampsCollected: int = 0
     maxDurationSec: int = 0
 
@@ -190,6 +191,7 @@ class SecretSantaNote:
                         last_gifts_list = prev_mem.get("lastGifts")
                         if isinstance(last_gifts_list, list):
                             data["lastGifts"] = ", ".join(str(g) for g in last_gifts_list[:5])
+                        data["nextCallHook"] = prev_mem.get("nextCallHook", "")
                         data["stampsCollected"] = prev_mem.get("stampsCollected", 0)
             except json.JSONDecodeError:
                 logger.warning("Failed to parse JSON metadata; falling back to attributes/defaults.")
@@ -205,6 +207,7 @@ class SecretSantaNote:
                 "previousCallCount",
                 "lastPromise",
                 "lastGifts",
+                "nextCallHook",
                 "stampsCollected",
                 "maxDurationSec",
             ):
@@ -245,6 +248,7 @@ class SecretSantaNote:
             previousCallCount=prev_count,
             lastPromise=_clean(data.get("lastPromise"), "", 150),
             lastGifts=_clean(data.get("lastGifts"), "", 150),
+            nextCallHook=_clean(data.get("nextCallHook"), "", 160),
             stampsCollected=stamps_num,
             maxDurationSec=max_dur,
         )
@@ -286,12 +290,17 @@ def build_santa_system_prompt(note: SecretSantaNote) -> str:
         )
 
     memory_section = ""
-    if note.previousCallCount > 0 or note.stampsCollected > 0:
+    if note.previousCallCount > 0 or note.stampsCollected > 0 or note.nextCallHook:
+        hook_line = (
+            f"\n- 지난 통화에서 이어갈 이야기(떡밥): {note.nextCallHook} (대화 중 자연스럽게 한 번 꺼내며 기억하고 있는 척해 주세요!)"
+            if note.nextCallHook
+            else ""
+        )
         memory_section = f"""
 [이전 통화 기억 및 칭찬 도장 현황 (에피소드 메모리)]
 - 누적 통화 횟수: 이전 {note.previousCallCount}회 통화함 (구면인 사이처럼 반갑게 아는 척해 주세요!)
 - 지난번 약속했던 습관: {note.lastPromise or note.mission}
-- 지난번 이야기했던 선물: {note.lastGifts or note.giftHint}
+- 지난번 이야기했던 선물: {note.lastGifts or note.giftHint}{hook_line}
 - 현재 모은 칭찬 별 도장: {note.stampsCollected}/5개 {"(5개 모두 달성! 엄청나게 축하해 주세요!)" if note.stampsCollected >= 5 else ""}
 """
 
@@ -637,24 +646,219 @@ class SantaClausAgent(Agent):
 # =====================================================================
 GIFT_CANDIDATE_KEYWORDS = (
     "레고",
+    "듀플로",
     "소방차",
     "로봇",
     "카봇",
+    "헬로카봇",
+    "또봇",
+    "미니특공대",
     "티니핑",
+    "캐치티니핑",
     "하츄핑",
+    "슈팅스타",
+    "오로라핑",
+    "포켓몬",
+    "피카츄",
+    "쿠로미",
+    "시나모롤",
+    "마이멜로디",
+    "산리오",
+    "실바니안",
+    "시크릿쥬쥬",
+    "뽀로로",
+    "핑크퐁",
+    "브레드이발소",
+    "옥토넛",
+    "공룡메카드",
+    "베이블레이드",
     "인형",
+    "바비인형",
     "자전거",
     "킥보드",
+    "인라인",
     "닌텐도",
+    "스위치",
+    "마리오",
     "게임기",
     "공룡",
     "변신",
     "자동차",
+    "RC카",
+    "드론",
     "블록",
     "색연필",
+    "색칠공부",
+    "스티커북",
     "그림책",
     "축구공",
+    "피아노",
+    "주방놀이",
+    "병원놀이",
+    "화장대",
+    "슬라임",
 )
+
+_STT_STOPWORDS = frozenset(
+    {
+        "우리",
+        "아이",
+        "착한",
+        "어린이",
+        "올해",
+        "올해도",
+        "건강하고",
+        "밝게",
+        "자라며",
+        "친구들",
+        "사이좋게",
+        "지낸",
+        "밤에",
+        "일찍",
+        "스스로",
+        "깨끗이",
+        "정말",
+        "너무",
+        "많이",
+        "그리고",
+        "하고",
+        "이랑",
+        "에서",
+        "으로",
+        "에게",
+        "부터",
+        "까지",
+        "크리스마스",
+        "깜짝",
+        "특별한",
+        "선물",
+        "약속",
+        "습관",
+        "부모님",
+        "말씀",
+        "씩씩하게",
+    }
+)
+
+_STT_PARTICLES = (
+    "이랑",
+    "하고",
+    "에서",
+    "에게",
+    "으로",
+    "부터",
+    "까지",
+    "처럼",
+    "랑",
+    "은",
+    "는",
+    "이",
+    "가",
+    "을",
+    "를",
+    "도",
+    "와",
+    "과",
+    "로",
+)
+
+_CORE_STT_BOOST_TERMS: tuple[tuple[str, float], ...] = (
+    ("산타할아버지", 3.0),
+    ("루돌프", 2.6),
+    ("티니핑", 3.0),
+    ("하츄핑", 3.0),
+    ("또봇", 3.0),
+    ("카봇", 3.0),
+    ("헬로카봇", 2.8),
+    ("미니특공대", 2.8),
+    ("포켓몬", 2.8),
+    ("피카츄", 2.8),
+    ("쿠로미", 2.8),
+    ("시나모롤", 2.8),
+    ("실바니안", 2.8),
+    ("닌텐도", 2.8),
+    ("레고", 2.6),
+    ("공룡", 2.4),
+)
+
+
+def _has_korean_batchim(word: str) -> bool:
+    if not word:
+        return False
+    code = ord(word[-1])
+    if 0xAC00 <= code <= 0xD7A3:
+        return (code - 0xAC00) % 28 != 0
+    return False
+
+
+def _extract_stt_tokens(raw_text: str, *, max_len: int = 10, limit: int = 8) -> list[str]:
+    if not raw_text:
+        return []
+    tokens: list[str] = []
+    seen: set[str] = set()
+    for piece in re.split(r"[\s,·/|()\[\]\"'~!?]+", raw_text):
+        cleaned = re.sub(r"[^가-힣a-zA-Z0-9]", "", piece)
+        if not cleaned:
+            continue
+        for particle in _STT_PARTICLES:
+            if len(cleaned) > len(particle) + 1 and cleaned.endswith(particle):
+                cleaned = cleaned[: -len(particle)]
+                break
+        if len(cleaned) < 2 or len(cleaned) > max_len:
+            continue
+        if cleaned in _STT_STOPWORDS or cleaned in seen:
+            continue
+        seen.add(cleaned)
+        tokens.append(cleaned)
+        if len(tokens) >= limit:
+            break
+    return tokens
+
+
+def build_stt_boost_terms(note: SecretSantaNote, max_terms: int = 32) -> list[tuple[str, float]]:
+    """비밀 산타 수첩과 유아 인기 장난감 사전을 조합해 Deepgram 한국어 Keyterm 부스팅 목록을 생성합니다."""
+    scores: dict[str, float] = {}
+
+    def _add(term: str, weight: float) -> None:
+        key = term.strip()
+        if len(key) < 2 or len(key) > 12 or key in _STT_STOPWORDS:
+            return
+        prev = scores.get(key)
+        if prev is None or weight > prev:
+            scores[key] = weight
+
+    # 1. 아이 이름 및 호칭 변형 (예: 김서연 -> 김서연, 서연, 서연이)
+    raw_name = re.sub(r"[^가-힣a-zA-Z]", "", note.childName or "")
+    if raw_name and raw_name not in ("착한어린이", "우리아이"):
+        _add(raw_name, 4.0)
+        if len(raw_name) == 3 and all("\uac00" <= ch <= "\ud7a3" for ch in raw_name):
+            given = raw_name[1:]
+            _add(given, 3.8)
+            if _has_korean_batchim(given):
+                _add(f"{given}이", 3.2)
+        elif len(raw_name) == 2 and all("\uac00" <= ch <= "\ud7a3" for ch in raw_name):
+            if _has_korean_batchim(raw_name):
+                _add(f"{raw_name}이", 3.2)
+
+    # 2. 선물 힌트 & 이전 통화 선물 토큰화
+    if note.giftHint and note.giftHint not in ("크리스마스 깜짝 선물", "특별한 크리스마스 선물"):
+        for tok in _extract_stt_tokens(note.giftHint, max_len=10, limit=8):
+            _add(tok, 3.5)
+    if note.lastGifts:
+        for tok in _extract_stt_tokens(note.lastGifts, max_len=10, limit=6):
+            _add(tok, 3.2)
+
+    # 3. 칭찬·미션·이전 떡밥 속 고유명사/핵심 단어 (최대 6개)
+    note_context = " ".join(part for part in (note.praise, note.mission, note.nextCallHook) if part)
+    for tok in _extract_stt_tokens(note_context, max_len=6, limit=6):
+        _add(tok, 2.6)
+
+    # 4. 기본 유아 인기 장난감·캐릭터 사전 병합
+    for term, weight in _CORE_STT_BOOST_TERMS:
+        _add(term, weight)
+
+    ranked = sorted(scores.items(), key=lambda kv: (-kv[1], kv[0]))
+    return ranked[:max_terms]
 
 
 async def extract_gift_keywords_in_background(
@@ -738,19 +942,9 @@ async def entrypoint(ctx: JobContext) -> None:
     note = await wait_for_child_note(ctx)
 
     # 2. STT / LLM / TTS 파이프라인 구성
-    # - STT: Deepgram 한국어 최적화 설정 + 아이 이름/선물 고유명사 키워드 부스팅
-    boost_terms: list[tuple[str, float]] = [
-        ("산타할아버지", 3.0),
-        ("루돌프", 2.5),
-        ("티니핑", 3.0),
-        ("하츄핑", 3.0),
-        ("카봇", 3.0),
-        ("레고", 2.5),
-    ]
-    if note.childName and note.childName not in ("착한 어린이", "우리 아이"):
-        boost_terms.append((note.childName, 3.5))
-    if note.giftHint and note.giftHint != "크리스마스 깜짝 선물":
-        boost_terms.append((note.giftHint, 3.5))
+    # - STT: Deepgram 한국어 최적화 설정 + 아이 이름/수첩/장난감 동적 Keyterm 부스팅
+    boost_terms = build_stt_boost_terms(note)
+    logger.info("Configured Deepgram STT boost terms (count=%d)", len(boost_terms))
 
     try:
         # WebRTC 브라우저 마이크 기본 샘플레이트(48kHz)를 Deepgram에 직접 전달하여

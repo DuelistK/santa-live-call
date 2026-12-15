@@ -13,8 +13,10 @@ import {
   AdminAuditLog,
   CallSessionRecord,
   ClientPlatform,
+  CouponPolicy,
   EntitlementRecord,
   Order,
+  OrderCouponSnapshot,
   PaymentProviderId,
   PaymentRecord,
   Product,
@@ -24,7 +26,10 @@ import {
   UsageBalance,
   UsageLedgerEntry,
   UserCommerceSummary,
+  UserCouponRecord,
+  UserCouponStatus,
 } from "@/types/commerce";
+import { calculateCouponDiscount } from "@/lib/coupons";
 import {
   assertProviderAllowedForRequest,
   getAvailableProvidersForClient,
@@ -110,13 +115,24 @@ function mapProduct(row: Record<string, unknown>): Product {
 }
 
 function mapOrder(row: Record<string, unknown>): Order {
+  const amount = Number(row.amount || 0);
+  const discountAmount = Math.max(0, Number(row.discount_amount || 0));
+  const originalAmount =
+    row.original_amount !== null && row.original_amount !== undefined
+      ? Number(row.original_amount)
+      : amount + discountAmount;
+  const couponSnapshot = parseJsonField<OrderCouponSnapshot | null>(row.coupon_snapshot_json, null);
   return {
     id: String(row.id),
     orderNo: String(row.order_no),
     userId: String(row.user_id),
     productId: String(row.product_id),
     productSnapshot: parseJsonField<Partial<Product>>(row.product_snapshot_json, {}),
-    amount: Number(row.amount || 0),
+    amount,
+    originalAmount,
+    discountAmount,
+    couponId: row.coupon_id ? String(row.coupon_id) : null,
+    couponSnapshot,
     currency: String(row.currency || "KRW"),
     provider: row.provider as PaymentProviderId,
     status: row.status as Order["status"],
@@ -126,6 +142,240 @@ function mapOrder(row: Record<string, unknown>): Order {
     createdAt: toIso(row.created_at),
     updatedAt: toIso(row.updated_at),
   };
+}
+
+function isMissingCouponTableError(err: unknown): boolean {
+  const code = (err as { code?: string })?.code;
+  const msg = err instanceof Error ? err.message : "";
+  return code === "42P01" || msg.includes("coupon_policies") || msg.includes("user_coupons");
+}
+
+function mapCouponPolicy(row: Record<string, unknown>): CouponPolicy {
+  return {
+    id: String(row.id || "signup_welcome"),
+    enabled: Boolean(row.enabled),
+    couponName: String(row.coupon_name || "신규 가입 환영 할인 쿠폰"),
+    discountPercent: Math.min(90, Math.max(1, Number(row.discount_percent || 10))),
+    validDays: Math.min(365, Math.max(1, Number(row.valid_days || 7))),
+    updatedBy: row.updated_by ? String(row.updated_by) : null,
+    createdAt: toIso(row.created_at),
+    updatedAt: toIso(row.updated_at),
+  };
+}
+
+function mapUserCoupon(row: Record<string, unknown>): UserCouponRecord {
+  const rawStatus = String(row.status || "available") as UserCouponStatus;
+  const expiresAt = toIso(row.expires_at);
+  const effectiveStatus: UserCouponStatus =
+    rawStatus === "available" && expiresAt && Date.parse(expiresAt) <= Date.now()
+      ? "expired"
+      : rawStatus;
+  return {
+    id: String(row.id),
+    userId: String(row.user_id),
+    policyId: row.policy_id ? String(row.policy_id) : null,
+    sourceType: row.source_type === "admin_grant" ? "admin_grant" : "signup_welcome",
+    couponName: String(row.coupon_name || "할인 쿠폰"),
+    discountPercent: Math.min(90, Math.max(1, Number(row.discount_percent || 0))),
+    status: effectiveStatus,
+    issuedAt: toIso(row.issued_at),
+    expiresAt,
+    usedOrderId: row.used_order_id ? String(row.used_order_id) : null,
+    usedAt: toIsoOrNull(row.used_at),
+    createdAt: toIso(row.created_at),
+    updatedAt: toIso(row.updated_at),
+    userEmail: row.user_email !== undefined ? (row.user_email ? String(row.user_email) : null) : undefined,
+  };
+}
+
+const DEFAULT_SIGNUP_COUPON_POLICY: CouponPolicy = {
+  id: "signup_welcome",
+  enabled: false,
+  couponName: "신규 가입 환영 할인 쿠폰",
+  discountPercent: 10,
+  validDays: 7,
+  updatedBy: null,
+  createdAt: "",
+  updatedAt: "",
+};
+
+/** 신규 가입 할인 쿠폰 정책 조회 (017 마이그레이션 미적용 DB에서도 안전 폴백) */
+export async function getSignupCouponPolicy(client?: DbClient): Promise<CouponPolicy> {
+  const db = client || (await getDb());
+  try {
+    const row = await db.queryOne("SELECT * FROM coupon_policies WHERE id = 'signup_welcome'");
+    return row ? mapCouponPolicy(row) : DEFAULT_SIGNUP_COUPON_POLICY;
+  } catch (err) {
+    if (isMissingCouponTableError(err)) return DEFAULT_SIGNUP_COUPON_POLICY;
+    throw err;
+  }
+}
+
+/** 사용자 보유 쿠폰 조회 (만료된 사용 가능 쿠폰을 자동 만료 처리한 뒤 반환) */
+export async function listUserCoupons(
+  userId: string,
+  options?: { onlyAvailable?: boolean }
+): Promise<UserCouponRecord[]> {
+  const db = await getDb();
+  const nowIso = new Date().toISOString();
+  try {
+    await db.execute(
+      `UPDATE user_coupons
+       SET status = 'expired', updated_at = $1
+       WHERE user_id = $2 AND status = 'available' AND expires_at <= $3`,
+      [nowIso, userId, nowIso]
+    );
+    const rows = options?.onlyAvailable
+      ? await db.query(
+          `SELECT * FROM user_coupons
+           WHERE user_id = $1 AND status = 'available' AND expires_at > $2
+           ORDER BY expires_at ASC, discount_percent DESC`,
+          [userId, nowIso]
+        )
+      : await db.query(
+          `SELECT * FROM user_coupons
+           WHERE user_id = $1
+           ORDER BY CASE WHEN status = 'available' THEN 0 ELSE 1 END, expires_at ASC, created_at DESC
+           LIMIT 30`,
+          [userId]
+        );
+    return rows.map(mapUserCoupon);
+  } catch (err) {
+    if (isMissingCouponTableError(err)) return [];
+    throw err;
+  }
+}
+
+/** 관리자 전용: 신규 가입 할인 쿠폰 정책 설정 저장 */
+export async function adminUpdateSignupCouponPolicy(params: {
+  enabled: boolean;
+  couponName: string;
+  discountPercent: number;
+  validDays: number;
+  actorId: string;
+}): Promise<CouponPolicy> {
+  const couponName = params.couponName.trim().slice(0, 50);
+  if (!couponName) {
+    throw new Error("COUPON_NAME_REQUIRED");
+  }
+  const discountPercent = Math.floor(Number(params.discountPercent));
+  if (!Number.isFinite(discountPercent) || discountPercent < 1 || discountPercent > 90) {
+    throw new Error("COUPON_DISCOUNT_INVALID");
+  }
+  const validDays = Math.floor(Number(params.validDays));
+  if (!Number.isFinite(validDays) || validDays < 1 || validDays > 365) {
+    throw new Error("COUPON_VALID_DAYS_INVALID");
+  }
+
+  return runInTransaction(async (tx) => {
+    const beforeRow = await tx.queryOne("SELECT * FROM coupon_policies WHERE id = 'signup_welcome' FOR UPDATE");
+    const before = beforeRow ? mapCouponPolicy(beforeRow) : null;
+    const nowIso = new Date().toISOString();
+
+    await tx.execute(
+      `INSERT INTO coupon_policies (
+         id, enabled, coupon_name, discount_percent, valid_days, updated_by, created_at, updated_at
+       ) VALUES ('signup_welcome', $1, $2, $3, $4, $5, $6, $6)
+       ON CONFLICT (id) DO UPDATE SET
+         enabled = EXCLUDED.enabled,
+         coupon_name = EXCLUDED.coupon_name,
+         discount_percent = EXCLUDED.discount_percent,
+         valid_days = EXCLUDED.valid_days,
+         updated_by = EXCLUDED.updated_by,
+         updated_at = EXCLUDED.updated_at`,
+      [Boolean(params.enabled), couponName, discountPercent, validDays, params.actorId, nowIso]
+    );
+
+    const afterRow = await tx.queryOne("SELECT * FROM coupon_policies WHERE id = 'signup_welcome'");
+    const after = afterRow ? mapCouponPolicy(afterRow) : DEFAULT_SIGNUP_COUPON_POLICY;
+
+    await writeAdminAuditLog(tx, {
+      actorId: params.actorId,
+      action: "coupon_policy.update",
+      targetType: "coupon_policy",
+      targetId: "signup_welcome",
+      before,
+      after,
+    });
+
+    return after;
+  });
+}
+
+/** 관리자 전용: 특정 회원(이메일 또는 userId)에게 할인 쿠폰 수동 발급 (CS·테스트용) */
+export async function adminIssueCouponToUser(params: {
+  userLookup: string;
+  couponName?: string;
+  discountPercent?: number;
+  validDays?: number;
+  actorId: string;
+}): Promise<{ coupon: UserCouponRecord; user: { id: string; email: string | null } }> {
+  const lookup = params.userLookup.trim();
+  if (!lookup) throw new Error("USER_LOOKUP_REQUIRED");
+
+  return runInTransaction(async (tx) => {
+    const userRow = await tx.queryOne<{ id: string; email: string | null }>(
+      lookup.includes("@")
+        ? "SELECT id, email FROM users WHERE LOWER(email) = LOWER($1) LIMIT 1"
+        : "SELECT id, email FROM users WHERE id = $1 LIMIT 1",
+      [lookup]
+    );
+    if (!userRow) throw new Error("USER_NOT_FOUND");
+    await lockUserForUpdate(tx, userRow.id);
+
+    const policy = await getSignupCouponPolicy(tx);
+    const couponName = (params.couponName?.trim() || policy.couponName || "관리자 할인 쿠폰").slice(0, 50);
+    const discountPercent = Math.floor(
+      params.discountPercent !== undefined ? Number(params.discountPercent) : policy.discountPercent
+    );
+    const validDays = Math.floor(
+      params.validDays !== undefined ? Number(params.validDays) : policy.validDays
+    );
+    if (!Number.isFinite(discountPercent) || discountPercent < 1 || discountPercent > 90) {
+      throw new Error("COUPON_DISCOUNT_INVALID");
+    }
+    if (!Number.isFinite(validDays) || validDays < 1 || validDays > 365) {
+      throw new Error("COUPON_VALID_DAYS_INVALID");
+    }
+
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    const expiresAtIso = new Date(nowMs + validDays * 86_400_000).toISOString();
+    const couponId = generateId("cpn");
+
+    await tx.execute(
+      `INSERT INTO user_coupons (
+         id, user_id, policy_id, source_type, idempotency_key, coupon_name, discount_percent,
+         status, issued_at, expires_at, created_at, updated_at
+       ) VALUES ($1, $2, 'signup_welcome', 'admin_grant', NULL, $3, $4, 'available', $5, $6, $7, $8)`,
+      [couponId, userRow.id, couponName, discountPercent, nowIso, expiresAtIso, nowIso, nowIso]
+    );
+
+    const inserted = await tx.queryOne("SELECT * FROM user_coupons WHERE id = $1", [couponId]);
+    if (!inserted) throw new Error("COUPON_ISSUE_FAILED");
+    const coupon = mapUserCoupon(inserted);
+
+    await writeAdminAuditLog(tx, {
+      actorId: params.actorId,
+      action: "coupon.manual_issue",
+      targetType: "user_coupon",
+      targetId: couponId,
+      before: null,
+      after: {
+        userId: userRow.id,
+        email: userRow.email,
+        couponName,
+        discountPercent,
+        validDays,
+        expiresAt: expiresAtIso,
+      },
+    });
+
+    return {
+      coupon: { ...coupon, userEmail: userRow.email },
+      user: { id: userRow.id, email: userRow.email },
+    };
+  });
 }
 
 function mapPayment(row: Record<string, unknown>): PaymentRecord {
@@ -589,6 +839,7 @@ export async function createOrder(params: {
   platform: ClientPlatform;
   country: string;
   guardianVerified: boolean;
+  couponId?: string;
   idempotencyKey?: string;
 }) {
   if (!params.guardianVerified) {
@@ -623,6 +874,50 @@ export async function createOrder(params: {
       }
     }
 
+    const now = new Date().toISOString();
+    const originalAmount = product.priceAmount;
+    let finalAmount = originalAmount;
+    let discountAmount = 0;
+    let appliedCouponId: string | null = null;
+    let couponSnapshot: OrderCouponSnapshot | null = null;
+
+    if (params.couponId && params.couponId.trim()) {
+      const reqCouponId = params.couponId.trim();
+      const couponRow = await tx.queryOne<{
+        id: string;
+        coupon_name: string;
+        discount_percent: number;
+        status: string;
+        expires_at: string | Date;
+      }>(
+        "SELECT id, coupon_name, discount_percent, status, expires_at FROM user_coupons WHERE id = $1 AND user_id = $2 FOR UPDATE",
+        [reqCouponId, params.userId]
+      );
+      if (!couponRow) {
+        throw new Error("COUPON_NOT_FOUND");
+      }
+      if (couponRow.status !== "available") {
+        throw new Error("COUPON_ALREADY_USED");
+      }
+      const expIso = toIso(couponRow.expires_at);
+      if (!expIso || Date.parse(expIso) <= Date.now()) {
+        await tx.execute(
+          "UPDATE user_coupons SET status = 'expired', updated_at = $1 WHERE id = $2",
+          [now, couponRow.id]
+        );
+        throw new Error("COUPON_EXPIRED");
+      }
+      const calc = calculateCouponDiscount(originalAmount, Number(couponRow.discount_percent));
+      finalAmount = calc.finalAmount;
+      discountAmount = calc.discountAmount;
+      appliedCouponId = couponRow.id;
+      couponSnapshot = {
+        id: couponRow.id,
+        couponName: String(couponRow.coupon_name),
+        discountPercent: calc.discountPercent,
+      };
+    }
+
     // 충전형 서비스 카드 심사 기준: 1인 1일(한국 시간) 결제 합계 5만원 미만.
     // 결제 완료 주문과 막 만든(30분 이내) 대기 주문을 합쳐 본다
     const kstNow = new Date(Date.now() + 9 * 3600_000);
@@ -635,11 +930,10 @@ export async function createOrder(params: {
          AND (status = 'paid' OR (status IN ('created', 'pending') AND created_at > NOW() - INTERVAL '30 minutes'))`,
       [params.userId, kstMidnightUtc]
     );
-    if (Number(todayRow?.total || 0) + product.priceAmount >= DAILY_PURCHASE_LIMIT_KRW) {
+    if (Number(todayRow?.total || 0) + finalAmount >= DAILY_PURCHASE_LIMIT_KRW) {
       throw new Error("PRODUCT_DAILY_LIMIT_EXCEEDED");
     }
 
-    const now = new Date().toISOString();
     const orderId = generateId("ord");
     const orderNo = `SNT-${new Date().toISOString().slice(0, 10).replace(/-/g, "")}-${crypto
       .randomBytes(3)
@@ -649,16 +943,21 @@ export async function createOrder(params: {
     await tx.execute(
       `INSERT INTO orders (
          id, order_no, user_id, product_id, product_snapshot_json,
-         amount, currency, provider, status, is_test, guardian_verified_at,
+         amount, original_amount, discount_amount, coupon_id, coupon_snapshot_json,
+         currency, provider, status, is_test, guardian_verified_at,
          idempotency_key, created_at, updated_at
-       ) VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8, 'pending', $9, $10, $11, $12, $13)`,
+       ) VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8, $9, $10::jsonb, $11, $12, 'pending', $13, $14, $15, $16, $17)`,
       [
         orderId,
         orderNo,
         params.userId,
         product.id,
         JSON.stringify(product),
-        product.priceAmount,
+        finalAmount,
+        originalAmount,
+        discountAmount,
+        appliedCouponId,
+        couponSnapshot ? JSON.stringify(couponSnapshot) : null,
         product.currency,
         provider.id,
         provider.isTestOnly,
@@ -814,6 +1113,21 @@ async function grantEntitlementsForOrderTx(
 
   const balance = await recomputeUserBalanceTx(tx, order.userId);
 
+  // 쿠폰이 적용된 주문이면 결제 완료와 같은 트랜잭션에서 쿠폰을 사용 완료 처리한다
+  if (order.couponId) {
+    await tx.execute(
+      `UPDATE user_coupons
+       SET status = 'used', used_order_id = $2, used_at = $3, updated_at = $3
+       WHERE id = $1 AND user_id = $4 AND status = 'available'`,
+      [order.couponId, order.id, nowIso, order.userId]
+    );
+  }
+
+  const couponNote =
+    order.couponSnapshot && order.discountAmount && order.discountAmount > 0
+      ? ` (${order.couponSnapshot.couponName} ${order.couponSnapshot.discountPercent}% 할인)`
+      : "";
+
   await tx.execute(
     `INSERT INTO usage_ledger (
        id, user_id, delta_seconds, delta_calls, balance_after_seconds, balance_after_calls,
@@ -828,7 +1142,7 @@ async function grantEntitlementsForOrderTx(
       balance.availableCalls,
       order.id,
       ledgerIdemKey,
-      `${product.name} 결제 완료 지급`,
+      `${product.name} 결제 완료 지급${couponNote}`,
       order.isTest,
       nowIso,
     ]
@@ -907,6 +1221,21 @@ export async function confirmOrderPayment(params: {
   );
   if (Number(paidTodayRow?.total || 0) + initialOrder.amount >= DAILY_PURCHASE_LIMIT_KRW) {
     throw new Error("PRODUCT_DAILY_LIMIT_EXCEEDED");
+  }
+
+  // 쿠폰이 적용된 주문이면 PG 승인 요청 전에 쿠폰이 여전히 사용 가능한지 재확인 (다중 탭 중복 사용 방지)
+  if (initialOrder.couponId) {
+    const cpn = await db.queryOne<{ status: string; expires_at: string | Date; used_order_id: string | null }>(
+      "SELECT status, expires_at, used_order_id FROM user_coupons WHERE id = $1 AND user_id = $2",
+      [initialOrder.couponId, initialOrder.userId]
+    );
+    const validForThisOrder =
+      cpn &&
+      ((cpn.status === "available" && Date.parse(toIso(cpn.expires_at)) > Date.now()) ||
+        (cpn.status === "used" && cpn.used_order_id === initialOrder.id));
+    if (!validForThisOrder) {
+      throw new Error("COUPON_NO_LONGER_AVAILABLE");
+    }
   }
 
   // 토스 결제 키는 승인 요청 전에 먼저 남긴다. 토스는 승인했는데 응답 유실·DB 실패로 기록이 빠져도
@@ -2318,7 +2647,7 @@ export async function getUserCommerceSummary(params: {
 
   const db = await getDb();
 
-  const [entitlements, subscriptions, orders, payments, refunds, ledger, callSessions] =
+  const [entitlements, coupons, subscriptions, orders, payments, refunds, ledger, callSessions] =
     await Promise.all([
       db
         .query(
@@ -2330,6 +2659,7 @@ export async function getUserCommerceSummary(params: {
           [params.userId]
         )
         .then((rows) => rows.map(mapEntitlement)),
+      listUserCoupons(params.userId),
       db
         .query(
           `SELECT s.*, p.name AS product_name
@@ -2376,6 +2706,7 @@ export async function getUserCommerceSummary(params: {
     },
     balance,
     entitlements,
+    coupons,
     subscriptions,
     orders,
     payments,
@@ -3026,11 +3357,55 @@ export async function getAdminOverview(dataFilter: "all" | "live" | "test" = "al
   const totalApiCostKrw = callSessions.reduce((acc, c) => acc + c.estimatedApiCostKrw, 0);
   const liveCalls = { active: await countLiveCalls(db), max: getMaxConcurrentCalls() };
   const funnel = await getFunnelSummary(dataFilter);
+  const couponPolicy = await getSignupCouponPolicy(db);
+  let recentCoupons: UserCouponRecord[] = [];
+  let couponStats = { total: 0, available: 0, used: 0, expired: 0 };
+  try {
+    const nowIso = new Date().toISOString();
+    await db.execute(
+      `UPDATE user_coupons SET status = 'expired', updated_at = $1
+       WHERE status = 'available' AND expires_at <= $2`,
+      [nowIso, nowIso]
+    );
+    const [cpnRows, statRow] = await Promise.all([
+      db.query(
+        `SELECT c.*, u.email AS user_email
+         FROM user_coupons c
+         LEFT JOIN users u ON u.id = c.user_id
+         ORDER BY c.created_at DESC LIMIT 60`
+      ),
+      db.queryOne<{
+        total: string | number;
+        available: string | number;
+        used: string | number;
+        expired: string | number;
+      }>(
+        `SELECT
+           COUNT(*) AS total,
+           COUNT(*) FILTER (WHERE status = 'available') AS available,
+           COUNT(*) FILTER (WHERE status = 'used') AS used,
+           COUNT(*) FILTER (WHERE status = 'expired') AS expired
+         FROM user_coupons`
+      ),
+    ]);
+    recentCoupons = cpnRows.map(mapUserCoupon);
+    couponStats = {
+      total: Number(statRow?.total || 0),
+      available: Number(statRow?.available || 0),
+      used: Number(statRow?.used || 0),
+      expired: Number(statRow?.expired || 0),
+    };
+  } catch (err) {
+    if (!isMissingCouponTableError(err)) throw err;
+  }
 
   return {
     filter: dataFilter,
     liveCalls,
     funnel,
+    couponPolicy,
+    couponStats,
+    recentCoupons,
     mockPaymentAllowed: isMockPaymentAllowed(),
     metrics: {
       totalUsers: users.length,

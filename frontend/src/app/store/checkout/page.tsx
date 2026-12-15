@@ -15,13 +15,15 @@ import {
   Video,
   Receipt,
   Lock,
+  Ticket,
 } from "lucide-react";
 import { NorthPoleBackdrop } from "@/components/NorthPoleBackdrop";
 import { BusinessFooter } from "@/components/BusinessFooter";
 import { ParentGateModal } from "@/components/ParentGateModal";
 import { useSantaSession } from "@/context/SantaSessionContext";
+import { calculateCouponDiscount, getCouponRemainingDays } from "@/lib/coupons";
 import { SHOW_SUBSCRIPTIONS } from "@/lib/features";
-import { Order, PaymentProviderId, Product, UsageBalance } from "@/types/commerce";
+import { Order, PaymentProviderId, Product, UsageBalance, UserCouponRecord } from "@/types/commerce";
 
 type CheckoutStage =
   | "review"
@@ -152,6 +154,8 @@ function CheckoutContent() {
   const [guardianConfirmed, setGuardianConfirmed] = useState(false);
   const [showGate, setShowGate] = useState(false);
   const [isMember, setIsMember] = useState<boolean | null>(null);
+  const [availableCoupons, setAvailableCoupons] = useState<UserCouponRecord[]>([]);
+  const [selectedCouponId, setSelectedCouponId] = useState<string | null>(null);
 
   // 토스 주문서형 결제위젯 상태 (신용·체크카드, 간편결제, 계좌이체 등 수단 직접 선택)
   const [tossWidgetReady, setTossWidgetReady] = useState(false);
@@ -301,6 +305,29 @@ function CheckoutContent() {
         setIsMember(Boolean(data?.isMember));
         setUserEmail(typeof data?.email === "string" ? data.email : null);
         setPgCustomerKey(typeof data?.pgCustomerKey === "string" ? data.pgCustomerKey : null);
+        if (data?.isMember) {
+          return fetch("/api/commerce/coupons?available=1", { cache: "no-store" })
+            .then((cr) => (cr.ok ? cr.json() : null))
+            .then((cdata) => {
+              const coupons = Array.isArray(cdata?.coupons)
+                ? (cdata.coupons as UserCouponRecord[])
+                : [];
+              setAvailableCoupons(coupons);
+              if (coupons.length > 0) {
+                const best = [...coupons].sort(
+                  (a, b) =>
+                    b.discountPercent - a.discountPercent ||
+                    Date.parse(a.expiresAt) - Date.parse(b.expiresAt)
+                )[0];
+                setSelectedCouponId(best.id);
+              } else {
+                setSelectedCouponId(null);
+              }
+            })
+            .catch(() => {});
+        }
+        setAvailableCoupons([]);
+        setSelectedCouponId(null);
       })
       .catch(() => {
         setLoadError("주문 정보를 불러오지 못했어요. 네트워크를 확인한 뒤 다시 시도해 주세요.");
@@ -308,6 +335,18 @@ function CheckoutContent() {
       })
       .finally(() => setLoading(false));
   }, [productId, router, reloadKey]);
+
+  const selectedCoupon =
+    availableCoupons.find((c) => c.id === selectedCouponId) || null;
+  const pricing = calculateCouponDiscount(
+    product?.priceAmount || 0,
+    selectedCoupon?.discountPercent || 0
+  );
+  const finalAmount = pricing.finalAmount;
+  const finalAmountRef = useRef<number>(finalAmount);
+  useEffect(() => {
+    finalAmountRef.current = finalAmount;
+  }, [finalAmount]);
 
   const activeProviderObj = providers.find((p) => p.id === selectedProvider);
   const useEmbeddedTossWidget =
@@ -340,7 +379,7 @@ function CheckoutContent() {
         const widgets = window.TossPayments(pgClientKey).widgets({
           customerKey: pgCustomerKey || window.TossPayments.ANONYMOUS,
         });
-        await widgets.setAmount({ currency: product.currency, value: product.priceAmount });
+        await widgets.setAmount({ currency: product.currency, value: finalAmountRef.current });
         if (cancelled) return;
 
         const [mWidget, aWidget] = await Promise.all([
@@ -408,6 +447,14 @@ function CheckoutContent() {
     };
   }, [loading, stage, product, useEmbeddedTossWidget, pgClientKey, pgCustomerKey, isMember, widgetRetryKey]);
 
+  // 쿠폰 선택/해제로 최종 결제 금액이 바뀌면 토스 결제위젯 금액도 즉시 동기화한다
+  useEffect(() => {
+    if (!tossWidgetReady || !tossWidgetsRef.current || !product) return;
+    void tossWidgetsRef.current
+      .setAmount({ currency: product.currency, value: finalAmount })
+      .catch(() => {});
+  }, [tossWidgetReady, finalAmount, product]);
+
   const needsAutoRenewConsent = product ? product.billingCycle !== "none" : false;
   const pgReady = !useEmbeddedTossWidget || (tossWidgetReady && tossAgreed);
   const canSubmit =
@@ -454,7 +501,7 @@ function CheckoutContent() {
     }
 
     try {
-      // 1. 서버 주문 생성 (가격은 서버 DB 기준)
+      // 1. 서버 주문 생성 (가격·쿠폰 할인은 서버 DB 기준으로만 계산)
       const orderRes = await fetch("/api/payments/orders", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -462,7 +509,8 @@ function CheckoutContent() {
           productId: product.id,
           provider: selectedProvider,
           guardianVerified: true,
-          idempotencyKey: `chk_${product.id}_${Date.now()}`,
+          couponId: selectedCoupon?.id || undefined,
+          idempotencyKey: `chk_${product.id}_${selectedCoupon?.id || "none"}_${Date.now()}`,
         }),
       });
       const orderData = await orderRes.json();
@@ -491,6 +539,11 @@ function CheckoutContent() {
         if (keepWidgetMounted && tossWidgetsRef.current) {
           const returnUrl = `${window.location.origin}/store/checkout?productId=${encodeURIComponent(product.id)}`;
           try {
+            // 서버가 확정한 최종 할인 금액으로 결제 요청 직전 한 번 더 위젯 금액을 맞춘다
+            await tossWidgetsRef.current.setAmount({
+              currency: payload.currency,
+              value: payload.amount,
+            });
             await tossWidgetsRef.current.requestPayment({
               orderId: payload.orderId,
               orderName: payload.orderName,
@@ -663,11 +716,16 @@ function CheckoutContent() {
                   <p className="text-xs text-[#C9C1B0] mt-0.5">{product.subtitle}</p>
                 </div>
                 <div className="text-right shrink-0">
+                  {pricing.discountAmount > 0 && (
+                    <div className="text-xs text-[#C9C1B0]/70 line-through tabular-nums">
+                      {product.priceAmount.toLocaleString("ko-KR")}원
+                    </div>
+                  )}
                   <div className="text-lg font-extrabold text-[#EDD18B] tabular-nums">
-                    {product.priceAmount.toLocaleString("ko-KR")}원
+                    {finalAmount.toLocaleString("ko-KR")}원
                   </div>
                   <div className="text-[10px] text-[#C9C1B0]">
-                    최종 결제금액
+                    {pricing.discountAmount > 0 ? `${pricing.discountPercent}% 쿠폰 적용` : "최종 결제금액"}
                   </div>
                 </div>
               </div>
@@ -680,6 +738,24 @@ function CheckoutContent() {
                     {product.grantCallCount > 0 ? ` (${product.grantCallCount}회)` : ""}
                   </span>
                 </div>
+                {pricing.discountAmount > 0 && selectedCoupon && (
+                  <>
+                    <div className="flex justify-between">
+                      <span className="text-[#C9C1B0]">상품 원가</span>
+                      <span className="font-medium text-[#C9C1B0] tabular-nums">
+                        {product.priceAmount.toLocaleString("ko-KR")}원
+                      </span>
+                    </div>
+                    <div className="flex justify-between gap-2">
+                      <span className="text-emerald-300 truncate">
+                        쿠폰 할인 ({selectedCoupon.couponName} · {selectedCoupon.discountPercent}%)
+                      </span>
+                      <span className="font-bold text-emerald-300 tabular-nums shrink-0">
+                        -{pricing.discountAmount.toLocaleString("ko-KR")}원
+                      </span>
+                    </div>
+                  </>
+                )}
                 {SHOW_SUBSCRIPTIONS && product.billingCycle !== "none" && (
                   <div className="flex justify-between">
                     <span className="text-[#C9C1B0]">결제 주기 / 갱신</span>
@@ -716,6 +792,84 @@ function CheckoutContent() {
                 산타와 실제로 대화한 시간만 초 단위로 차감돼요.
               </p>
             </section>
+
+            {/* 보유 할인 쿠폰 선택 (신규 가입 환영 쿠폰 등) */}
+            {isMember === true && availableCoupons.length > 0 && (
+              <section className="rounded-[20px] bg-[#121C30]/95 border border-[#DFBC68]/35 p-4 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="text-xs font-semibold text-[#F7F2E7] flex items-center gap-1.5">
+                    <Ticket className="w-4 h-4 text-[#DFBC68]" />
+                    <span>할인 쿠폰 적용</span>
+                  </h2>
+                  <span className="text-[11px] font-semibold text-[#EDD18B]">
+                    사용 가능 {availableCoupons.length}장
+                  </span>
+                </div>
+
+                <div className="space-y-2">
+                  {availableCoupons.map((cpn) => {
+                    const isSelected = selectedCouponId === cpn.id;
+                    const preview = calculateCouponDiscount(
+                      product.priceAmount,
+                      cpn.discountPercent
+                    );
+                    const daysLeft = getCouponRemainingDays(cpn.expiresAt);
+                    const expDateLabel = new Date(cpn.expiresAt).toLocaleDateString("ko-KR", {
+                      timeZone: "Asia/Seoul",
+                      month: "long",
+                      day: "numeric",
+                    });
+                    return (
+                      <button
+                        key={cpn.id}
+                        type="button"
+                        onClick={() => setSelectedCouponId(cpn.id)}
+                        className={`w-full p-3 rounded-xl border text-left transition cursor-pointer flex items-center justify-between gap-3 ${
+                          isSelected
+                            ? "bg-[#DFBC68]/15 border-[#DFBC68]"
+                            : "bg-[#0A1120] border-white/10 hover:border-[#DFBC68]/40"
+                        }`}
+                      >
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="text-xs font-bold text-[#F7F2E7] truncate">
+                              {cpn.couponName}
+                            </span>
+                            <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-[#DFBC68]/20 text-[#F2DA9A]">
+                              {cpn.discountPercent}% OFF
+                            </span>
+                          </div>
+                          <div className="text-[10.5px] text-[#C9C1B0]">
+                            {expDateLabel}까지 사용 가능
+                            {daysLeft > 0 ? ` (D-${daysLeft})` : ""}
+                          </div>
+                        </div>
+                        <div className="text-right shrink-0">
+                          <div className="text-xs font-bold text-emerald-300 tabular-nums">
+                            -{preview.discountAmount.toLocaleString("ko-KR")}원
+                          </div>
+                          <div className="text-[10px] text-[#C9C1B0]">
+                            {isSelected ? "적용 중 ✓" : "선택하기"}
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })}
+
+                  <button
+                    type="button"
+                    onClick={() => setSelectedCouponId(null)}
+                    className={`w-full py-2 px-3 rounded-xl border text-xs font-medium text-left transition cursor-pointer ${
+                      selectedCouponId === null
+                        ? "bg-white/10 border-white/30 text-[#F7F2E7]"
+                        : "bg-[#0A1120]/60 border-white/10 text-[#C9C1B0] hover:text-[#F7F2E7]"
+                    }`}
+                  >
+                    쿠폰 적용 안 함 ({product.priceAmount.toLocaleString("ko-KR")}원 결제)
+                  </button>
+                </div>
+              </section>
+            )}
 
             {/* 회원 로그인 확인 (구매한 시간을 계정에 보관하기 위해 결제는 회원만 가능) */}
             {isMember === false && (
@@ -943,8 +1097,8 @@ function CheckoutContent() {
                     {submitting
                       ? "결제창을 여는 중..."
                       : selectedProvider === "mock"
-                      ? `${product.priceAmount.toLocaleString("ko-KR")}원 테스트 결제 승인`
-                      : `${product.priceAmount.toLocaleString("ko-KR")}원 결제하기`}
+                      ? `${finalAmount.toLocaleString("ko-KR")}원 테스트 결제 승인`
+                      : `${finalAmount.toLocaleString("ko-KR")}원 결제하기`}
                   </span>
                 </button>
 
@@ -1025,8 +1179,26 @@ function CheckoutContent() {
                   <span className="text-[#C9C1B0]">주문번호</span>
                   <span className="font-mono text-[#F7F2E7] select-text">{resultOrder.orderNo}</span>
                 </div>
+                {resultOrder.discountAmount && resultOrder.discountAmount > 0 && (
+                  <>
+                    <div className="flex justify-between">
+                      <span className="text-[#C9C1B0]">상품 원가</span>
+                      <span className="text-[#C9C1B0] line-through tabular-nums">
+                        {(resultOrder.originalAmount || resultOrder.amount + resultOrder.discountAmount).toLocaleString("ko-KR")}원
+                      </span>
+                    </div>
+                    <div className="flex justify-between gap-2">
+                      <span className="text-emerald-300 truncate">
+                        쿠폰 할인{resultOrder.couponSnapshot ? ` (${resultOrder.couponSnapshot.couponName} · ${resultOrder.couponSnapshot.discountPercent}%)` : ""}
+                      </span>
+                      <span className="font-bold text-emerald-300 tabular-nums shrink-0">
+                        -{resultOrder.discountAmount.toLocaleString("ko-KR")}원
+                      </span>
+                    </div>
+                  </>
+                )}
                 <div className="flex justify-between">
-                  <span className="text-[#C9C1B0]">결제 금액</span>
+                  <span className="text-[#C9C1B0]">최종 결제 금액</span>
                   <span className="font-bold text-[#EDD18B]">
                     {resultOrder.amount.toLocaleString("ko-KR")}원
                   </span>

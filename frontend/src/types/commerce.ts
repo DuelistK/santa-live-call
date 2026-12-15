@@ -73,6 +73,12 @@ export interface Product {
   updatedAt: string;
 }
 
+export interface OrderCouponSnapshot {
+  id: string;
+  couponName: string;
+  discountPercent: number;
+}
+
 export interface Order {
   id: string;
   orderNo: string;
@@ -80,6 +86,10 @@ export interface Order {
   productId: string;
   productSnapshot: Partial<Product>;
   amount: number;
+  originalAmount?: number;
+  discountAmount?: number;
+  couponId?: string | null;
+  couponSnapshot?: OrderCouponSnapshot | null;
   currency: string;
   provider: PaymentProviderId;
   status: OrderStatus;
@@ -88,6 +98,37 @@ export interface Order {
   idempotencyKey: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface CouponPolicy {
+  id: string;
+  enabled: boolean;
+  couponName: string;
+  discountPercent: number;
+  validDays: number;
+  updatedBy: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type UserCouponStatus = "available" | "used" | "expired" | "revoked";
+
+export interface UserCouponRecord {
+  id: string;
+  userId: string;
+  policyId: string | null;
+  sourceType: "signup_welcome" | "admin_grant";
+  couponName: string;
+  discountPercent: number;
+  status: UserCouponStatus;
+  issuedAt: string;
+  expiresAt: string;
+  usedOrderId: string | null;
+  usedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+  /** 관리자 콘솔 목록 표시용 */
+  userEmail?: string | null;
 }
 
 export interface PaymentRecord {
@@ -267,6 +308,7 @@ export interface UserCommerceSummary {
   };
   balance: UsageBalance;
   entitlements: EntitlementRecord[];
+  coupons: UserCouponRecord[];
   subscriptions: SubscriptionRecord[];
   orders: Order[];
   payments: PaymentRecord[];

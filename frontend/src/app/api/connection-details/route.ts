@@ -54,6 +54,7 @@ export async function POST(req: NextRequest) {
                   .map((g) => cleanNoteText(g, "", 30))
                   .filter(Boolean)
               : [],
+            nextCallHook: cleanNoteText(rawMem.nextCallHook, "", 160),
             stampsCollected: Math.max(0, Math.min(99, Math.floor(Number(rawMem.stampsCollected) || 0))),
           }
         : undefined;
@@ -171,6 +172,9 @@ export async function POST(req: NextRequest) {
       attributes.lastGifts = (metadata.previousMemory.lastGifts || []).join(
         ", "
       );
+      if (metadata.previousMemory.nextCallHook) {
+        attributes.nextCallHook = metadata.previousMemory.nextCallHook;
+      }
       attributes.stampsCollected = String(
         metadata.previousMemory.stampsCollected || 0
       );
