@@ -13,10 +13,12 @@ import {
   AlertCircle,
   ExternalLink,
   X,
+  Ticket,
 } from "lucide-react";
 import { NorthPoleBackdrop } from "@/components/NorthPoleBackdrop";
 import { BusinessFooter } from "@/components/BusinessFooter";
 import { useSantaSession } from "@/context/SantaSessionContext";
+import { getCouponRemainingDays } from "@/lib/coupons";
 import { SHOW_SUBSCRIPTIONS } from "@/lib/features";
 import { SubscriptionRecord, UserCommerceSummary } from "@/types/commerce";
 
@@ -36,10 +38,13 @@ function formatDate(iso: string | null | undefined): string {
 
 const LEDGER_REASON_LABELS: Record<string, string> = {
   purchase_grant: "이용권 충전",
+  subscription_renewal: "구독 이용권 갱신 지급",
   subscription_grant: "구독 이용권 지급",
   welcome_grant: "첫 로그인 체험 시간",
+  call_deduction: "영상통화 사용",
   call_deduct: "영상통화 사용",
   refund_revoke: "환불로 이용권 회수",
+  expiry_revoke: "유효기간 만료",
   expire_revoke: "유효기간 만료",
   admin_adjust: "이용권 조정",
 };
@@ -391,6 +396,67 @@ export default function StoreAccountPage() {
               )}
             </section>
 
+            {/* 1-b. 보유 할인 쿠폰 */}
+            {(summary.coupons || []).length > 0 && (
+              <section className="rounded-[22px] bg-[#121C30]/95 border border-[#DFBC68]/25 p-4 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="text-xs font-bold text-[#F7F2E7] flex items-center gap-1.5">
+                    <Ticket className="w-4 h-4 text-[#DFBC68]" />
+                    <span>보유 할인 쿠폰</span>
+                  </h2>
+                  <Link
+                    href="/store"
+                    className="text-[11px] font-semibold text-[#EDD18B] hover:underline"
+                  >
+                    이용권에 적용하기
+                  </Link>
+                </div>
+
+                <div className="space-y-2">
+                  {(summary.coupons || []).map((cpn) => {
+                    const isAvail = cpn.status === "available";
+                    const daysLeft = getCouponRemainingDays(cpn.expiresAt);
+                    return (
+                      <div
+                        key={cpn.id}
+                        className={`rounded-xl border p-3 flex items-center justify-between gap-2 text-xs ${
+                          isAvail
+                            ? "bg-[#0A1120] border-[#DFBC68]/35"
+                            : "bg-[#0A1120]/60 border-white/10 opacity-70"
+                        }`}
+                      >
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="flex items-center gap-1.5">
+                            <span className="font-bold text-[#F2DA9A] tabular-nums shrink-0">
+                              {cpn.discountPercent}% OFF
+                            </span>
+                            <span className="font-semibold text-[#F7F2E7] truncate">
+                              {cpn.couponName}
+                            </span>
+                          </div>
+                          <div className="text-[10.5px] text-[#C9C1B0]">
+                            만료 {formatDate(cpn.expiresAt)}
+                            {isAvail && daysLeft > 0 ? ` (D-${daysLeft})` : ""}
+                          </div>
+                        </div>
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-semibold whitespace-nowrap shrink-0 ${
+                            isAvail
+                              ? "bg-emerald-500/20 text-emerald-300"
+                              : cpn.status === "used"
+                              ? "bg-sky-500/20 text-sky-300"
+                              : "bg-white/10 text-[#C9C1B0]"
+                          }`}
+                        >
+                          {isAvail ? "사용 가능" : cpn.status === "used" ? "사용 완료" : "만료"}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+            )}
+
             {/* 2. 구독 관리 (SHOW_SUBSCRIPTIONS가 false면 숨김) */}
             {SHOW_SUBSCRIPTIONS && (
             <section className="rounded-[22px] bg-[#121C30]/95 border border-[#F6E8C6]/10 p-4 space-y-3">
@@ -539,10 +605,18 @@ export default function StoreAccountPage() {
                         <span className="font-semibold text-[#F7F2E7] truncate">
                           {ord.productSnapshot?.name || ord.productId}
                         </span>
-                        <span className="text-[11px] font-bold text-[#EDD18B] shrink-0">
+                        <span className="text-[11px] font-bold text-[#EDD18B] shrink-0 tabular-nums">
                           {ord.amount.toLocaleString("ko-KR")}원
                         </span>
                       </div>
+                      {ord.discountAmount && ord.discountAmount > 0 ? (
+                        <div className="text-[10px] text-emerald-300">
+                          쿠폰 할인 -{ord.discountAmount.toLocaleString("ko-KR")}원
+                          {ord.couponSnapshot
+                            ? ` (${ord.couponSnapshot.couponName} · ${ord.couponSnapshot.discountPercent}%)`
+                            : ""}
+                        </div>
+                      ) : null}
                       <div className="flex items-center justify-between text-[10px] text-[#C9C1B0]">
                         <span>
                           {ord.orderNo} · {formatDate(ord.createdAt)}

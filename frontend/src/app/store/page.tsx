@@ -546,8 +546,9 @@ function StoreContent() {
                 <img
                   src={productImageFor(product)}
                   alt={`${product.name} 대표 이미지`}
-                  className="w-full h-36 object-cover object-center rounded-[16px] border border-white/10"
-                  loading="lazy"
+                  className="w-full h-36 object-cover object-center rounded-[16px] bg-[#0A1120] border border-white/10"
+                  loading="eager"
+                  decoding="async"
                 />
                 <div className="flex items-start justify-between gap-3">
                   <div className="space-y-1 min-w-0">

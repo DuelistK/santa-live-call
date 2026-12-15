@@ -17,10 +17,18 @@ function sendOncePerDay(step: FunnelClientStep) {
     const steps = saved.day === today && Array.isArray(saved.steps) ? saved.steps : [];
     if (steps.includes(step)) return;
     localStorage.setItem(STORAGE_KEY, JSON.stringify({ day: today, steps: [...steps, step] }));
+    const payload = JSON.stringify({ step });
+    if (typeof navigator !== "undefined" && typeof navigator.sendBeacon === "function") {
+      const sent = navigator.sendBeacon(
+        "/api/funnel",
+        new Blob([payload], { type: "application/json" })
+      );
+      if (sent) return;
+    }
     void fetch("/api/funnel", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ step }),
+      body: payload,
       keepalive: true,
     }).catch(() => {});
   } catch {

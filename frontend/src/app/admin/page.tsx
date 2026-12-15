@@ -39,6 +39,7 @@ import {
   UserCouponRecord,
 } from "@/types/commerce";
 import { calculateCouponDiscount } from "@/lib/coupons";
+import { SHOW_SUBSCRIPTIONS } from "@/lib/features";
 
 interface AdminUserRow {
   id: string;
@@ -1695,7 +1696,7 @@ export default function AdminPage() {
                                 key={pct}
                                 type="button"
                                 onClick={() => setCouponDiscount(String(pct))}
-                                className={`px-2 py-0.5 rounded-md text-[10.5px] font-semibold cursor-pointer border transition ${
+                                className={`px-1.5 py-0.5 rounded-md text-[10.5px] font-semibold cursor-pointer border transition ${
                                   Number(couponDiscount) === pct
                                     ? "bg-[#DFBC68] text-[#0E1628] border-[#DFBC68]"
                                     : "bg-[#080F1E] text-[#C9C1B0] border-white/10 hover:border-[#DFBC68]/40"
@@ -1745,13 +1746,15 @@ export default function AdminPage() {
                       </div>
 
                       {/* 현재 판매 상품 기준 실시간 할인 금액 미리보기 */}
-                      {activeProducts.length > 0 && (
+                      {activeProducts.filter((p) => SHOW_SUBSCRIPTIONS || p.productType !== "subscription").length > 0 && (
                         <div className="rounded-xl bg-[#080F1E] border border-white/10 p-3 space-y-2">
                           <div className="text-[11px] font-semibold text-[#EDD18B]">
                             현재 판매 상품 적용 시 예상 결제 금액 ({Math.min(90, Math.max(1, Number(couponDiscount) || 0))}% 할인)
                           </div>
                           <div className="space-y-1.5">
-                            {activeProducts.map((p) => {
+                            {activeProducts
+                              .filter((p) => SHOW_SUBSCRIPTIONS || p.productType !== "subscription")
+                              .map((p) => {
                               const calc = calculateCouponDiscount(
                                 p.priceAmount,
                                 Number(couponDiscount) || 0
@@ -1886,7 +1889,7 @@ export default function AdminPage() {
                                   </td>
                                   <td className="py-3 px-3 align-top">
                                     <span
-                                      className={`inline-flex px-2 py-0.5 rounded-full text-[10.5px] font-semibold border ${statusBadge.cls}`}
+                                      className={`inline-flex px-2 py-0.5 rounded-full text-[10.5px] font-semibold border whitespace-nowrap ${statusBadge.cls}`}
                                     >
                                       {statusBadge.label}
                                     </span>

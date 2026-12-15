@@ -1765,6 +1765,9 @@ export default function HomePage() {
       ============================================================ */}
       {isSheetOpen && (
         <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="부모님 비밀 산타 수첩"
           className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 backdrop-blur-md transition-opacity"
           onClick={() => setIsSheetOpen(false)}
         >

@@ -247,9 +247,12 @@ export default function LettersPage() {
           </div>
         )}
 
-        {/* 로딩 중 스켈레톤 / 오류 재시도 / 남은 편지 잠금 / 작성 폼 */}
+        {/* 로딩 중 안내 / 오류 재시도 / 남은 편지 잠금 / 작성 폼 */}
         {!loaded ? (
-          <div className="h-44 rounded-[22px] bg-[#121C30]/60 border border-white/5 animate-pulse" />
+          <div className="h-44 rounded-[22px] bg-[#121C30]/80 border border-[#DFBC68]/15 flex flex-col items-center justify-center gap-2 text-xs text-[#C9C1B0]">
+            <Sparkles className="w-5 h-5 text-[#DFBC68] animate-pulse" />
+            <span>북극 우체통을 불러오고 있어요...</span>
+          </div>
         ) : loadError ? (
           <section className="rounded-[22px] bg-[#121C30]/95 border border-red-400/30 p-5 space-y-3 text-center">
             <p className="text-xs text-red-200">{loadError}</p>

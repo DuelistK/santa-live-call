@@ -114,8 +114,9 @@ export function HabitStampModal({
 
   if (!open) return null;
 
+  const cleanName = childName.trim();
   const displayName =
-    childName && childName !== "우리 아이" ? `${childName} 어린이` : "우리 아이";
+    cleanName && cleanName !== "우리 아이" ? `${cleanName} 어린이` : "우리 아이";
   const count = stamps.length;
   const isCompleted = count >= 5;
 
@@ -159,6 +160,9 @@ export function HabitStampModal({
 
   return (
     <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={`${displayName}의 칭찬 도장판`}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-md px-5 select-none"
       onClick={onClose}
     >
