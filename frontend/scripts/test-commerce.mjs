@@ -814,6 +814,21 @@ async function run() {
     });
     assert.equal(failRes.json.balance.availableSeconds, initBal);
 
+    // 8-a2. 산타 미응답(통화 서버 미접속)도 0초 차감이고 종료 이유가 남아야 함
+    const noAnswer = await api("/api/connection-details", {
+      method: "POST",
+      userId: callUser,
+      body: { childName: "서윤", avatarProvider: "loop" },
+    });
+    const noAnswerRes = await api(`/api/call-sessions/${noAnswer.json.callSessionId}/event`, {
+      method: "POST",
+      userId: callUser,
+      body: { event: "failed", reason: "santa_no_answer" },
+    });
+    assert.equal(noAnswerRes.status, 200);
+    assert.equal(noAnswerRes.json.balance.availableSeconds, initBal);
+    assert.equal(noAnswerRes.json.session.endReason, "santa_no_answer");
+
     // 8-b. 통화 시작 + 타인 세션 종료 차단(404) + 동시 통화 차단(409)
     const conn1 = await api("/api/connection-details", {
       method: "POST",

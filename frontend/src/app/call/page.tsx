@@ -516,6 +516,9 @@ function LiveKitActiveStage({
 /** 산타가 다른 친구와 통화 중일 때 자동으로 다시 거는 간격(초) */
 const BUSY_RETRY_SEC = 20;
 
+/** 연결 뒤 산타 목소리를 기다리는 시간(초). 실시간 아바타는 준비에 최대 17초쯤 걸려 더 기다린다 */
+const SANTA_ANSWER_TIMEOUT_SEC = { loop: 20, avatar: 30 };
+
 export default function CallPage() {
   const router = useRouter();
   const {
@@ -540,7 +543,12 @@ export default function CallPage() {
   const [connDetails, setConnDetails] = useState<ConnectionDetailsResponse | null>(null);
   const [connectionError, setConnectionError] = useState<string | null>(null);
   const [accessBlock, setAccessBlock] = useState<{
-    code: "INSUFFICIENT_BALANCE" | "CONCURRENT_CALL_ACTIVE" | "LOGIN_REQUIRED_FOR_CALL" | "SANTA_BUSY";
+    code:
+      | "INSUFFICIENT_BALANCE"
+      | "CONCURRENT_CALL_ACTIVE"
+      | "LOGIN_REQUIRED_FOR_CALL"
+      | "SANTA_BUSY"
+      | "SANTA_NO_ANSWER";
     message: string;
   } | null>(null);
   const [busyRetryIn, setBusyRetryIn] = useState(BUSY_RETRY_SEC);
@@ -552,6 +560,8 @@ export default function CallPage() {
 
   const callSessionIdRef = useRef<string | null>(null);
   const conversationStartedSentRef = useRef(false);
+  // 이번 통화에서 산타 대사가 한 번이라도 도착했는지
+  const santaHeardRef = useRef(false);
   const sessionSettledRef = useRef(false);
   const warningShownRef = useRef<{ w60: boolean; w30: boolean }>({ w60: false, w30: false });
 
@@ -603,7 +613,6 @@ export default function CallPage() {
   const initialTokenFetchedRef = useRef(false);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const recordedChunksRef = useRef<Blob[]>([]);
-  const farewellPendingRef = useRef(false);
   const endCallFnRef = useRef<() => void>(() => {});
 
   // 캔버스 렌더링 루프에서 최신 상태를 참조하기 위한 Ref
@@ -640,7 +649,10 @@ export default function CallPage() {
   );
 
   // 발신 연결 중일 때 부드러운 전화 연결음 재생 (걸려온 전화를 받은 뒤에는 생략)
-  useOutgoingDialTone(callPhase === "dialing" && !isIncomingCall, ringMuted);
+  useOutgoingDialTone(
+    callPhase === "dialing" && !isIncomingCall && accessBlock?.code !== "SANTA_NO_ANSWER",
+    ringMuted
+  );
   useIncomingRingtone(callPhase === "ringing", ringMuted);
 
   // 홈의 '먼저 전화 걸려오기'는 /call?incoming=초, 이브 예약 전화는 /call?incomingAt=시각(epoch ms)로 진입.
@@ -841,6 +853,7 @@ export default function CallPage() {
       const data = (await res.json()) as ConnectionDetailsResponse;
       callSessionIdRef.current = data.callSessionId || null;
       conversationStartedSentRef.current = false;
+      santaHeardRef.current = false;
       sessionSettledRef.current = false;
       warningShownRef.current = { w60: false, w30: false };
       if (typeof data.remainingSeconds === "number") {
@@ -1014,6 +1027,26 @@ export default function CallPage() {
       sendSessionEvent("conversation_started");
     }
   }, [callPhase, santaSpeaking, connDetails?.demoMode, sendSessionEvent]);
+
+  // 산타(통화 서버)가 들어오지 않거나 말을 하지 않으면, 조용한 화면에 아이를 두지 않고 다시 걸도록 안내한다.
+  // 대화 시작 전이라 통화 시간은 차감되지 않는다.
+  useEffect(() => {
+    if (callPhase !== "connected" || !connDetails || connDetails.demoMode) return;
+    const waitSec =
+      avatarMode === "loop" ? SANTA_ANSWER_TIMEOUT_SEC.loop : SANTA_ANSWER_TIMEOUT_SEC.avatar;
+    const timer = setTimeout(() => {
+      if (conversationStartedSentRef.current || santaHeardRef.current || sessionSettledRef.current) return;
+      // 산타 소리는 오는데 브라우저가 재생을 막은 경우는 화면의 '목소리 켜기' 버튼으로 해결한다
+      if (audioPlaybackBlocked && remoteAudioTracksRef.current.length > 0) return;
+      sessionSettledRef.current = true;
+      void sendSessionEvent("failed", "santa_no_answer");
+      setConnDetails(null);
+      setElapsedSec(0);
+      setCallPhase("dialing");
+      setAccessBlock({ code: "SANTA_NO_ANSWER", message: "" });
+    }, waitSec * 1000);
+    return () => clearTimeout(timer);
+  }, [callPhase, connDetails, avatarMode, audioPlaybackBlocked, sendSessionEvent]);
 
   // 비정상 종료(브라우저 닫기/새로고침) 시 sendBeacon으로 서버 측 사용량 정산
   useEffect(() => {
@@ -1866,6 +1899,8 @@ export default function CallPage() {
 
       if (speaker === "child") {
         setInterimChildText("");
+      } else {
+        santaHeardRef.current = true;
       }
 
       const currentElapsed = latestStateRef.current.elapsedSec;
@@ -1884,51 +1919,7 @@ export default function CallPage() {
           },
         ];
       });
-
-      const farewellKeywords = [
-        "안녕히 계세요",
-        "안녕히 가세요",
-        "안녕히계세요",
-        "안녕히가세요",
-        "다음에 만나",
-        "다음에 또 만나",
-        "나중에 만나",
-        "또 만나요",
-        "끊을게",
-        "끊어주",
-        "끊어 주",
-        "먼저 끊",
-        "빠이빠이",
-        "바이바이",
-        "잘 가요",
-        "잘가요",
-      ];
-
-      if (speaker === "child") {
-        if (farewellKeywords.some((kw) => text.includes(kw))) {
-          farewellPendingRef.current = true;
-        }
-      } else {
-        // LiveKit에서 assistant의 conversation_item_added는 발화 재생 완료 시점에 도착하므로
-        // 여기서 setSantaSpeaking(true) + 타이머를 걸면 루프 영상이 중간에 튀는 원인이 됩니다.
-        // 작별 인사가 완료된 경우 부드럽게 통화를 자동 종료합니다.
-        const isClosingSantaLine =
-          !text.includes("?") &&
-          ((text.includes("메리 크리스마스") &&
-            (text.includes("또 만나") ||
-              text.includes("안녕") ||
-              text.includes("끊어야") ||
-              text.includes("썰매 점검"))) ||
-            text.includes("전화를 끊어야") ||
-            text.includes("안녕히 계세요"));
-
-        if (farewellPendingRef.current || isClosingSantaLine) {
-          farewellPendingRef.current = false;
-          setTimeout(() => {
-            endCallFnRef.current();
-          }, 1500);
-        }
-      }
+      // 통화를 끝낼지는 통화 서버(agent.py의 HangupPlanner)만 판단해 'santa-end-call'로 알려 준다.
     },
     [avatarMode]
   );
@@ -2091,6 +2082,7 @@ export default function CallPage() {
     const needsLogin = accessBlock.code === "LOGIN_REQUIRED_FOR_CALL";
     const isBalanceShort = accessBlock.code === "INSUFFICIENT_BALANCE" || needsLogin;
     const isBusy = accessBlock.code === "SANTA_BUSY";
+    const isNoAnswer = accessBlock.code === "SANTA_NO_ANSWER";
     return (
       <div className="relative flex-1 w-full h-full bg-[#0A1120] text-[#F7F2E7] overflow-hidden flex flex-col items-center justify-center px-7 text-center select-none">
         <div className="pointer-events-none absolute top-1/3 w-72 h-72 rounded-full bg-[#DFBC68]/12 blur-[90px]" />
@@ -2106,6 +2098,8 @@ export default function CallPage() {
             <h1 className="font-story text-xl font-bold text-[#F7F2E7] leading-snug">
               {isBusy
                 ? "산타할아버지가 다른 친구와 통화 중이에요"
+                : isNoAnswer
+                ? "산타할아버지가 전화벨 소리를 못 들었나 봐요"
                 : isBalanceShort
                 ? "산타할아버지가 잠시 루돌프를 돌보고 있어요"
                 : "이미 산타와 연결된 통화가 있어요"}
@@ -2115,6 +2109,8 @@ export default function CallPage() {
                 ? busyRetryIn > 0
                   ? `조금만 기다리면 차례가 와요. ${busyRetryIn}초 뒤에 다시 걸어 볼게요.`
                   : "산타할아버지께 다시 전화를 걸고 있어요."
+                : isNoAnswer
+                ? "잠시 후 다시 걸어 볼까요? 통화 시간은 줄어들지 않았어요."
                 : needsLogin
                 ? "보호자님께 화면을 보여주세요. 보호자님이 로그인하고 이용권을 준비하면 산타와 통화할 수 있어요."
                 : isBalanceShort
@@ -2145,7 +2141,7 @@ export default function CallPage() {
                 className="w-full h-12 rounded-full bg-[#DFBC68] hover:bg-[#e8ca7e] text-[#0E1628] font-semibold text-xs flex items-center justify-center gap-1.5 transition cursor-pointer"
               >
                 <RefreshCw className="w-3.5 h-3.5" />
-                <span>{isBusy ? "지금 다시 걸기" : "다시 연결 확인하기"}</span>
+                <span>{isBusy ? "지금 다시 걸기" : isNoAnswer ? "다시 걸기" : "다시 연결 확인하기"}</span>
               </button>
             )}
             <button

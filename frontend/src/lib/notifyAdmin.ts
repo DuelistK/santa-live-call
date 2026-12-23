@@ -30,11 +30,6 @@ function formatKstNow(): string {
 export async function notifyAdminRefundRequested(
   payload: RefundRequestEmailPayload
 ): Promise<{ sent: boolean; skipped?: string }> {
-  const toEmail = (process.env.ADMIN_NOTIFY_EMAIL || "support@santaring.app").trim();
-  const resendKey = (process.env.RESEND_API_KEY || "").trim();
-  const fromEmail = (
-    process.env.ADMIN_NOTIFY_FROM || "SantaRing <onboarding@resend.dev>"
-  ).trim();
   const siteUrl = (
     process.env.BUSINESS_SITE_URL ||
     process.env.NEXT_PUBLIC_SITE_URL ||
@@ -82,9 +77,46 @@ export async function notifyAdminRefundRequested(
     </div>
   `.trim();
 
+  return sendAdminEmail({ subject, text: plainText, html, logLabel: `orderNo=${payload.orderNo}, refundId=${payload.refundId}` });
+}
+
+/** 산타(통화 서버)가 전화를 받지 않았을 때 관리자에게 알린다. 아이·보호자 정보는 넣지 않는다 */
+export async function notifyAdminSantaNoAnswer(
+  sessionId: string
+): Promise<{ sent: boolean; skipped?: string }> {
+  const text = [
+    "산타가 전화를 받지 않아 통화가 시작되지 못했습니다. (통화 시간 미차감)",
+    "",
+    `- 통화 세션: ${sessionId}`,
+    `- 발생 시각(KST): ${formatKstNow()}`,
+    "",
+    "통화 서버(LiveKit Agent)가 켜져 있는지, 음성·대화 AI 업체에 장애가 없는지 확인해 주세요.",
+    "같은 문제가 이어지는 동안에는 메일을 다시 보내지 않습니다.",
+  ].join("\n");
+  return sendAdminEmail({
+    subject: "[산타링] 산타가 전화를 받지 않습니다 — 통화 서버 확인 필요",
+    text,
+    html: `<pre style="font-family: sans-serif; white-space: pre-wrap;">${escapeHtml(text)}</pre>`,
+    logLabel: `santa_no_answer, session=${sessionId}`,
+  });
+}
+
+async function sendAdminEmail(params: {
+  subject: string;
+  text: string;
+  html: string;
+  logLabel: string;
+}): Promise<{ sent: boolean; skipped?: string }> {
+  const { subject, text, html, logLabel } = params;
+  const toEmail = (process.env.ADMIN_NOTIFY_EMAIL || "support@santaring.app").trim();
+  const resendKey = (process.env.RESEND_API_KEY || "").trim();
+  const fromEmail = (
+    process.env.ADMIN_NOTIFY_FROM || "SantaRing <onboarding@resend.dev>"
+  ).trim();
+
   if (!resendKey || resendKey.startsWith("your_")) {
     console.warn(
-      `[notifyAdmin] RESEND_API_KEY 미설정 — ${toEmail} 메일 알림 건너뜀 (orderNo=${payload.orderNo}, refundId=${payload.refundId})`
+      `[notifyAdmin] RESEND_API_KEY 미설정 — ${toEmail} 메일 알림 건너뜀 (${logLabel})`
     );
     return { sent: false, skipped: "RESEND_API_KEY_NOT_CONFIGURED" };
   }
@@ -103,7 +135,7 @@ export async function notifyAdminRefundRequested(
           from: fromEmail,
           to: [toEmail],
           subject,
-          text: plainText,
+          text,
           html,
         }),
         signal: controller.signal,

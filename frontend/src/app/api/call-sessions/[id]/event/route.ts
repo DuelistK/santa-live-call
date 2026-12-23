@@ -1,8 +1,9 @@
 // 영상통화 진행 중 PostgreSQL 서버 기준 시간 측정, 하트비트, 60/30초 안내, 연결 실패 미차감 및 종료 정산 API
-import { NextRequest, NextResponse } from "next/server";
+import { after, NextRequest, NextResponse } from "next/server";
 import { attachSessionCookie, getExistingSessionUser } from "@/lib/auth";
 import { DatabaseError } from "@/lib/db";
-import { recordCallSessionEvent } from "@/lib/payments/service";
+import { notifyAdminSantaNoAnswer } from "@/lib/notifyAdmin";
+import { hasRecentSantaNoAnswer, recordCallSessionEvent } from "@/lib/payments/service";
 
 export async function POST(
   req: NextRequest,
@@ -36,6 +37,17 @@ export async function POST(
       reason: body.reason,
       testElapsedOverrideSeconds: body.testElapsedOverrideSeconds,
     });
+
+    if (body.event === "failed" && body.reason === "santa_no_answer" && !result.alreadySettled) {
+      // 알림은 응답을 보낸 뒤에 처리하고, 실패해도 통화 정산에는 영향을 주지 않는다
+      after(async () => {
+        try {
+          if (!(await hasRecentSantaNoAnswer(id))) await notifyAdminSantaNoAnswer(id);
+        } catch (err) {
+          console.warn("[call-sessions] 산타 미응답 알림 실패:", err instanceof Error ? err.message : "unknown");
+        }
+      });
+    }
 
     return attachSessionCookie(NextResponse.json(result), user);
   } catch (err) {

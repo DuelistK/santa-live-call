@@ -3021,6 +3021,18 @@ export async function recordCallSessionEvent(params: {
   });
 }
 
+/** 최근 10분 안에 다른 통화에서 이미 산타 미응답이 있었는지 (같은 장애로 관리자 메일을 반복해 보내지 않기 위해) */
+export async function hasRecentSantaNoAnswer(exceptSessionId: string): Promise<boolean> {
+  const db = await getDb();
+  const row = await db.queryOne<{ id: string }>(
+    `SELECT id FROM call_sessions
+     WHERE status = 'failed' AND end_reason = 'santa_no_answer' AND id <> $1 AND ended_at >= $2
+     LIMIT 1`,
+    [exceptSessionId, new Date(Date.now() - 10 * 60_000).toISOString()]
+  );
+  return Boolean(row);
+}
+
 // =========================================================================
 // 관리자 기능 및 감사 로그
 // =========================================================================
