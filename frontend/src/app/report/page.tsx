@@ -215,15 +215,22 @@ export default function ReportPage() {
       ? note.childName
       : "우리 아이";
 
-  const gifts =
-    report.detectedGifts && report.detectedGifts.length > 0
-      ? report.detectedGifts
-      : [note.giftHint || "크리스마스 깜짝 선물"];
+  const gifts = report.detectedGifts || [];
+  const parentGiftHint =
+    note.giftHint && note.giftHint !== "크리스마스 깜짝 선물" ? note.giftHint : "";
 
   const giftDetails =
     report.giftDetails && report.giftDetails.length > 0 ? report.giftDetails : null;
 
-  const primaryGift = giftDetails ? giftDetails[0].name : gifts[0];
+  // 모두 '수첩 참고'(low)면 아이가 직접 말한 선물이 아니다
+  const childNamedGift = Boolean(giftDetails?.some((d) => d.confidence !== "low"));
+  const primaryGift = gifts[0] || parentGiftHint;
+  // AI 분석 전이나 실패 시에는 약속했다고 단정하지 않는다 (예전에 저장된 리포트도 같은 기준)
+  const promiseText = report.aiEnhanced
+    ? report.missionPromise
+    : aiSummarizing
+    ? "대화를 정리하고 있어요."
+    : "대화에서 확인되지 않았어요. 아래 대화 기록에서 직접 볼 수 있어요.";
   const makeNaverUrl = (q: string) =>
     `https://search.shopping.naver.com/search/all?query=${encodeURIComponent(q)}`;
   const makeCoupangUrl = (q: string) =>
@@ -397,7 +404,11 @@ export default function ReportPage() {
               <span className="text-xs font-medium text-[#C9C1B0] flex items-center gap-1.5">
                 <Gift className="w-3.5 h-3.5 text-[#DFBC68]" />
                 <span>
-                  {giftDetails ? "아이가 진짜 원한 선물" : "이야기 나눈 소원 선물"}
+                  {childNamedGift
+                    ? "아이가 진짜 원한 선물"
+                    : gifts.length > 0
+                    ? "이야기 나눈 소원 선물"
+                    : "소원 선물 · 대화에서 확인되지 않음"}
                 </span>
               </span>
               <span className="text-[11px] font-semibold text-[#EDD18B]">
@@ -463,6 +474,15 @@ export default function ReportPage() {
               </div>
             ) : (
               <>
+                {gifts.length === 0 && (
+                  <p className="text-[12.5px] text-[#C9C1B0] leading-[1.6]">
+                    {aiSummarizing
+                      ? "대화를 정리하고 있어요."
+                      : parentGiftHint
+                      ? `아이가 선물을 직접 말하지 않았어요. (수첩에 적어 주신 힌트: ${parentGiftHint})`
+                      : "아이가 선물을 직접 말하지 않았어요."}
+                  </p>
+                )}
                 <div className="flex flex-wrap gap-2">
                   {gifts.map((gift, idx) => (
                     <span
@@ -474,6 +494,7 @@ export default function ReportPage() {
                   ))}
                 </div>
 
+                {primaryGift && (
                 <div className="flex items-center gap-3 pt-0.5 text-[11px] text-[#C9C1B0]">
                   <a
                     href={makeCoupangUrl(primaryGift)}
@@ -495,6 +516,7 @@ export default function ReportPage() {
                     <ExternalLink className="w-3 h-3" />
                   </a>
                 </div>
+                )}
               </>
             )}
           </div>
@@ -517,7 +539,7 @@ export default function ReportPage() {
               )}
             </div>
             <p className="text-[13px] text-[#F7F2E7]/95 leading-[1.6]">
-              {report.missionPromise}
+              {promiseText}
             </p>
           </div>
 

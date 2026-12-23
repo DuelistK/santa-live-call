@@ -437,7 +437,10 @@ export function SantaSessionProvider({ children }: { children: React.ReactNode }
       callCount: activeProfile.reports.length,
       lastCallDate: lastReport?.createdAt || "",
       lastGifts: lastReport?.detectedGifts || [],
-      lastPromise: lastReport?.missionPromise || activeProfile.note.mission,
+      // 약속이 확인된 통화의 문장만 다음 통화의 기억으로 넘긴다
+      lastPromise:
+        (lastReport?.promiseStatus === "committed" && lastReport.missionPromise) ||
+        activeProfile.note.mission,
       nextCallHook: activeProfile.note.nextCallMemo || lastReport?.nextCallHook || "",
       stampsCollected: activeProfile.habitStamps.length,
     },

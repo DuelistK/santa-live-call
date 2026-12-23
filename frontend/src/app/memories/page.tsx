@@ -87,7 +87,8 @@ export default function MemoriesPage() {
       const { dataUrl } = await generateGoodChildCertificateBlob({
         childName,
         praise: note.praise,
-        missionPromise: latest?.missionPromise || note.mission,
+        missionPromise:
+          (latest?.promiseStatus === "committed" && latest.missionPromise) || note.mission,
         santaComment:
           latest?.santaComment ||
           `호호호! 올해 정말 착하고 씩씩하게 자란 ${childName} 어린이를 북극 공식 착한 어린이로 임명한단다!`,

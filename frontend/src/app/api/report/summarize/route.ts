@@ -238,7 +238,8 @@ ${dialogueText}`;
       : [];
     const mergedGifts = Array.from(
       new Set([
-        ...giftDetails.map((d) => d.name),
+        // low는 대화에 나오지 않아 보호자 힌트를 참고한 것이라 '말한 선물'에 넣지 않는다
+        ...giftDetails.filter((d) => d.confidence !== "low").map((d) => d.name),
         ...detectedFromAi,
         ...fallbackGifts,
       ])
@@ -250,7 +251,7 @@ ${dialogueText}`;
       : "not_discussed";
 
     const summaryPayload = {
-      detectedGifts: mergedGifts.length > 0 ? mergedGifts : [giftHint],
+      detectedGifts: mergedGifts,
       giftDetails: giftDetails.length > 0 ? giftDetails : undefined,
       childMood: cleanLine(parsed.childMood, 20) || undefined,
       childReactionTag: cleanLine(parsed.childReactionTag, 24) || undefined,

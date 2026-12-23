@@ -28,6 +28,7 @@ import {
   Lock,
   WifiOff,
 } from "lucide-react";
+import { isAfterChristmas } from "@/lib/season";
 import { useSantaSession } from "@/context/SantaSessionContext";
 import { ParentGateModal } from "@/components/ParentGateModal";
 import { ChatTurn, ConnectionDetailsResponse } from "@/types/santa";
@@ -593,9 +594,8 @@ export default function CallPage() {
   >("listening");
   const [childInputText, setChildInputText] = useState("");
   const [interimChildText, setInterimChildText] = useState("");
-  const [detectedGifts, setDetectedGifts] = useState<string[]>(
-    note.giftHint && note.giftHint !== "크리스마스 깜짝 선물" ? [note.giftHint] : []
-  );
+  // 아이가 통화에서 실제로 말한 선물만 담는다 (보호자가 적은 선물 힌트는 넣지 않음)
+  const [detectedGifts, setDetectedGifts] = useState<string[]>([]);
   const [transcript, setTranscript] = useState<ChatTurn[]>([]);
 
   const livekitChatSenderRef = useRef<((text: string) => void) | null>(null);
@@ -2003,20 +2003,18 @@ export default function CallPage() {
     }
 
     const finalChildName = displayName || "우리 아이";
-    const finalGifts =
-      detectedGifts.length > 0
-        ? detectedGifts
-        : [note.giftHint || "크리스마스 깜짝 선물"];
+    const childTurns = transcript.filter((t) => t.speaker === "child").length;
 
     const finalReport = {
       id: `rep-${Date.now()}`,
       createdAt: new Date().toISOString(),
       childName: finalChildName,
       callDurationSec: Math.max(elapsedSec, 1),
-      detectedGifts: finalGifts,
-      conversationSummary: `${finalChildName}와(과) 따뜻한 인사를 나누며 '${note.praise}'에 대해 칭찬해 주었고, 크리스마스 소원(${finalGifts.join(", ")})에 대해 즐겁게 대화했습니다.`,
-      missionPromise: `'${note.mission}' 약속을 산타할아버지와 손가락 걸고 지키기로 다짐했습니다.`,
-      santaComment: `호호호! ${finalChildName}의 반짝이는 목소리를 들으니 북극 마을까지 따뜻해졌답니다. 메리 크리스마스!`,
+      detectedGifts,
+      // AI 요약이 없어도 사실만 보이도록, 확인되지 않은 약속·선물은 지어내지 않는다
+      conversationSummary: `산타할아버지와 ${Math.floor(elapsedSec / 60)}분 ${elapsedSec % 60}초 동안 통화했어요. 아이가 ${childTurns}번 이야기했고, 나눈 말은 아래 대화 기록에서 볼 수 있어요.`,
+      missionPromise: `'${note.mission}' 약속은 대화에서 확인되지 않았어요.`,
+      santaComment: `호호호! ${finalChildName}의 반짝이는 목소리를 들으니 북극 마을까지 따뜻해졌답니다. ${isAfterChristmas(new Date()) ? "새해 복 많이 받으렴!" : "메리 크리스마스!"}`,
       aiEnhanced: false,
       transcript,
     };
