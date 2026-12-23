@@ -2,6 +2,17 @@
 
 export const MIN_PG_PAYABLE_KRW = 100;
 
+/**
+ * 관리자가 정한 쿠폰 이름의 '크리스마스'를 한국 시간 날짜에 맞춘다 (DB 값은 그대로 둔다).
+ * 1~2월은 '설날', 3~10월은 계절 표현 없이, 11~12월은 저장된 이름 그대로.
+ */
+export function seasonalCouponName(name: string, now: Date): string {
+  const month = new Date(now.getTime() + 9 * 3600_000).getUTCMonth() + 1;
+  if (month >= 11) return name;
+  if (month <= 2) return name.replace(/크리스마스/g, "설날");
+  return name.replace(/크리스마스(?: 기념)?\s*/g, "").trim() || name;
+}
+
 export interface CouponDiscountPreview {
   originalAmount: number;
   discountPercent: number;

@@ -29,7 +29,7 @@ import {
   UserCouponRecord,
   UserCouponStatus,
 } from "@/types/commerce";
-import { calculateCouponDiscount } from "@/lib/coupons";
+import { calculateCouponDiscount, seasonalCouponName } from "@/lib/coupons";
 import {
   assertProviderAllowedForRequest,
   getAvailableProvidersForClient,
@@ -324,7 +324,10 @@ export async function adminIssueCouponToUser(params: {
     await lockUserForUpdate(tx, userRow.id);
 
     const policy = await getSignupCouponPolicy(tx);
-    const couponName = (params.couponName?.trim() || policy.couponName || "관리자 할인 쿠폰").slice(0, 50);
+    const couponName = seasonalCouponName(
+      (params.couponName?.trim() || policy.couponName || "관리자 할인 쿠폰").slice(0, 50),
+      new Date()
+    );
     const discountPercent = Math.floor(
       params.discountPercent !== undefined ? Number(params.discountPercent) : policy.discountPercent
     );

@@ -1,6 +1,7 @@
 // 서버 측 서명된 사용자 세션 쿠키(HMAC-SHA256), 관리자 인증, 민감정보 로그 마스킹 (PostgreSQL 비동기 버전)
 import crypto from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
+import { seasonalCouponName } from "@/lib/coupons";
 import { DbClient, generateId, getDb, runInTransaction } from "@/lib/db";
 import { ClientPlatform } from "@/types/commerce";
 
@@ -268,9 +269,10 @@ async function grantSignupWelcomeCouponTx(tx: DbClient, userId: string): Promise
 
     const discountPercent = Math.min(90, Math.max(1, Math.floor(Number(policy.discount_percent) || 10)));
     const validDays = Math.min(365, Math.max(1, Math.floor(Number(policy.valid_days) || 7)));
-    const couponName = String(policy.coupon_name || "신규 가입 환영 할인 쿠폰").trim().slice(0, 60) || "신규 가입 환영 할인 쿠폰";
+    const savedName = String(policy.coupon_name || "신규 가입 환영 할인 쿠폰").trim().slice(0, 60) || "신규 가입 환영 할인 쿠폰";
 
     const nowMs = Date.now();
+    const couponName = seasonalCouponName(savedName, new Date(nowMs));
     const nowIso = new Date(nowMs).toISOString();
     const expiresAtIso = new Date(nowMs + validDays * 86_400_000).toISOString();
 

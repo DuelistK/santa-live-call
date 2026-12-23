@@ -1711,6 +1711,9 @@ export default function AdminPage() {
                           placeholder="예: 신규 가입 환영 15% 할인 쿠폰"
                           className="w-full h-10 px-3 rounded-xl bg-[#080F1E] border border-white/15 text-xs text-[#F7F2E7] placeholder-[#A9A391]/50 focus:outline-none focus:border-[#DFBC68]"
                         />
+                        <p className="text-[11px] text-[#A9A391]">
+                          이름의 &lsquo;크리스마스&rsquo;는 1~2월에 &lsquo;설날&rsquo;로 자동으로 바뀌고, 3~10월에는 빠져요.
+                        </p>
                       </div>
 
                       <div className="grid grid-cols-2 gap-3">

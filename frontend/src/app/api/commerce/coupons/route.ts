@@ -2,6 +2,7 @@
 // (비로그인 방문자는 사용자 행을 만들지 않고 활성 이벤트 정책만 반환)
 import { NextRequest, NextResponse } from "next/server";
 import { attachSessionCookie, getExistingSessionUser } from "@/lib/auth";
+import { seasonalCouponName } from "@/lib/coupons";
 import { DatabaseError } from "@/lib/db";
 import { getSignupCouponPolicy, listUserCoupons } from "@/lib/payments/service";
 
@@ -15,7 +16,7 @@ export async function GET(req: NextRequest) {
     const signupOffer = policy.enabled
       ? {
           enabled: true,
-          couponName: policy.couponName,
+          couponName: seasonalCouponName(policy.couponName, new Date()),
           discountPercent: policy.discountPercent,
           validDays: policy.validDays,
           updatedAt: policy.updatedAt,
