@@ -21,7 +21,8 @@ import re
 import threading
 import time
 from dataclasses import asdict, dataclass, field
-from typing import Any, Optional
+from datetime import date, datetime, timedelta, timezone
+from typing import Any, Awaitable, Callable, Optional
 
 from dotenv import load_dotenv
 
@@ -266,7 +267,47 @@ class SantaReportPayload:
 # =====================================================================
 # 2. 동적 산타 시스템 프롬프트 생성기 (동심 파괴 방지 & 가드레일 반영)
 # =====================================================================
-def build_santa_system_prompt(note: SecretSantaNote) -> str:
+KST = timezone(timedelta(hours=9))
+
+
+def is_after_christmas(now: datetime) -> bool:
+    """크리스마스가 막 지난 시기(12/26~1/31)인지 (한국 시간 기준)"""
+    return (now.month == 12 and now.day >= 26) or now.month == 1
+
+
+def farewell_greeting(now: datetime) -> str:
+    """시기에 맞는 작별 덕담"""
+    if now.month == 12 and now.day <= 25:
+        return "메리 크리스마스."
+    if is_after_christmas(now):
+        return "새해 복 많이 받으렴."
+    return "늘 건강하게 지내렴."
+
+
+def build_season_guidance(now: datetime) -> str:
+    """산타가 날짜에 맞지 않는 말을 하지 않도록 오늘 날짜와 시기별 안내를 만든다"""
+    today = f"지금은 한국 시간으로 {now.year}년 {now.month}월 {now.day}일 {now.hour}시입니다."
+    if now.month == 12 and now.day == 24:
+        return (
+            f"{today} 오늘은 크리스마스 이브이고, 오늘 밤 썰매를 타고 출발합니다. "
+            "일찍 잠자리에 들자고 다정하게 권해 주세요."
+        )
+    if now.month == 12 and now.day == 25:
+        return (
+            f"{today} 오늘은 크리스마스 당일입니다. 크리스마스를 어떻게 보내고 있는지 물어보세요. "
+            "어떤 선물을 받았는지 아는 척하지 말고 아이가 말해 주면 함께 기뻐해 주세요."
+        )
+    if is_after_christmas(now):
+        return (
+            f"{today} 크리스마스는 이미 지났습니다. 크리스마스를 잘 보냈는지, 새해에 해 보고 싶은 일이 무엇인지 물어보세요. "
+            "어떤 선물을 받았는지 아는 척하지 말고, '메리 크리스마스'나 '곧 크리스마스'라는 말은 하지 마세요."
+        )
+    christmas = date(now.year, 12, 25)
+    return f"{today} 크리스마스까지 {(christmas - now.date()).days}일 남았습니다."
+
+
+def build_santa_system_prompt(note: SecretSantaNote, now: Optional[datetime] = None) -> str:
+    now = now or datetime.now(KST)
     try:
         age_num = max(0, min(15, int(str(note.childAge).strip())))
     except (TypeError, ValueError):
@@ -287,6 +328,14 @@ def build_santa_system_prompt(note: SecretSantaNote) -> str:
         age_guidance = (
             f"아이가 초등학생 이상({age_num}세)입니다. 너무 아기 취급하거나 유치하게 말하지 말고, "
             "훌쩍 자란 멋진 친구로 존중하면서 따뜻하고 재치 있는 산타할아버지 말투로 대화하세요."
+        )
+
+    if is_after_christmas(now) or (now.month == 12 and now.day == 25):
+        gift_rule = "아이가 선물 이야기를 꺼내면 반갑게 들어 주고, 무엇이 가장 좋았는지 물어보세요."
+    else:
+        gift_rule = (
+            f"크리스마스에 무슨 선물을 받고 싶은지 물어보고, 아이가 망설이면 '{note.giftHint}' 관련 이야기를 "
+            "은근슬쩍 꺼내며 반응을 살펴보세요."
         )
 
     memory_section = ""
@@ -313,6 +362,9 @@ def build_santa_system_prompt(note: SecretSantaNote) -> str:
 - 산타할아버지가 꼭 당부할 약속(습관): {note.mission}
 - 부모님이 귀띔해 준 선물 힌트: {note.giftHint}
 - 연령대 맞춤 눈높이 가이드: {age_guidance}
+
+[오늘 날짜와 시기]
+- {build_season_guidance(now)}
 {memory_section}
 [핵심 대화 규칙 및 동심 보호 가드레일 — 절대 준수!]
 1. 말투와 목소리 톤 유지 (가장 중요!):
@@ -325,7 +377,7 @@ def build_santa_system_prompt(note: SecretSantaNote) -> str:
 2. 동적 정보 활용:
    - 북극의 '착한 어린이 마법 수첩'에서 봤다면서 '{note.praise}'에 대해 구체적으로 칭찬해 주세요.
    - 대화 중 자연스럽게 '{note.mission}' 약속을 잘 지킬 수 있는지 손가락 걸고 약속을 받아내세요.
-   - 크리스마스에 무슨 선물을 받고 싶은지 물어보고, 아이가 망설이면 '{note.giftHint}' 관련 이야기를 은근슬쩍 꺼내며 반응을 살펴보세요.
+   - {gift_rule}
 3. 동심 파괴 방지 (의심 대처):
    - 아이가 "산타 진짜 있어요?", "가짜 아니에요?", "아빠/로봇 아니에요?"라고 의심해도 절대 AI이거나 가짜라고 인정하지 마세요.
    - "방금 루돌프 코가 반짝이는 바람에 북극 카메라가 살짝 흔들렸나 보구나. 지금 요정 친구들이 옆에서 선물 리본을 묶고 있단다."처럼 동화적이고 재치 있게 넘어가세요.
@@ -334,7 +386,13 @@ def build_santa_system_prompt(note: SecretSantaNote) -> str:
 5. 초저지연 즉시 응답 규칙:
    - 응답 지연을 막기 위해 통화 중에는 별도의 도구(function tool)를 호출하지 말고 **즉시 음성 대사 텍스트만 생성**하세요(선물 기록과 마법 연출은 백그라운드 시스템이 자동으로 처리합니다).
 6. 작별 인사 및 통화 종료 규칙:
-   - 아이가 "안녕히 계세요", "다음에 만나요", "빠이빠이", "끊을게요", "끊어주세요" 등 작별 인사를 건네거나 통화 종료를 원하면, 추가 질문을 절대 하지 말고 "그래, 우리 {note.childName} 어린이 다음에 또 만나자꾸나. 메리 크리스마스."처럼 1문장으로 따뜻하게 마무리 인사를 건네세요.
+   - 아이가 "안녕히 계세요", "다음에 만나요", "빠이빠이", "끊을게요", "끊어주세요" 등 작별 인사를 건네거나 통화 종료를 원하면, 추가 질문을 절대 하지 말고 "그래, 우리 {note.childName} 어린이 다음에 또 만나자꾸나. {farewell_greeting(now)}"처럼 짧고 따뜻하게 마무리 인사를 건네세요.
+   - 아이가 작별 인사를 하지 않았다면 먼저 통화를 끝내는 말("또 만나자", "전화를 끊자")을 하지 말고 대화를 이어가세요.
+7. 아이 안전 규칙 (다른 규칙보다 먼저 지키기!):
+   - 선물을 꼭 주겠다거나 가져다주겠다고 약속하지 마세요. "마법 수첩에 잘 적어 두마."처럼만 답하세요.
+   - 아이가 슬프거나 무섭거나 아프거나 누가 괴롭힌다고 말하면 농담이나 북극 이야기로 넘기지 말고, 따뜻하게 위로한 뒤 부모님이나 선생님처럼 믿을 수 있는 어른에게 꼭 이야기하라고 권하세요.
+   - 집 주소, 전화번호, 학교나 유치원 이름, 비밀번호를 묻지 마세요. 아이가 먼저 말해도 되풀이하지 마세요.
+   - 어른에게 비밀로 하자고 말하지 마세요.
 """
 
 
@@ -482,12 +540,20 @@ class AvatarFactory:
 # =====================================================================
 # 4. 산타 에이전트 정의 (대화 + 백그라운드 선물 키워드 추출 Tool)
 # =====================================================================
+# 산타 말이 끝난 뒤에도 아이 기기의 스피커에서 소리가 이어질 수 있는 시간 (네트워크·재생 버퍼 지연)
+ECHO_TAIL_SEC = 0.7
+
+
 class SantaClausAgent(Agent):
     def __init__(self, note: SecretSantaNote, room: rtc.Room) -> None:
         super().__init__(instructions=build_santa_system_prompt(note))
         self.note = note
         self.room = room
         self.recent_santa_texts: list[tuple[float, str]] = []
+        self.santa_speaking = False
+        self.santa_speech_started_at = 0.0
+        self.santa_speech_ended_at = 0.0
+        self.child_speech_started_at = 0.0
         self.report = SantaReportPayload(
             childName=note.childName,
             detectedGifts=[],
@@ -510,8 +576,19 @@ class SantaClausAgent(Agent):
         ]
         self.recent_santa_texts.append((now, norm))
 
+    def _started_during_santa_speech(self) -> bool:
+        """방금 들린 말이 산타가 말하는 도중(또는 소리가 스피커에 남아 있는 직후)에 시작됐는지 확인합니다."""
+        if self.child_speech_started_at <= self.santa_speech_ended_at + ECHO_TAIL_SEC:
+            return True
+        # 아이가 대답을 마친 뒤 산타가 다음 말을 시작한 경우는 겹친 것이 아니다
+        return self.santa_speaking and self.child_speech_started_at >= self.santa_speech_started_at
+
     def is_self_echo(self, user_text: str) -> bool:
         """스마트폰 스피커폰 최대 볼륨 사용 시 스피커 음성이 마이크로 되먹임(Echo)된 문장인지 판별합니다."""
+        # 산타 말이 끝난 뒤에 시작된 말은 메아리일 수 없다. 아이는 산타의 질문을 그대로 따라 대답하는 일이 많아
+        # ("티니핑 인형 받고 싶니?" → "티니핑 인형이요") 글자만 비교하면 진짜 대답이 버려진다.
+        if not self._started_during_santa_speech():
+            return False
         norm_user = self._normalize_hangul(user_text)
         if len(norm_user) < 5:
             return False
@@ -913,7 +990,104 @@ def get_elevenlabs_voice_id() -> str:
 
 
 # =====================================================================
-# 6. LiveKit Agent Entrypoint
+# 6. 통화 종료 판단 (작별 인사가 분명할 때만 끊는다)
+# =====================================================================
+# 말끝이 작별 인사일 때만 맞는다. "친구랑 다음에 만나기로 했어요"처럼 문장 중간에 든 말은 작별이 아니다.
+_CHILD_FAREWELL_RE = re.compile(
+    r"(안녕히계세요|안녕히가세요|(다음에|나중에|또)만나요?|또봐요?|끊을게요?|끊을래요?|끊어주세요|끊어줘요?|"
+    r"통화종료|빠이빠이|바이바이|잘가요?)$"
+)
+_VOCATIVE_TAIL_RE = re.compile(r"(산타할아버지|할아버지|산타님|산타)$")
+
+
+def is_child_farewell(text: str) -> bool:
+    """아이의 말이 작별 인사로 끝나는지 확인합니다."""
+    if "?" in text:
+        return False
+    compact = _VOCATIVE_TAIL_RE.sub("", re.sub(r"[^가-힣]", "", text))
+    return bool(_CHILD_FAREWELL_RE.search(compact))
+
+
+def is_santa_farewell_reply(text: str) -> bool:
+    """아이가 작별 인사를 한 뒤 산타의 답이 마무리 인사인지 확인합니다. 질문으로 이어지면 마무리가 아닙니다."""
+    return "?" not in text and any(
+        k in text
+        for k in ("만나자", "만나요", "또 보자", "안녕", "잘 자", "잘 있", "잘 지내", "좋은 꿈", "메리 크리스마스", "새해 복", "끊")
+    )
+
+
+def is_santa_closing(text: str) -> bool:
+    """아이의 작별 인사 없이도 산타가 스스로 통화를 끝맺은 말인지 엄격하게 확인합니다."""
+    return "?" not in text and any(k in text for k in ("다음에 또 만나자", "전화를 끊어야", "이만 끊"))
+
+
+class HangupPlanner:
+    """통화를 언제 끝낼지 한 곳에서 정합니다. 예약된 종료는 항상 하나이고, 대화가 이어지면 취소합니다."""
+
+    def __init__(self, send_end_call: Callable[[str], Awaitable[None]]) -> None:
+        self._send_end_call = send_end_call
+        self._task: Optional[asyncio.Task[None]] = None
+        self._reason = ""
+        self.farewell_requested = False
+        self.wrapping_up = False
+        self.sent = False
+
+    def _schedule(self, delay_sec: float, reason: str) -> None:
+        self._cancel()
+        self._reason = reason
+
+        async def _run() -> None:
+            await asyncio.sleep(delay_sec)
+            if not self.sent:
+                self.sent = True
+                await self._send_end_call(reason)
+
+        self._task = asyncio.create_task(_run())
+
+    def _cancel(self) -> None:
+        # 이미 종료 신호를 보내는 중이면 취소하지 않는다
+        if self._task is not None and not self.sent:
+            self._task.cancel()
+        self._task = None
+        self._reason = ""
+
+    def on_child_text(self, text: str, is_final: bool = True) -> None:
+        if self.wrapping_up:
+            return
+        if is_final and is_child_farewell(text):
+            logger.info("Farewell detected from child (%d chars)", len(text))
+            self.farewell_requested = True
+            # 산타의 마무리 인사가 나오지 않아도 15초 뒤에는 끝낸다
+            self._schedule(15.0, "farewell_timeout")
+        elif self._reason == "santa_closing":
+            # 산타가 끝맺는 말을 했어도 아이가 말을 이어가면 통화를 계속한다
+            self._cancel()
+
+    def on_santa_text(self, text: str, child_turn_count: int) -> None:
+        if self.wrapping_up:
+            if is_santa_farewell_reply(text):
+                self._schedule(1.4, "farewell_completed")
+        elif self.farewell_requested:
+            if is_santa_farewell_reply(text):
+                self._schedule(1.4, "farewell_completed")
+            else:
+                # 산타가 대화를 이어갔다면 작별이 아니었던 것으로 본다
+                self.farewell_requested = False
+                self._cancel()
+        elif child_turn_count >= 1 and is_santa_closing(text):
+            self._schedule(6.0, "santa_closing")
+
+    def start_wrapup(self, timeout_reason: str = "") -> None:
+        """시간 소진·오랜 침묵으로 마무리 인사를 시작합니다. 이후에는 아이 말로 취소되지 않습니다."""
+        self.wrapping_up = True
+        self.farewell_requested = True
+        self._cancel()
+        if timeout_reason:
+            self._schedule(15.0, timeout_reason)
+
+
+# =====================================================================
+# 7. LiveKit Agent Entrypoint
 # =====================================================================
 async def wait_for_child_note(ctx: JobContext) -> SecretSantaNote:
     """Room 메타데이터 또는 첫 번째 참가자의 메타데이터/속성에서 부모의 비밀 산타 노트를 읽어옵니다."""
@@ -1092,41 +1266,27 @@ async def entrypoint(ctx: JobContext) -> None:
     last_published_child_final: tuple[float, str] = (0.0, "")
     child_turn_count = 0
     nudge_sent = False
-    farewell_requested = False
-    hangup_sent = False
+    hangup = HangupPlanner(santa_agent.publish_end_call)
 
-    farewell_keywords = (
-        "안녕히 계세요",
-        "안녕히 가세요",
-        "안녕히계세요",
-        "안녕히가세요",
-        "다음에 만나",
-        "다음에 또 만나",
-        "나중에 만나",
-        "또 만나요",
-        "끊을게",
-        "끊어주",
-        "끊어 주",
-        "먼저 끊",
-        "통화 종료",
-        "빠이빠이",
-        "바이바이",
-        "잘 가요",
-        "잘가요",
-    )
+    # 메아리 판별용: 산타가 말하는 구간과 아이 말이 시작된 시각을 기록한다
+    @session.on("agent_state_changed")
+    def _on_agent_state_changed(event: Any) -> None:
+        speaking = event.new_state == "speaking"
+        if speaking and not santa_agent.santa_speaking:
+            santa_agent.santa_speech_started_at = time.monotonic()
+        elif santa_agent.santa_speaking and not speaking:
+            santa_agent.santa_speech_ended_at = time.monotonic()
+        santa_agent.santa_speaking = speaking
 
-    async def _trigger_graceful_hangup(delay_sec: float = 1.4, reason: str = "farewell") -> None:
-        nonlocal hangup_sent
-        await asyncio.sleep(delay_sec)
-        if hangup_sent:
-            return
-        hangup_sent = True
-        await santa_agent.publish_end_call(reason=reason)
+    @session.on("user_state_changed")
+    def _on_user_state_changed(event: Any) -> None:
+        if event.new_state == "speaking":
+            santa_agent.child_speech_started_at = time.monotonic()
 
     # 사용자/산타 대화가 추가될 때마다 프론트엔드 실시간 자막 및 대화록('santa-transcript' 토픽)으로 즉시 전송
     @session.on("conversation_item_added")
     def _on_conversation_item_added(event: Any) -> None:
-        nonlocal last_activity_ts, child_turn_count, farewell_requested, last_published_child_final
+        nonlocal last_activity_ts, child_turn_count, last_published_child_final
         try:
             item = getattr(event, "item", None)
             if not item:
@@ -1151,29 +1311,14 @@ async def entrypoint(ctx: JobContext) -> None:
                 if santa_agent.is_self_echo(text_str):
                     return
                 child_turn_count += 1
-                if any(kw in text_str for kw in farewell_keywords):
-                    logger.info("Farewell detected from child transcript (%d chars)", len(text_str))
-                    farewell_requested = True
-                    asyncio.create_task(_trigger_graceful_hangup(delay_sec=15.0, reason="farewell_timeout"))
+                hangup.on_child_text(text_str)
                 prev_ts, prev_txt = last_published_child_final
                 if prev_txt == text_str and (now_ts - prev_ts) <= 4.0:
                     return
                 last_published_child_final = (now_ts, text_str)
             else:
                 santa_agent.record_santa_utterance(text_str)
-                # 산타의 마무리 인사(작별 요청 직후의 답변이거나, 대화 후반부 명확한 작별 멘트)가 끝났을 때 자동 통화 종료
-                is_santa_closing = (
-                    child_turn_count >= 1
-                    and "?" not in text_str
-                    and (
-                        ("메리 크리스마스" in text_str and any(k in text_str for k in ("또 만나", "안녕", "끊어야", "썰매 점검")))
-                        or any(k in text_str for k in ("전화를 끊어야", "다음에 또 만나자꾸나. 안녕", "안녕히 계세요"))
-                    )
-                )
-                if farewell_requested or is_santa_closing:
-                    farewell_requested = True
-                    logger.info("Santa finished farewell speech; scheduling automatic call hangup in 1.4s.")
-                    asyncio.create_task(_trigger_graceful_hangup(delay_sec=1.4, reason="farewell_completed"))
+                hangup.on_santa_text(text_str, child_turn_count)
 
             packet = json.dumps({"speaker": speaker, "text": text_str}, ensure_ascii=False).encode("utf-8")
             asyncio.create_task(
@@ -1189,7 +1334,7 @@ async def entrypoint(ctx: JobContext) -> None:
     # 사용자 발화 시 실시간 자막(중간/최종) 즉시 전송 + 백그라운드 선물 키워드 추출 및 작별 의사 감지 연결
     @session.on("user_input_transcribed")
     def _on_user_transcribed(event: Any) -> None:
-        nonlocal last_activity_ts, farewell_requested, last_published_child_final
+        nonlocal last_activity_ts, last_published_child_final
         transcript = str(getattr(event, "transcript", "") or "").strip()
         is_final = bool(getattr(event, "is_final", True))
         if not transcript:
@@ -1200,11 +1345,9 @@ async def entrypoint(ctx: JobContext) -> None:
             return
         # 아이의 말은 개인정보라 서버 로그에 내용을 남기지 않는다 (글자 수만)
         logger.info("User STT (%s): %d chars", "final" if is_final else "interim", len(transcript))
+        hangup.on_child_text(transcript, is_final)
         if is_final:
             last_published_child_final = (now_ts, transcript)
-            if any(kw in transcript for kw in farewell_keywords):
-                farewell_requested = True
-                asyncio.create_task(_trigger_graceful_hangup(delay_sec=15.0, reason="farewell_timeout"))
             asyncio.create_task(extract_gift_keywords_in_background(transcript, santa_agent))
         try:
             packet = json.dumps(
@@ -1226,7 +1369,7 @@ async def entrypoint(ctx: JobContext) -> None:
 
     @ctx.room.on("data_received")
     def _on_data_received(data_packet: rtc.DataPacket) -> None:
-        nonlocal last_activity_ts, child_turn_count, farewell_requested, last_chat_ts
+        nonlocal last_activity_ts, child_turn_count, last_chat_ts
         try:
             topic = data_packet.topic
             if topic != "child-chat":
@@ -1241,9 +1384,7 @@ async def entrypoint(ctx: JobContext) -> None:
             last_activity_ts = now
             child_turn_count += 1
             logger.info("Received child-chat message from frontend (%d chars)", len(text))
-            if any(kw in text for kw in farewell_keywords):
-                farewell_requested = True
-                asyncio.create_task(_trigger_graceful_hangup(delay_sec=15.0, reason="farewell_timeout"))
+            hangup.on_child_text(text)
             asyncio.create_task(extract_gift_keywords_in_background(text, santa_agent))
             session.generate_reply(
                 user_input=text,
@@ -1376,7 +1517,7 @@ async def entrypoint(ctx: JobContext) -> None:
             pass
 
     async def _call_lifecycle_guardian() -> None:
-        nonlocal nudge_sent, farewell_requested, hangup_sent
+        nonlocal nudge_sent
         call_started = asyncio.get_event_loop().time()
         wrapup_sent = False
         max_dur = note.maxDurationSec
@@ -1388,23 +1529,23 @@ async def entrypoint(ctx: JobContext) -> None:
 
                 # 토큰에 실린 잔여 통화 시간(maxDurationSec)을 백엔드에서도 강제한다
                 if max_dur > 0:
-                    if not wrapup_sent and not farewell_requested and max_dur >= 30 and elapsed >= (max_dur - 12):
+                    if not wrapup_sent and not hangup.farewell_requested and max_dur >= 30 and elapsed >= (max_dur - 12):
                         wrapup_sent = True
-                        farewell_requested = True
+                        hangup.start_wrapup()
                         session.generate_reply(
                             instructions=(
                                 f"통화 시간이 거의 끝났습니다. "
-                                f"'우리 {note.childName}, 오늘 이야기 정말 즐거웠단다. 약속 꼭 지키고 다음에 또 만나자. 메리 크리스마스.'라고 "
+                                f"'우리 {note.childName}, 오늘 이야기 정말 즐거웠단다. 약속 꼭 지키고 다음에 또 만나자. {farewell_greeting(datetime.now(KST))}'라고 "
                                 f"1문장으로 짧고 다정하게 작별 인사를 건네세요."
                             )
                         )
                     if elapsed >= (max_dur + 5):
                         logger.info("Enforcing maxDurationSec=%d hard disconnect (elapsed=%.1fs)", max_dur, elapsed)
-                        hangup_sent = True
+                        hangup.sent = True
                         await _hard_disconnect(reason="balance_exhausted")
                         break
 
-                if farewell_requested or hangup_sent:
+                if hangup.farewell_requested or hangup.sent:
                     continue
 
                 if (
@@ -1426,20 +1567,19 @@ async def entrypoint(ctx: JobContext) -> None:
                 # 통화 2분 경과 후 45초 이상 완전 침묵(무응답)이 지속될 때만 자연스럽게 마무리 인사를 건네고 종료합니다.
                 if (
                     not wrapup_sent
-                    and not farewell_requested
+                    and not hangup.farewell_requested
                     and elapsed >= 120.0
                     and (now - last_activity_ts) >= 45.0
                 ):
                     wrapup_sent = True
-                    farewell_requested = True
+                    hangup.start_wrapup("wrapup_timeout")
                     session.generate_reply(
                         instructions=(
                             f"이제 통화를 따뜻하게 마무리할 시간입니다. "
-                            f"'앗, 요정 친구들이 루돌프 썰매 점검 시간이라고 부르는구나. 우리 {note.childName}, 약속 꼭 지키고 크리스마스에 또 만나자. 메리 크리스마스.'라고 "
+                            f"'앗, 요정 친구들이 루돌프 썰매 점검 시간이라고 부르는구나. 우리 {note.childName}, 약속 꼭 지키고 다음에 또 만나자. {farewell_greeting(datetime.now(KST))}'라고 "
                             f"1~2문장으로 다정하게 작별 인사를 건네세요."
                         )
                     )
-                    asyncio.create_task(_trigger_graceful_hangup(delay_sec=15.0, reason="wrapup_timeout"))
                     break
         except asyncio.CancelledError:
             pass
