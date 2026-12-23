@@ -52,6 +52,7 @@ santa/
 │   └── PG_LAUNCH_GUIDE.md          # 토스 PG 신청부터 실결제 오픈까지 순서, 운영 환경변수(사업자 정보·라이브 스위치)
 ├── .agents/skills/                 # 설치된 UI 스킬 (impeccable, ui-ux-pro-max)
 ├── backend/                        # Python 3.11+ LiveKit Agent 서버 (단일 파일)
+│   ├── test_agent_rules.py         # 종료 판단·메아리·날짜·안전 규칙 예문 테스트 (python -m unittest test_agent_rules)
 │   ├── agent.py                    # 산타 에이전트, 프롬프트 생성기, 아바타 팩토리, 통화 수명 관리
 │   ├── pyproject.toml / requirements.txt
 │   ├── .env.example                # 백엔드 환경변수 템플릿
@@ -166,6 +167,7 @@ santa/
    - 중후하고 인자한 할아버지 말투를 유지하되, **"호호호/허허허"는 첫인사나 크게 칭찬할 때만** 씁니다. 매 턴 웃음소리로 시작하지 않습니다.
    - 한 번에 **1~2문장, 최대 65자 이내**로 답합니다. 물결표(~)와 과도한 느낌표는 쓰지 않고, 숫자는 한글 발음으로 적습니다 (TTS 톤 안정화 목적).
    - *"산타 진짜 있어요?"* 같은 의심 질문에는 AI임을 인정하지 않고 루돌프·요정 등 북극 마을 이야기로 넘어갑니다.
+   - 통화에서도 선물을 주겠다고 약속하지 않고, 슬프거나 무서운 이야기는 믿을 수 있는 어른에게 말하도록 권하며, 주소·전화번호·학교를 묻지 않습니다. 프롬프트에 한국 날짜와 시기 안내(`build_season_guidance`)를 넣어 크리스마스가 지난 뒤에는 새해 인사로 바뀝니다.
    - 통화 연결 직후 `session.generate_reply`로 산타가 먼저 인사합니다. 인사 문구는 이름 미입력 / 도장 5개 달성 / 재통화 / 첫 통화에 따라 달라집니다.
    - 통화 중 LLM은 도구(function tool)를 호출하지 않고 대사만 생성합니다. 선물 기록과 마법 효과는 백그라운드 로직이 처리합니다.
 
@@ -180,8 +182,9 @@ santa/
    - 통화 종료 시 프론트가 감지된 선물·대화록으로 리포트를 만들어 현재 프로필의 통화 기록에 저장하고 `/report`로 이동합니다.
 
 5. **통화 수명 관리 (Call Lifecycle)**
-   - 스피커폰 메아리 차단: 최근 14초간 산타 발화와 2글자 단위로 62% 이상 겹치는 아이 STT는 무시합니다 (`is_self_echo`).
-   - 작별 인사 감지: 아이가 작별 키워드를 말하면 산타가 마무리 인사를 하고, 그 발화가 끝나면 1.4초 뒤 `santa-end-call`을 보냅니다. 응답이 없으면 15초 뒤 강제로 끊습니다.
+   - 스피커폰 메아리 차단: 산타가 말하는 동안(끝난 뒤 0.7초까지) 시작된 소리 중, 최근 14초간 산타 발화와 2글자 단위로 62% 이상 겹치는 STT만 무시합니다 (`is_self_echo`). 산타 말이 끝난 뒤의 대답은 질문을 그대로 따라 해도 버리지 않습니다.
+   - 작별 인사 감지: 종료 판단은 `agent.py`의 `HangupPlanner`만 합니다 (화면은 `santa-end-call`을 받을 때만 끊음). 아이 말이 작별 인사로 끝나고 산타가 마무리 인사로 답하면 1.4초 뒤 끊고, 산타가 대화를 이어가면 취소합니다. 산타의 답이 없으면 15초 뒤 끊습니다.
+   - 산타 미응답: 연결 뒤 20초(실시간 아바타 30초) 안에 산타 목소리가 없으면 0초로 정산하고(`santa_no_answer`) 다시 걸기 화면을 보여 주며 관리자에게 메일을 보냅니다.
    - 아이가 한 번도 말하지 않은 채 18초가 지나면 1회 긴장을 풀어주는 말을 건넵니다. 통화 2분 이후 45초 이상 아무 말이 없으면 썰매 종 효과와 함께 작별 인사로 마무리합니다. 대화 자체에는 시간 제한이 없고, 길이는 잔여 통화 시간(6번)으로만 제한됩니다.
 
 6. **커머스·통화 과금 (Commerce & Call Metering)**
@@ -252,7 +255,7 @@ cd frontend && npm run dev
 - `agent.py`는 import 시점에 Windows 루트 인증서를 모아 `combined_cacert.pem`을 만들고 `ssl.create_default_context`를 전역으로 교체합니다 (사내망 SSL 오류 우회). 배포 환경에서 수정할 때 유의하세요.
 - 프론트 `npm run dev`는 같은 이유로 `node --use-system-ca`로 Next를 띄웁니다 (OS 인증서 저장소 신뢰). 사내망에서 이 옵션이 없으면 Supabase Auth 요청이 `SELF_SIGNED_CERT_IN_CHAIN`으로 실패합니다. Node 24 이상(최소 22.15)이 필요합니다.
 - `DATABASE_URL`이 없으면 개발 환경에서는 임베디드 PGlite로 동작합니다. 첫 DB 접근 때 미적용 마이그레이션을 자동 적용하며, Supabase 연결에서는 `SANTA_AUTO_MIGRATE=false`로 끌 수 있습니다 (운영 권장). 원격 Supabase에 직접 적용할 때는 `node --env-file=.env.local scripts/migrate-postgres.mjs`를 씁니다.
-- 기본 확인은 `npm run build`(프론트)와 `python -m py_compile agent.py`(백엔드)입니다. 커머스·DB를 건드렸다면 `frontend/scripts/test-commerce.mjs`(서버를 띄운 뒤 `TEST_BASE_URL` 지정, 기본 `http://127.0.0.1:3099`)와 `test-postgres-advanced.mjs`도 실행합니다.
+- 기본 확인은 `npm run build`(프론트)와 `python -m py_compile agent.py`·`python -m unittest test_agent_rules`(백엔드)입니다. 커머스·DB를 건드렸다면 `frontend/scripts/test-commerce.mjs`(서버를 띄운 뒤 `TEST_BASE_URL` 지정, 기본 `http://127.0.0.1:3099`)와 `test-postgres-advanced.mjs`도 실행합니다.
 
 ---
 
