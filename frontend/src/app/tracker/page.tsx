@@ -11,6 +11,7 @@ import { RudolphCarrotCard } from "@/components/RudolphCarrotCard";
 import { SantaHabitTimerModal, HabitTimerMode } from "@/components/SantaHabitTimerModal";
 import { useSantaSession } from "@/context/SantaSessionContext";
 import { SHOW_SUBSCRIPTIONS } from "@/lib/features";
+import { isEvePerkUsable } from "@/lib/season";
 
 const SLEIGH_STOPS = [
   { id: 1, name: "북극 산타 마을 공방", status: "선물 포장 및 썰매 점검 중", progress: 25 },
@@ -100,8 +101,8 @@ export default function TrackerPage() {
   }, []);
 
   const eveSpecialOpen = Boolean(now && hasPremium && isEveWindow(now));
-  // 이브 스페셜 예고는 올해 이브가 끝나기 전까지만 보인다
-  const eveNotOverYet = now ? !(now.getMonth() === 11 && now.getDate() > 25) : false;
+  // 이브 스페셜 예고는 지금 산 이용권으로 다가오는 이브를 볼 수 있을 때만 보인다 (지난 뒤나 한참 전에는 숨김)
+  const eveNotOverYet = now ? isEvePerkUsable(now) : false;
 
   const isChristmasDay = Boolean(now && now.getMonth() === 11 && now.getDate() === 25);
   const currentYear = now ? now.getFullYear() : 2026;

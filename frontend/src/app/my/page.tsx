@@ -33,6 +33,7 @@ import { ParentGateModal } from "@/components/ParentGateModal";
 import { useSantaSession } from "@/context/SantaSessionContext";
 import { useBusinessInfo } from "@/context/BusinessInfoContext";
 import { SHOW_SUBSCRIPTIONS } from "@/lib/features";
+import { getPreviewableNow, isEvePerkUsable } from "@/lib/season";
 import type { UserCommerceSummary } from "@/types/commerce";
 
 const SESSION_MY_CACHE_KEY = "santa_my_summary_cache_v1";
@@ -266,10 +267,12 @@ export default function MyPage() {
   const childDisplayName =
     note.childName && note.childName !== "우리 아이" ? note.childName : "이름 미입력";
 
+  // 이 문구는 하이드레이션이 끝난 뒤에만 그려지므로 여기서 바로 날짜를 읽어도 서버 화면과 어긋나지 않는다
+  const evePerkUsable = isEvePerkUsable(getPreviewableNow());
   const benefitLabel = commerceStatus.hasParentingClips
-    ? "육아 영상 · 이브 · 임명장"
+    ? `육아 영상 · ${evePerkUsable ? "이브" : "거실 인증샷"} · 임명장`
     : commerceStatus.hasPremiumContent
-    ? "이브 특전 · 임명장"
+    ? `${evePerkUsable ? "이브 특전" : "거실 인증샷"} · 임명장`
     : commerceStatus.hasPaidPass
     ? "임명장 해금"
     : "기본";

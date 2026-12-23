@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { detectClientContext } from "@/lib/auth";
 import { DatabaseError } from "@/lib/db";
 import { listProducts } from "@/lib/payments/service";
+import { withoutEndedEvePerk } from "@/lib/seasonalProduct";
 import {
   getAvailableProvidersForClient,
   getPaymentProvider,
@@ -14,7 +15,11 @@ export async function GET(req: NextRequest) {
   try {
     // 상품 목록은 사용자와 무관하므로 사용자를 만들지 않고 플랫폼·국가만 판별
     const user = detectClientContext(req);
-    const products = await listProducts(false);
+    // 개발 환경에서만 ?eveAt=2026-12-26T10:00 으로 다른 날짜의 문구를 미리 볼 수 있다
+    const eveAt =
+      process.env.NODE_ENV !== "production" ? req.nextUrl.searchParams.get("eveAt") : null;
+    const now = eveAt && !Number.isNaN(Date.parse(eveAt)) ? new Date(eveAt) : new Date();
+    const products = (await listProducts(false)).map((p) => withoutEndedEvePerk(p, now));
     const availableProviders = getAvailableProvidersForClient(
       user.platform,
       user.country

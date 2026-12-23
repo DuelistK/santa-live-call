@@ -26,6 +26,7 @@ import { SantaDemoVideoModal } from "@/components/SantaDemoVideoModal";
 import { useSantaSession } from "@/context/SantaSessionContext";
 import { calculateCouponDiscount, getCouponRemainingDays } from "@/lib/coupons";
 import { SHOW_SUBSCRIPTIONS } from "@/lib/features";
+import { getPreviewableNow, isEvePerkUsable } from "@/lib/season";
 import { Product, UsageBalance, UserCouponRecord } from "@/types/commerce";
 
 interface StoreSignupOffer {
@@ -60,8 +61,6 @@ function formatPrice(amount: number, currency: string) {
   return `${currency} ${amount.toLocaleString()}`;
 }
 
-/** 출시 시즌 동안 일회성 이용권에 붙이는 안내 문구 (정가 대비 할인 표시는 쓰지 않음) */
-const LAUNCH_PROMO_LABEL = "크리스마스 출시 특가";
 /** 일회성 이용권 중 처음에 골라 두는 추천 상품 */
 const RECOMMENDED_PRODUCT_ID = "prod_time_10m";
 /** 일회성 이용권 중 최대 혜택 상품 */
@@ -106,7 +105,10 @@ function includesParentingClips(p: Product): boolean {
 }
 
 /** 일회성 이용권(5분·10분·30분)별 실제 포함 혜택을 중복 없이 명확하게 정리 */
-function buildOneTimeBenefitBullets(p: Product): Array<{ text: string; highlight?: boolean }> {
+function buildOneTimeBenefitBullets(
+  p: Product,
+  evePerkUsable: boolean
+): Array<{ text: string; highlight?: boolean }> {
   const mins = Math.floor(p.grantSeconds / 60);
   const items: Array<{ text: string; highlight?: boolean }> = [];
 
@@ -126,7 +128,9 @@ function buildOneTimeBenefitBullets(p: Product): Array<{ text: string; highlight
 
   if (p.premiumContent && !includesParentingClips(p)) {
     items.push({
-      text: "우리 집 거실 산타 인증샷 고화질 무제한 + 이브 실시간 썰매 추적 (12/24~25)",
+      text: `우리 집 거실 산타 인증샷 고화질 무제한${
+        evePerkUsable ? " + 이브 실시간 썰매 추적 (12/24~25)" : ""
+      }`,
       highlight: true,
     });
   }
@@ -135,7 +139,7 @@ function buildOneTimeBenefitBullets(p: Product): Array<{ text: string; highlight
     const theme = formatLetterThemes(p);
     items.push({
       text: includesParentingClips(p)
-        ? `거실 산타 인증샷 무제한 + 목소리 답장 편지 ${p.grantLetterCount}통 (${theme}) + 이브 썰매 추적`
+        ? `거실 산타 인증샷 무제한 + 목소리 답장 편지 ${p.grantLetterCount}통 (${theme})${evePerkUsable ? " + 이브 썰매 추적" : ""}`
         : theme
         ? `산타 목소리 답장 편지 ${p.grantLetterCount}통 (직접 읽어줘요 · ${theme})`
         : `산타 목소리 답장 편지 ${p.grantLetterCount}통 (산타가 직접 읽어줘요)`,
@@ -198,6 +202,13 @@ function StoreContent() {
   const [bestCoupon, setBestCoupon] = useState<UserCouponRecord | null>(null);
   const [signupOffer, setSignupOffer] = useState<StoreSignupOffer | null>(null);
   const [isMember, setIsMember] = useState<boolean | null>(null);
+  // 이브 특전 문구를 보여 줄지 정하는 현재 시각 (마운트 후 브라우저 시간, 그 전에는 이브 문구를 숨긴다)
+  const [now, setNow] = useState<Date | null>(null);
+  useEffect(() => setNow(getPreviewableNow()), []);
+  const canUseEvePerk = (p: Product) =>
+    Boolean(now && isEvePerkUsable(now, p.validityDays || undefined));
+  // 출시 시즌 동안 일회성 이용권에 붙이는 안내 문구 (정가 대비 할인 표시는 쓰지 않음)
+  const launchPromoLabel = now && isEvePerkUsable(now) ? "크리스마스 출시 특가" : "출시 특가";
 
   useEffect(() => {
     setLoadError(null);
@@ -611,7 +622,7 @@ function StoreContent() {
                         {p.premiumContent && (
                           <p className="text-[10px] font-bold text-[#F2DA9A] flex items-center gap-0.5">
                             <Crown className="w-2.5 h-2.5 text-[#DFBC68] shrink-0" />
-                            <span>이브 특전</span>
+                            <span>{canUseEvePerk(p) ? "이브 특전" : "거실 인증샷"}</span>
                           </p>
                         )}
                         {p.grantLetterCount > 0 && (
@@ -668,7 +679,7 @@ function StoreContent() {
                       )}
                       {activeTab === "one_time" && (
                         <span className="px-2 py-0.5 rounded-full bg-[#9E1B20]/30 border border-[#DFBC68]/40 text-[10px] font-semibold text-[#F2DA9A]">
-                          {LAUNCH_PROMO_LABEL}
+                          {launchPromoLabel}
                         </span>
                       )}
                     </div>
@@ -726,7 +737,7 @@ function StoreContent() {
 
                 <ul className="space-y-1.5">
                   {activeTab === "one_time"
-                    ? buildOneTimeBenefitBullets(product).map((item) => (
+                    ? buildOneTimeBenefitBullets(product, canUseEvePerk(product)).map((item) => (
                         <li
                           key={item.text}
                           className={`flex items-start gap-1.5 text-[11px] leading-snug break-keep ${
@@ -832,7 +843,7 @@ function StoreContent() {
 
             <ul className="space-y-1.5 rounded-xl bg-[#0A1120]/60 border border-white/5 p-3">
               {(selectedProduct.billingCycle === "none"
-                ? buildOneTimeBenefitBullets(selectedProduct).map((b) => b.text)
+                ? buildOneTimeBenefitBullets(selectedProduct, canUseEvePerk(selectedProduct)).map((b) => b.text)
                 : selectedProduct.features
               ).map((feat) => (
                 <li key={feat} className="flex items-start gap-1.5 text-[11px] text-[#F7F2E7]/90 leading-snug break-keep">
@@ -885,12 +896,14 @@ function StoreContent() {
                   {selectedProduct.premiumContent ? "고화질 무제한" : "10분권~ 전용"}
                 </span>
               </div>
-              <div className="flex justify-between">
-                <span className="text-[#C9C1B0]">이브 산타 추적</span>
-                <span className="font-semibold text-[#F7F2E7]">
-                  {selectedProduct.premiumContent ? "포함" : "-"}
-                </span>
-              </div>
+              {canUseEvePerk(selectedProduct) && (
+                <div className="flex justify-between">
+                  <span className="text-[#C9C1B0]">이브 산타 추적</span>
+                  <span className="font-semibold text-[#F7F2E7]">
+                    {selectedProduct.premiumContent ? "포함" : "-"}
+                  </span>
+                </div>
+              )}
               <div className="flex justify-between">
                 <span className="text-[#C9C1B0]">3분 양치 · 5분 정리 타이머</span>
                 <span className="font-semibold text-[#F7F2E7]">무제한 포함</span>
@@ -1049,27 +1062,29 @@ function StoreContent() {
                       );
                     })}
                   </tr>
-                  <tr>
-                    <td className="py-2.5 pr-2 text-[#C9C1B0]">이브 산타 추적</td>
-                    {compareProducts.map((p) => {
-                      const highlight = p.id === RECOMMENDED_PRODUCT_ID || p.id === BEST_VALUE_PRODUCT_ID;
-                      return (
-                        <td
-                          key={p.id}
-                          className={`py-2.5 px-2 text-center ${highlight ? "bg-[#DFBC68]/[0.07]" : ""}`}
-                        >
-                          {p.premiumContent ? (
-                            <span className="inline-flex items-center justify-center gap-0.5 font-bold text-[#EDD18B]">
-                              <Check className="w-3 h-3 text-[#DFBC68]" />
-                              포함
-                            </span>
-                          ) : (
-                            <span className="text-[#C9C1B0]/25">-</span>
-                          )}
-                        </td>
-                      );
-                    })}
-                  </tr>
+                  {compareProducts.some(canUseEvePerk) && (
+                    <tr>
+                      <td className="py-2.5 pr-2 text-[#C9C1B0]">이브 산타 추적</td>
+                      {compareProducts.map((p) => {
+                        const highlight = p.id === RECOMMENDED_PRODUCT_ID || p.id === BEST_VALUE_PRODUCT_ID;
+                        return (
+                          <td
+                            key={p.id}
+                            className={`py-2.5 px-2 text-center ${highlight ? "bg-[#DFBC68]/[0.07]" : ""}`}
+                          >
+                            {p.premiumContent ? (
+                              <span className="inline-flex items-center justify-center gap-0.5 font-bold text-[#EDD18B]">
+                                <Check className="w-3 h-3 text-[#DFBC68]" />
+                                포함
+                              </span>
+                            ) : (
+                              <span className="text-[#C9C1B0]/25">-</span>
+                            )}
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  )}
                   <tr>
                     <td className="py-2.5 pr-2 text-[#C9C1B0]">3분 양치·5분 정리 타이머</td>
                     {compareProducts.map((p) => {

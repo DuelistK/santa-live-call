@@ -60,6 +60,7 @@ import {
 } from "@/lib/santaClips";
 import { ADVENT_QUIZZES } from "@/lib/adventQuizzes";
 import { DEFAULT_AVATAR_PROVIDER, SHOW_SUBSCRIPTIONS } from "@/lib/features";
+import { isAfterChristmas, isEvePerkUsable } from "@/lib/season";
 
 const STORY_SEEN_STORAGE_KEY = "santa_story_intro_seen_v1";
 
@@ -185,6 +186,13 @@ const NORTH_POLE_NEWS = [
     body: "오늘 밤 산타할아버지가 따뜻한 코코아를 마시며 하나씩 답장을 쓰고 계세요.",
   },
 ];
+
+// 크리스마스가 지난 뒤에는 '선물 포장 시작' 소식 대신 보여 준다
+const AFTER_CHRISTMAS_NEWS = {
+  tag: "요정 선물 공방",
+  title: "요정들이 달콤한 겨울 휴식에 들어갔어요",
+  body: "따뜻한 코코아를 마시며 새해에 만들 장난감을 종이에 그려 보고 있대요.",
+};
 
 const ADVENT_SURPRISES: Record<number, { title: string; message: string }> = {
   1: { title: "북극 첫눈 인사", message: "12월이 시작됐어요! 오늘 하루 친구에게 다정하게 인사해 볼까요?" },
@@ -627,8 +635,14 @@ export default function HomePage() {
     );
   }
 
-  const todaysNews =
+  // 12/26~1/31에는 크리스마스를 기다리는 문구를 새해 문구로 바꾼다
+  const afterChristmas = clockNow !== null && isAfterChristmas(clockNow);
+  const evePerkUsable = clockNow !== null && isEvePerkUsable(clockNow);
+
+  const datedNews =
     NORTH_POLE_NEWS[todayDayOfMonth % NORTH_POLE_NEWS.length] || NORTH_POLE_NEWS[0];
+  const todaysNews =
+    afterChristmas && datedNews.tag === AFTER_CHRISTMAS_NEWS.tag ? AFTER_CHRISTMAS_NEWS : datedNews;
 
   return (
     <div className="relative flex-1 flex flex-col bg-[#0A1120] text-[#F7F2E7] select-none overflow-hidden">
@@ -761,6 +775,51 @@ export default function HomePage() {
           );
         })()}
 
+        {/* 크리스마스가 지난 뒤(12/26~1/31): 크리스마스 이야기와 새해 약속을 나누는 통화 권하기 */}
+        {afterChristmas && (() => {
+          const needsCharge = balance !== null && balance.availableSeconds < 10;
+          return (
+            <section className="rounded-[20px] bg-gradient-to-br from-[#172540] via-[#1C1830] to-[#121C30] border border-[#DFBC68]/45 p-4 space-y-3 shadow-[0_10px_28px_rgba(223,188,104,0.14)]">
+              <div className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#EDD18B]">
+                <Sparkles className="w-3.5 h-3.5 text-[#DFBC68]" />
+                <span>산타할아버지의 새해 안부</span>
+              </div>
+              <h2 className="font-story text-[17px] font-bold text-[#F7F2E7] leading-snug break-keep">
+                “선물은 잘 받았니?”
+                <br />
+                <span className="text-[#EDD18B]">{hasCustomName ? note.childName : "우리 아이"}</span>의 이야기가 궁금하대요
+              </h2>
+              <p className="text-xs text-[#C9C1B0] leading-relaxed break-keep">
+                크리스마스를 어떻게 보냈는지 들려주고, 새해에 지킬 약속도 산타와 함께 정해 보세요.
+              </p>
+              {needsCharge ? (
+                <button
+                  type="button"
+                  onClick={() => requestOpenParentFeature("store")}
+                  className="w-full h-11 rounded-full bg-[#18233E] hover:bg-[#223257] border border-[#E5C158]/45 text-[13px] font-bold text-[#FFF2BF] transition cursor-pointer active:scale-[0.98]"
+                >
+                  보호자님, 통화 시간 살펴보기
+                </button>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={handleImmediateCall}
+                    className="w-full h-11 rounded-full bg-[#DFBC68] hover:bg-[#e8ca7e] text-[#0E1628] text-[13px] font-bold transition cursor-pointer active:scale-[0.98]"
+                  >
+                    산타에게 이야기 들려주기
+                  </button>
+                  {balance !== null && (
+                    <p className="text-[11px] text-[#C9C1B0] text-center">
+                      남은 통화 시간 {formatBalanceTime(balance.availableSeconds)} · 바로 통화할 수 있어요
+                    </p>
+                  )}
+                </>
+              )}
+            </section>
+          );
+        })()}
+
         {/* 중앙 히어로: 크리스마스 카운트다운 + 산타 캐릭터 + 환영 메시지 + 메인 영상통화 CTA */}
         <section className="flex flex-col items-center text-center pt-1">
           {daysToChristmas !== null && (
@@ -769,7 +828,11 @@ export default function HomePage() {
               aria-live="polite"
             >
               <Sparkles className="w-3.5 h-3.5 text-[#DFBC68] shrink-0" />
-              {daysToChristmas === 0 ? (
+              {afterChristmas ? (
+                <span className="font-story text-xs font-bold text-[#EDD18B]">
+                  새해에는 어떤 약속을 해 볼까요?
+                </span>
+              ) : daysToChristmas === 0 ? (
                 <span className="font-story text-xs font-bold text-[#EDD18B]">
                   오늘은 크리스마스예요
                 </span>
@@ -1089,7 +1152,7 @@ export default function HomePage() {
           <div className="flex items-center justify-between">
             <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#F7F2E7]">
               <Star className="w-3.5 h-3.5 text-[#DFBC68] fill-[#DFBC68]" />
-              <span>크리스마스 미션</span>
+              <span>{afterChristmas ? "새해 약속 미션" : "크리스마스 미션"}</span>
             </span>
             <span className="text-[11px] font-semibold text-[#EDD18B] tabular-nums">
               별 도장 {habitStamps.length} / 5
@@ -1157,13 +1220,19 @@ export default function HomePage() {
                 <span>
                   {SHOW_SUBSCRIPTIONS
                     ? "보호자 전용 · 북극 패밀리 멤버십"
-                    : "보호자 전용 · 크리스마스 이브 특전"}
+                    : evePerkUsable
+                    ? "보호자 전용 · 크리스마스 이브 특전"
+                    : "보호자 전용 · 프리미엄 특전"}
                 </span>
               </div>
               <p className="text-xs text-[#F7F2E7]/90 font-medium mt-1 leading-snug">
                 {SHOW_SUBSCRIPTIONS
-                  ? "정기 구독 · 이브 특전 이용권 보기"
-                  : "10분 이상 이용권에 프리미엄 편지지 · 이브 산타 추적 특전"}
+                  ? evePerkUsable
+                    ? "정기 구독 · 이브 특전 이용권 보기"
+                    : "정기 구독 · 프리미엄 이용권 보기"
+                  : evePerkUsable
+                  ? "10분 이상 이용권에 프리미엄 편지지 · 이브 산타 추적 특전"
+                  : "10분 이상 이용권에 프리미엄 편지지 · 거실 산타 인증샷 특전"}
               </p>
             </div>
             <button
@@ -1191,7 +1260,7 @@ export default function HomePage() {
           <div className="grid grid-cols-5 gap-1.5">
             {Array.from({ length: 25 }, (_, i) => i + 1).map((day) => {
               const opened = claimedAdventDays.includes(day);
-              const isToday = todayDayOfMonth > 0 && day === Math.min(25, todayDayOfMonth);
+              const isToday = !afterChristmas && todayDayOfMonth > 0 && day === Math.min(25, todayDayOfMonth);
               return (
                 <button
                   key={day}
