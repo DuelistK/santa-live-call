@@ -1030,6 +1030,7 @@ class HangupPlanner:
         self._reason = ""
         self.farewell_requested = False
         self.wrapping_up = False
+        self._wrapup_reason = ""
         self.sent = False
 
     def _schedule(self, delay_sec: float, reason: str) -> None:
@@ -1066,7 +1067,7 @@ class HangupPlanner:
     def on_santa_text(self, text: str, child_turn_count: int) -> None:
         if self.wrapping_up:
             if is_santa_farewell_reply(text):
-                self._schedule(1.4, "farewell_completed")
+                self._schedule(1.4, self._wrapup_reason)
         elif self.farewell_requested:
             if is_santa_farewell_reply(text):
                 self._schedule(1.4, "farewell_completed")
@@ -1077,13 +1078,14 @@ class HangupPlanner:
         elif child_turn_count >= 1 and is_santa_closing(text):
             self._schedule(6.0, "santa_closing")
 
-    def start_wrapup(self, timeout_reason: str = "") -> None:
+    def start_wrapup(self, reason: str, timeout_sec: float = 0.0) -> None:
         """시간 소진·오랜 침묵으로 마무리 인사를 시작합니다. 이후에는 아이 말로 취소되지 않습니다."""
         self.wrapping_up = True
         self.farewell_requested = True
+        self._wrapup_reason = reason
         self._cancel()
-        if timeout_reason:
-            self._schedule(15.0, timeout_reason)
+        if timeout_sec > 0:
+            self._schedule(timeout_sec, reason)
 
 
 # =====================================================================
@@ -1531,7 +1533,7 @@ async def entrypoint(ctx: JobContext) -> None:
                 if max_dur > 0:
                     if not wrapup_sent and not hangup.farewell_requested and max_dur >= 30 and elapsed >= (max_dur - 12):
                         wrapup_sent = True
-                        hangup.start_wrapup()
+                        hangup.start_wrapup("balance_exhausted")
                         session.generate_reply(
                             instructions=(
                                 f"통화 시간이 거의 끝났습니다. "
@@ -1572,7 +1574,7 @@ async def entrypoint(ctx: JobContext) -> None:
                     and (now - last_activity_ts) >= 45.0
                 ):
                     wrapup_sent = True
-                    hangup.start_wrapup("wrapup_timeout")
+                    hangup.start_wrapup("silence_wrapup", timeout_sec=15.0)
                     session.generate_reply(
                         instructions=(
                             f"이제 통화를 따뜻하게 마무리할 시간입니다. "

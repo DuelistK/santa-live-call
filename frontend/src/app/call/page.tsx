@@ -261,7 +261,7 @@ function LiveKitActiveStage({
   onAvatarReady: (hasVideo: boolean) => void;
   onRemoteReport: (payload: Record<string, unknown>) => void;
   onRemoteTranscript: (speaker: "santa" | "child", text: string, isFinal?: boolean) => void;
-  onRemoteEndCall: () => void;
+  onRemoteEndCall: (agentReason: string) => void;
   onProvideChatSender: (sender: ((text: string) => void) | null) => void;
   onLocalMicTrack: (track: MediaStreamTrack | null) => void;
   onLocalCamTrack: (track: MediaStreamTrack | null) => void;
@@ -497,8 +497,14 @@ function LiveKitActiveStage({
   });
 
   // 백엔드 산타 AI 마무리 인사 완료 후 자동 통화 종료 신호('santa-end-call' 토픽) 수신
-  useDataChannel("santa-end-call", () => {
-    onRemoteEndCall();
+  useDataChannel("santa-end-call", (msg) => {
+    let agentReason = "";
+    try {
+      agentReason = String(JSON.parse(new TextDecoder().decode(msg.payload)).reason || "");
+    } catch {
+      // 이유를 읽지 못해도 통화는 끝낸다
+    }
+    onRemoteEndCall(agentReason);
   });
 
   return (
@@ -513,6 +519,9 @@ function LiveKitActiveStage({
     />
   );
 }
+
+/** 관리자 통화 품질 지표에 쓰는 종료 이유: 종료 버튼 · 작별 인사 · 오랜 침묵 · 시간 소진 */
+type CallEndReason = "user_hangup" | "santa_farewell" | "silence_wrapup" | "balance_exhausted";
 
 /** 산타가 다른 친구와 통화 중일 때 자동으로 다시 거는 간격(초) */
 const BUSY_RETRY_SEC = 20;
@@ -613,7 +622,7 @@ export default function CallPage() {
   const initialTokenFetchedRef = useRef(false);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const recordedChunksRef = useRef<Blob[]>([]);
-  const endCallFnRef = useRef<() => void>(() => {});
+  const endCallFnRef = useRef<(reason: CallEndReason) => void>(() => {});
 
   // 캔버스 렌더링 루프에서 최신 상태를 참조하기 위한 Ref
   const latestStateRef = useRef({
@@ -1008,7 +1017,7 @@ export default function CallPage() {
       } else if (data.warning === "exhausted") {
         setTimeWarningBanner("오늘의 산타 통화 시간이 모두 끝나 인사하고 있어요");
         setTimeout(() => {
-          endCallFnRef.current();
+          endCallFnRef.current("balance_exhausted");
         }, 1200);
       }
     }, 5000);
@@ -1924,8 +1933,12 @@ export default function CallPage() {
     [avatarMode]
   );
 
-  const handleRemoteEndCall = useCallback(() => {
-    endCallFnRef.current();
+  const handleRemoteEndCall = useCallback((agentReason: string) => {
+    endCallFnRef.current(
+      agentReason === "balance_exhausted" || agentReason === "silence_wrapup"
+        ? agentReason
+        : "santa_farewell"
+    );
   }, []);
 
   // 선택형 대화 칩 또는 키보드 입력 전송
@@ -1980,7 +1993,7 @@ export default function CallPage() {
   };
 
   // 통화 종료 -> 서버 사용량 정산 + 녹화 영상 Blob 생성 및 리포트 저장 후 /report 화면으로 이동
-  const handleEndCall = () => {
+  const handleEndCall = (reason: CallEndReason) => {
     if (callPhase === "ending") return;
     const endedBeforeConnect =
       callPhase !== "connected" || (!conversationStartedSentRef.current && elapsedSec < 3);
@@ -1990,7 +2003,7 @@ export default function CallPage() {
       sessionSettledRef.current = true;
       void sendSessionEvent(
         conversationStartedSentRef.current ? "end" : "failed",
-        conversationStartedSentRef.current ? "user_or_auto_end" : "ended_before_conversation"
+        conversationStartedSentRef.current ? reason : "ended_before_conversation"
       ).finally(() => {
         void refreshCommerceStatus();
       });
@@ -2695,7 +2708,7 @@ export default function CallPage() {
           <div className="flex flex-col items-center gap-1.5">
             <button
               type="button"
-              onClick={handleEndCall}
+              onClick={() => handleEndCall("user_hangup")}
               aria-label="통화 종료"
               className="w-16 h-16 rounded-full bg-[#9E1B20] hover:bg-[#B22026] text-[#F9F6F0] shadow-[0_10px_28px_rgba(158,27,32,0.55)] border border-white/15 flex items-center justify-center transition active:scale-95"
             >

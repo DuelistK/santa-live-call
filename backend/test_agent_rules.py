@@ -53,7 +53,7 @@ class HangupPlannerTest(unittest.TestCase):
             # 1.4초→0.014초, 6초→0.06초, 15초→0.15초
             with mock.patch.object(agent.asyncio, "sleep", lambda sec: real_sleep(sec / 100)):
                 if wrapup:
-                    planner.start_wrapup("wrapup_timeout")
+                    planner.start_wrapup("silence_wrapup", timeout_sec=15.0)
                 count = 0
                 for speaker, text in turns:
                     if speaker == "child":
@@ -85,7 +85,8 @@ class HangupPlannerTest(unittest.TestCase):
         self.assertEqual(self.play(closing + [("child", "잠깐만요 할 말 있어요")]), [])
 
     def test_wrapup_is_not_cancelled_by_child(self) -> None:
-        self.assertEqual(self.play([("child", "더 얘기하고 싶어요")], wrapup=True), ["wrapup_timeout"])
+        self.assertEqual(self.play([("child", "더 얘기하고 싶어요")], wrapup=True), ["silence_wrapup"])
+        self.assertEqual(self.play([("santa", "다음에 또 만나자. 메리 크리스마스.")], wrapup=True), ["silence_wrapup"])
 
 
 class SelfEchoTest(unittest.TestCase):

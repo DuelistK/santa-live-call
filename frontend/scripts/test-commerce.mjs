@@ -1034,6 +1034,68 @@ async function run() {
     assert.ok(after.json.funnel.find((f) => f.key === "paid").today >= 1);
   });
 
+  // 9-c. 통화 품질 집계 (8번에서 만든 산타 미응답 1건 포함)
+  await check("9-c. 통화 품질 집계 (미응답 · 첫 목소리 · 1분 안에 끝난 대화 · 시간 소진 제외 · 종료 이유)", async () => {
+    const quality = async (filter = "all") => {
+      const r = await api(`/api/admin/overview?filter=${filter}`, { headers: { "x-admin-key": ADMIN_KEY } });
+      assert.equal(r.status, 200);
+      return r.json.callQuality;
+    };
+    const reasonCount = (q, reason) => q.endReasons.find((r) => r.reason === reason)?.count || 0;
+
+    const before = await quality();
+    assert.ok(before.today.noAnswer >= 1);
+    assert.ok(reasonCount(before, "santa_no_answer") >= 1);
+
+    const user = `usr_quality_${Date.now()}`;
+    await loginAsMember(user);
+    const ord = await api("/api/payments/orders", {
+      method: "POST",
+      userId: user,
+      body: { productId: "prod_time_5m", provider: "mock", guardianVerified: true },
+    });
+    const paid = await api("/api/payments/confirm", {
+      method: "POST",
+      userId: user,
+      body: { orderId: ord.json.order.id, mockOutcome: "success" },
+    });
+    assert.equal(paid.status, 200);
+
+    const call = async (reason, elapsed) => {
+      const conn = await api("/api/connection-details", {
+        method: "POST",
+        userId: user,
+        body: { childName: "서윤", avatarProvider: "loop" },
+      });
+      assert.equal(conn.status, 200);
+      const send = (body) =>
+        api(`/api/call-sessions/${conn.json.callSessionId}/event`, { method: "POST", userId: user, body });
+      await send({ event: "connected" });
+      await send({ event: "conversation_started" });
+      const end = await send({ event: "end", reason, testElapsedOverrideSeconds: elapsed });
+      assert.equal(end.json.session.endReason, reason);
+    };
+    await call("user_hangup", 20); // 짧은 통화
+    await call("santa_farewell", 90); // 짧지 않은 통화
+    await call("balance_exhausted", 10); // 시간 소진은 짧은 통화에서 제외
+
+    const after = await quality();
+    for (const period of ["today", "last7", "last14"]) {
+      assert.equal(after[period].attempts, before[period].attempts + 3);
+      assert.equal(after[period].started, before[period].started + 3);
+      assert.equal(after[period].finished, before[period].finished + 3);
+      assert.equal(after[period].shortCalls, before[period].shortCalls + 1);
+      assert.equal(after[period].noAnswer, before[period].noAnswer);
+      assert.ok(after[period].firstVoiceMedianSec >= 0);
+      assert.ok(after[period].shortCallPercent >= 0 && after[period].shortCallPercent <= 100);
+    }
+    assert.ok(after.endReasons.length <= 8);
+
+    // 실제 데이터만 보면 테스트 통화가 빠지고, 기록이 없을 때 비율은 null이어야 한다
+    const live = await quality("live");
+    if (live.last14.finished === 0) assert.equal(live.last14.shortCallPercent, null);
+  });
+
   // 10. 아이 프로필별 편지/어드벤트 격리 & 구매 복원
   await check("10. 아이 프로필별 데이터 격리 (산타 편지·어드벤트) · 구매 복원", async () => {
     // 편지는 이용권의 편지 횟수가 있어야 쓸 수 있으므로 5분권(편지 1통)을 산 회원으로 확인한다

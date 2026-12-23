@@ -3257,6 +3257,81 @@ export async function getFunnelSummary(dataFilter: "all" | "live" | "test" = "al
   });
 }
 
+/** 이 시간(초) 안에 끝난 대화를 '짧은 통화'로 본다 */
+const SHORT_CALL_SECONDS = 60;
+/** 종료 이유는 브라우저가 보낸 글자이므로 길이와 종류 수를 제한해 보여 준다 */
+const END_REASON_MAX_LENGTH = 40;
+const END_REASON_TOP_COUNT = 8;
+
+/** 통화 품질 집계 (KST 오늘·7일·14일, call_sessions의 발급 시각 기준) */
+export async function getCallQualitySummary(dataFilter: "all" | "live" | "test" = "all") {
+  const db = await getDb();
+  const sinceKstDay = (days: number) =>
+    new Date(`${kstDay(new Date(Date.now() - (days - 1) * 86_400_000))}T00:00:00+09:00`).toISOString();
+  const testAnd =
+    dataFilter === "live" ? "AND is_test = FALSE" : dataFilter === "test" ? "AND is_test = TRUE" : "";
+
+  const loadPeriod = async (days: number) => {
+    // 끝난 대화: 대화가 시작됐고 정산까지 마친 통화. 짧은 통화에서 시간 소진으로 끝난 통화는 뺀다
+    // (예전 기록은 종료 이유로 소진을 알 수 없어, 쓸 수 있던 시간을 다 쓴 경우도 소진으로 본다)
+    const row = await db.queryOne<Record<string, number | string | null>>(
+      `SELECT
+         COUNT(*) AS attempts,
+         COUNT(conversation_started_at) AS started,
+         percentile_cont(0.5) WITHIN GROUP (
+           ORDER BY EXTRACT(EPOCH FROM (conversation_started_at - started_at))::float8
+         ) FILTER (WHERE conversation_started_at >= started_at) AS first_voice_median,
+         COUNT(*) FILTER (WHERE conversation_started_at >= started_at) AS first_voice_samples,
+         COUNT(*) FILTER (WHERE conversation_started_at IS NOT NULL AND deducted_at IS NOT NULL) AS finished,
+         COUNT(*) FILTER (
+           WHERE conversation_started_at IS NOT NULL AND deducted_at IS NOT NULL
+             AND server_measured_seconds < ${SHORT_CALL_SECONDS}
+             AND server_measured_seconds < allowed_seconds_at_start
+             AND COALESCE(end_reason, '') <> 'balance_exhausted'
+         ) AS short_calls,
+         COUNT(*) FILTER (WHERE end_reason = 'santa_no_answer') AS no_answer
+       FROM call_sessions
+       WHERE created_at >= $1 ${testAnd}`,
+      [sinceKstDay(days)]
+    );
+    const finished = Number(row?.finished || 0);
+    const shortCalls = Number(row?.short_calls || 0);
+    const firstVoiceSamples = Number(row?.first_voice_samples || 0);
+    return {
+      attempts: Number(row?.attempts || 0),
+      started: Number(row?.started || 0),
+      firstVoiceMedianSec:
+        firstVoiceSamples > 0 ? Math.round(Number(row?.first_voice_median || 0) * 10) / 10 : null,
+      firstVoiceSamples,
+      finished,
+      shortCalls,
+      shortCallPercent: finished > 0 ? Math.round((shortCalls / finished) * 100) : null,
+      noAnswer: Number(row?.no_answer || 0),
+    };
+  };
+
+  const [today, last7, last14, reasonRows] = await Promise.all([
+    loadPeriod(1),
+    loadPeriod(7),
+    loadPeriod(14),
+    db.query<{ reason: string; n: number | string; total: number | string }>(
+      `SELECT LEFT(end_reason, ${END_REASON_MAX_LENGTH}) AS reason, COUNT(*) AS n, SUM(COUNT(*)) OVER () AS total
+       FROM call_sessions
+       WHERE created_at >= $1 AND end_reason IS NOT NULL ${testAnd}
+       GROUP BY 1 ORDER BY n DESC, reason ASC LIMIT ${END_REASON_TOP_COUNT}`,
+      [sinceKstDay(14)]
+    ),
+  ]);
+
+  return {
+    today,
+    last7,
+    last14,
+    endReasons: reasonRows.map((r) => ({ reason: String(r.reason), count: Number(r.n || 0) })),
+    endReasonTotal: Number(reasonRows[0]?.total || 0),
+  };
+}
+
 export async function getAdminOverview(dataFilter: "all" | "live" | "test" = "all") {
   const db = await getDb();
   const isTestWhere =
@@ -3369,6 +3444,7 @@ export async function getAdminOverview(dataFilter: "all" | "live" | "test" = "al
   const totalApiCostKrw = callSessions.reduce((acc, c) => acc + c.estimatedApiCostKrw, 0);
   const liveCalls = { active: await countLiveCalls(db), max: getMaxConcurrentCalls() };
   const funnel = await getFunnelSummary(dataFilter);
+  const callQuality = await getCallQualitySummary(dataFilter);
   const couponPolicy = await getSignupCouponPolicy(db);
   let recentCoupons: UserCouponRecord[] = [];
   let couponStats = { total: 0, available: 0, used: 0, expired: 0 };
@@ -3414,6 +3490,7 @@ export async function getAdminOverview(dataFilter: "all" | "live" | "test" = "al
   return {
     filter: dataFilter,
     liveCalls,
+    callQuality,
     funnel,
     couponPolicy,
     couponStats,

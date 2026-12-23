@@ -56,10 +56,28 @@ interface AdminUserRow {
   createdAt: string;
 }
 
+interface CallQualityPeriod {
+  attempts: number;
+  started: number;
+  firstVoiceMedianSec: number | null;
+  firstVoiceSamples: number;
+  finished: number;
+  shortCalls: number;
+  shortCallPercent: number | null;
+  noAnswer: number;
+}
+
 interface AdminOverviewData {
   filter: "all" | "live" | "test";
   mockPaymentAllowed: boolean;
   liveCalls: { active: number; max: number | null };
+  callQuality: {
+    today: CallQualityPeriod;
+    last7: CallQualityPeriod;
+    last14: CallQualityPeriod;
+    endReasons: Array<{ reason: string; count: number }>;
+    endReasonTotal: number;
+  };
   funnel: Array<{
     key: string;
     label: string;
@@ -139,6 +157,28 @@ const CALL_STATUS_META: Record<string, { label: string; cls: string }> = {
   abandoned: { label: "미응답 종료", cls: "bg-amber-500/15 text-amber-200 border-amber-400/30" },
   issued: { label: "토큰 발급", cls: "bg-white/10 text-[#C9C1B0] border-white/15" },
 };
+
+const CALL_END_REASON_LABELS: Record<string, string> = {
+  user_hangup: "종료 버튼으로 끊음",
+  santa_farewell: "작별 인사 후 자동 종료",
+  silence_wrapup: "오래 말이 없어 종료",
+  balance_exhausted: "통화 시간 소진",
+  santa_no_answer: "산타 미응답",
+  page_unload: "화면을 닫음",
+  user_or_auto_end: "직접 또는 자동 종료 (예전 기록)",
+  normal_end: "정상 종료",
+  ended_before_conversation: "대화 전에 끊음",
+  abandoned_before_conversation: "대화 전에 연결 끊김",
+  abnormal_disconnect_settled: "통화 중 연결 끊김",
+  connection_failed: "연결 실패",
+};
+
+/** 종료 이유의 한국어 이름. 모르는 값은 브라우저가 보낸 원문을 짧게 잘라 보여 준다 */
+function formatEndReason(reason: string): string {
+  return Object.hasOwn(CALL_END_REASON_LABELS, reason)
+    ? CALL_END_REASON_LABELS[reason]
+    : reason.slice(0, 40);
+}
 
 const PRODUCT_TYPE_LABELS: Record<string, string> = {
   one_time_time: "일회성 시간권",
@@ -2069,6 +2109,92 @@ export default function AdminPage() {
                   </span>
                 </div>
 
+                {/* 통화 품질: 오늘 · 7일 · 14일 */}
+                <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
+                  <div className="lg:col-span-2 rounded-2xl bg-[#111B2E] border border-white/[0.09] overflow-hidden">
+                    <h3 className="px-4 pt-4 pb-3 text-sm font-bold text-[#F7F2E7]">통화 품질</h3>
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-xs text-left border-collapse tabular-nums">
+                        <thead>
+                          <tr className="border-y border-white/[0.08] bg-[#0D1628] text-[#A9A391]">
+                            <th className="py-3 px-4 font-semibold">지표</th>
+                            <th className="py-3 px-3 font-semibold text-right">오늘</th>
+                            <th className="py-3 px-3 font-semibold text-right">7일</th>
+                            <th className="py-3 px-4 font-semibold text-right">14일</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-white/[0.06]">
+                          {(
+                            [
+                              ["통화 시도", (q) => `${q.attempts.toLocaleString()}건`],
+                              ["대화 시작", (q) => `${q.started.toLocaleString()}건`],
+                              [
+                                "첫 목소리까지 (중앙값)",
+                                (q) =>
+                                  q.firstVoiceMedianSec === null
+                                    ? "기록 없음"
+                                    : `${q.firstVoiceMedianSec}초 (${q.firstVoiceSamples.toLocaleString()}건)`,
+                              ],
+                              [
+                                "1분 안에 끝난 대화",
+                                (q) =>
+                                  q.shortCallPercent === null
+                                    ? "기록 없음"
+                                    : `${q.shortCallPercent}% (${q.shortCalls.toLocaleString()}/${q.finished.toLocaleString()}건)`,
+                              ],
+                              ["산타 미응답", (q) => `${q.noAnswer.toLocaleString()}건`],
+                            ] as Array<[string, (q: CallQualityPeriod) => string]>
+                          ).map(([label, format]) => (
+                            <tr key={label}>
+                              <td className="py-3 px-4 text-[#C9C1B0]">{label}</td>
+                              <td className="py-3 px-3 text-right font-bold text-[#F7F2E7] whitespace-nowrap">
+                                {format(overview.callQuality.today)}
+                              </td>
+                              <td className="py-3 px-3 text-right text-[#F7F2E7] whitespace-nowrap">
+                                {format(overview.callQuality.last7)}
+                              </td>
+                              <td className="py-3 px-4 text-right text-[#C9C1B0] whitespace-nowrap">
+                                {format(overview.callQuality.last14)}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                    <p className="px-4 py-3 border-t border-white/[0.06] text-[11px] text-[#A9A391]">
+                      1분 안에 끝난 대화에서 통화 시간이 다 돼 끝난 경우는 뺐어요.
+                    </p>
+                  </div>
+
+                  <div className="rounded-2xl bg-[#111B2E] border border-white/[0.09] p-4">
+                    <h3 className="text-sm font-bold text-[#F7F2E7]">종료 이유 (14일)</h3>
+                    {overview.callQuality.endReasons.length === 0 ? (
+                      <p className="mt-3 text-xs text-[#A9A391]">기록 없음</p>
+                    ) : (
+                      <ul className="mt-3 space-y-2 text-xs">
+                        {overview.callQuality.endReasons.map((r) => (
+                          <li key={r.reason} className="flex items-baseline justify-between gap-3">
+                            <span className="min-w-0 break-words text-[#C9C1B0]">{formatEndReason(r.reason)}</span>
+                            <span className="shrink-0 font-bold text-[#F7F2E7] tabular-nums">
+                              {r.count.toLocaleString()}건
+                            </span>
+                          </li>
+                        ))}
+                        {(() => {
+                          const shown = overview.callQuality.endReasons.reduce((acc, r) => acc + r.count, 0);
+                          const rest = overview.callQuality.endReasonTotal - shown;
+                          return rest > 0 ? (
+                            <li className="flex items-baseline justify-between gap-3 text-[#A9A391]">
+                              <span>그 밖의 이유</span>
+                              <span className="tabular-nums">{rest.toLocaleString()}건</span>
+                            </li>
+                          ) : null;
+                        })()}
+                      </ul>
+                    )}
+                  </div>
+                </div>
+
                 <div className="rounded-2xl bg-[#111B2E] border border-white/[0.09] overflow-hidden">
                   {overview.callSessions.length === 0 ? (
                     <p className="p-6 text-center text-xs text-[#A9A391]">통화 기록이 없습니다.</p>
@@ -2114,7 +2240,7 @@ export default function AdminPage() {
                                   {c.estimatedApiCostKrw.toLocaleString()}원
                                 </td>
                                 <td className="py-3 px-4 text-[#C9C1B0]">
-                                  {c.endReason || "진행/발급"}
+                                  {c.endReason ? formatEndReason(c.endReason) : "진행/발급"}
                                 </td>
                                 <td className="py-3 px-4 whitespace-nowrap font-mono text-[11px] text-[#A9A391]">
                                   {c.userId}
