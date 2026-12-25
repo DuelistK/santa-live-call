@@ -99,7 +99,7 @@
 - [x] Supabase 리전 확인 → 처리방침 채우기 (서울 ap-northeast-2, IMPLEMENTATION_PLAN.md 8번 기록)
 - [ ] 통신판매업 신고 면제 근거 확인 (간이과세자 여부)
 - [ ] 공정위 사업자정보 공개페이지 주소 → `BUSINESS_INFO_CHECK_URL`
-- [ ] Deepgram `mip_opt_out`, ElevenLabs 학습 제외 설정 여부 결정
+- [x] Deepgram `mip_opt_out`(2026-12-25 적용), ElevenLabs 학습 제외(2026-12-11 보호자가 끔)
 - [ ] `.env.local.example`에 `BUSINESS_*`, `PG_LIVE_ENABLED` 추가 (에이전트가 열 수 없어 사용자가 직접)
 - [ ] Vercel 환경변수 입력·재배포, 토스 계약 신청 (`docs/PG_LAUNCH_GUIDE.md` 3장)
 
@@ -254,3 +254,7 @@
 - [x] 관리자 '통화·API원가' 탭에 통화 품질 지표
 - [ ] 26일 이후 운영 화면에서 문구 전환 확인
 - [x] 쿠폰 이름의 "크리스마스"를 1월 1일(KST)부터 "설날"로 자동 변경 (3~10월은 계절 표현 제거)
+
+# Deepgram 학습 제외 (2026-12-25)
+- [x] `agent.py` 음성 인식 요청에 `mip_opt_out=True` (기본·예비 설정 둘 다), 로컬 가짜 서버로 요청에 실리는지 확인
+- [ ] 배포 후 실제 통화에서 음성 인식 정상 확인, Deepgram 콘솔에서 요금 변화 확인

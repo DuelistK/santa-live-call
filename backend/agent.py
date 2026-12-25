@@ -1132,6 +1132,7 @@ async def entrypoint(ctx: JobContext) -> None:
             smart_format=False,
             no_delay=True,
             keywords=boost_terms,
+            mip_opt_out=True,  # 아이 음성을 Deepgram 모델 학습에 쓰지 않도록 요청마다 제외
             api_key=os.getenv("DEEPGRAM_API_KEY"),
         )
     except TypeError:
@@ -1140,6 +1141,7 @@ async def entrypoint(ctx: JobContext) -> None:
             language="ko",
             sample_rate=48000,
             smart_format=False,
+            mip_opt_out=True,
             api_key=os.getenv("DEEPGRAM_API_KEY"),
         )
 
